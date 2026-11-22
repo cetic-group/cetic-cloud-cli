@@ -1610,6 +1610,242 @@ def test_listener_cache_french_label(runner, mock_api, monkeypatch):
     assert "Non défini (domaine historique)" in result.stdout
 
 
+def _validation_listener_payload(**overrides: Any) -> dict[str, Any]:
+    payload = {
+        "id": LISTENER_ID,
+        "hostname": "api.example.com",
+        "acme_status": "issued",
+        "acme_challenge": "dns01",
+        "acme_dns_provider": "cloudflare",
+        "cert_path": "/etc/haproxy/certs/current.pem",
+        "certificate_revision": "a" * 64,
+        "pending_validation": None,
+    }
+    payload.update(overrides)
+    return payload
+
+
+def test_listener_validation_change_http01_uses_current_revision(runner, mock_api):
+    before = _validation_listener_payload()
+    captured: dict[str, Any] = {}
+    mock_api.get(f"/v1/app-gateways/{GW_ID}/listeners").mock(
+        return_value=httpx.Response(200, json=[before])
+    )
+
+    def _capture(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(202, json=_validation_listener_payload(pending_validation={
+            "id": "request-1", "status": "pending", "acme_challenge": "http01",
+            "acme_dns_provider": None,
+        }))
+
+    mock_api.post(f"/v1/app-gateways/{GW_ID}/listeners/{LISTENER_ID}/validation-change").mock(
+        side_effect=_capture
+    )
+    result = runner.invoke(app, [
+        "appgw", "listener", "validation-change", GW_ID,
+        "--listener-id", LISTENER_ID, "--acme-challenge", "http01",
+    ])
+    assert result.exit_code == 0, result.stdout
+    assert captured["body"] == {
+        "acme_challenge": "http01", "expected_certificate_revision": "a" * 64,
+    }
+    assert "request-1" in result.stdout
+
+
+def test_listener_validation_change_dns_credentials_file_not_logged(
+    runner, mock_api, tmp_path, monkeypatch,
+):
+    monkeypatch.setenv("CCP_OUTPUT", "json")
+    secret = "private-token-123"
+    path = tmp_path / "dns.json"
+    path.write_text(json.dumps({"application_key": "key", "application_secret": secret}))
+    captured: dict[str, Any] = {}
+    mock_api.get(f"/v1/app-gateways/{GW_ID}/listeners").mock(
+        return_value=httpx.Response(200, json=[_validation_listener_payload()])
+    )
+
+    def _capture(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(202, json=_validation_listener_payload(pending_validation={
+            "id": "request-2", "status": "pending", "acme_challenge": "dns01",
+            "acme_dns_provider": "ovh",
+        }))
+
+    mock_api.post(f"/v1/app-gateways/{GW_ID}/listeners/{LISTENER_ID}/validation-change").mock(
+        side_effect=_capture
+    )
+    result = runner.invoke(app, [
+        "appgw", "listener", "validation-change", GW_ID,
+        "--listener-id", LISTENER_ID, "--acme-challenge", "dns01",
+        "--dns-provider", "ovh", "--dns-credentials-file", str(path),
+    ])
+    assert result.exit_code == 0, result.stdout
+    assert captured["body"]["acme_dns_credentials"]["application_secret"] == secret
+    assert secret not in result.stdout
+    assert json.loads(result.stdout)["pending_request_id"] == "request-2"
+
+
+def test_listener_validation_change_requires_api_revision(runner, mock_api):
+    mock_api.get(f"/v1/app-gateways/{GW_ID}/listeners").mock(
+        return_value=httpx.Response(200, json=[_validation_listener_payload(
+            certificate_revision=None,
+        )])
+    )
+    result = runner.invoke(app, [
+        "appgw", "listener", "validation-change", GW_ID,
+        "--listener-id", LISTENER_ID, "--acme-challenge", "http01",
+    ])
+    assert result.exit_code == 1
+    assert "no certificate revision" in result.stdout
+
+
+def test_listener_validation_change_rejects_unconfirmed_response(runner, mock_api):
+    mock_api.get(f"/v1/app-gateways/{GW_ID}/listeners").mock(
+        return_value=httpx.Response(200, json=[_validation_listener_payload()])
+    )
+    mock_api.post(f"/v1/app-gateways/{GW_ID}/listeners/{LISTENER_ID}/validation-change").mock(
+        return_value=httpx.Response(202, json=_validation_listener_payload())
+    )
+    result = runner.invoke(app, [
+        "appgw", "listener", "validation-change", GW_ID,
+        "--listener-id", LISTENER_ID, "--acme-challenge", "http01",
+    ])
+    assert result.exit_code == 1
+    assert "did not confirm" in result.stdout
+
+
+def test_listener_validation_change_409_does_not_echo_secret(
+    runner, mock_api, tmp_path,
+):
+    secret = "private-token-456"
+    path = tmp_path / "dns.json"
+    path.write_text(json.dumps({"api_token": secret}))
+    mock_api.get(f"/v1/app-gateways/{GW_ID}/listeners").mock(
+        return_value=httpx.Response(200, json=[_validation_listener_payload()])
+    )
+    mock_api.post(f"/v1/app-gateways/{GW_ID}/listeners/{LISTENER_ID}/validation-change").mock(
+        return_value=httpx.Response(409, json={"detail": f"conflict {secret}"})
+    )
+    result = runner.invoke(app, [
+        "appgw", "listener", "validation-change", GW_ID,
+        "--listener-id", LISTENER_ID, "--acme-challenge", "dns01",
+        "--dns-provider", "cloudflare", "--dns-credentials-file", str(path),
+    ])
+    assert result.exit_code == 1
+    assert "conflict" in result.stdout.lower()
+    assert secret not in result.stdout
+
+
+def test_listener_validation_retry_reuses_pending_id(runner, mock_api):
+    pending = {"id": "request-3", "status": "failed", "acme_challenge": "dns01",
+               "acme_dns_provider": "cloudflare"}
+    mock_api.get(f"/v1/app-gateways/{GW_ID}/listeners").mock(
+        return_value=httpx.Response(200, json=[_validation_listener_payload(
+            pending_validation=pending,
+        )])
+    )
+    mock_api.post(
+        f"/v1/app-gateways/{GW_ID}/listeners/{LISTENER_ID}/validation-change/retry"
+    ).mock(return_value=httpx.Response(202, json=_validation_listener_payload(
+        pending_validation={**pending, "status": "pending"},
+    )))
+    result = runner.invoke(app, [
+        "appgw", "listener", "validation-retry", GW_ID, "--listener-id", LISTENER_ID,
+    ])
+    assert result.exit_code == 0, result.stdout
+    assert "request-3" in result.stdout
+
+
+def test_listener_validation_retry_sends_expected_request_id(runner, mock_api):
+    pending = {"id": "request-4", "status": "failed", "acme_challenge": "http01",
+               "acme_dns_provider": None}
+    mock_api.get(f"/v1/app-gateways/{GW_ID}/listeners").mock(
+        return_value=httpx.Response(200, json=[_validation_listener_payload(
+            pending_validation=pending,
+        )])
+    )
+    captured: dict[str, Any] = {}
+
+    def _capture(request: httpx.Request) -> httpx.Response:
+        captured["params"] = dict(request.url.params)
+        return httpx.Response(202, json=_validation_listener_payload(
+            pending_validation={**pending, "status": "pending"},
+        ))
+
+    mock_api.post(
+        f"/v1/app-gateways/{GW_ID}/listeners/{LISTENER_ID}/validation-change/retry"
+    ).mock(side_effect=_capture)
+    result = runner.invoke(app, [
+        "appgw", "listener", "validation-retry", GW_ID, "--listener-id", LISTENER_ID,
+    ])
+    assert result.exit_code == 0, result.stdout
+    assert captured["params"] == {"expected_request_id": "request-4"}
+
+
+def test_listener_validation_change_already_promoted_json_is_language_free(
+    runner, mock_api, monkeypatch,
+):
+    from cetic import i18n
+
+    monkeypatch.setenv("CCP_OUTPUT", "json")
+    mock_api.get(f"/v1/app-gateways/{GW_ID}/listeners").mock(
+        return_value=httpx.Response(200, json=[_validation_listener_payload()])
+    )
+    mock_api.post(f"/v1/app-gateways/{GW_ID}/listeners/{LISTENER_ID}/validation-change").mock(
+        return_value=httpx.Response(202, json=_validation_listener_payload(
+            acme_challenge="http01", acme_dns_provider=None, certificate_revision="b" * 64,
+        ))
+    )
+    monkeypatch.setenv("CCP_LANG", "fr")
+    i18n.reset()
+    try:
+        result = runner.invoke(app, [
+            "appgw", "listener", "validation-change", GW_ID,
+            "--listener-id", LISTENER_ID, "--acme-challenge", "http01",
+        ])
+    finally:
+        monkeypatch.setenv("CCP_LANG", "en")
+        i18n.reset()
+    assert result.exit_code == 0, result.stdout
+    assert json.loads(result.stdout)["validation"] == "completed"
+
+
+def test_listener_validation_change_409_in_progress_french(runner, mock_api, monkeypatch):
+    from cetic import i18n
+
+    mock_api.get(f"/v1/app-gateways/{GW_ID}/listeners").mock(
+        return_value=httpx.Response(200, json=[_validation_listener_payload()])
+    )
+    mock_api.post(f"/v1/app-gateways/{GW_ID}/listeners/{LISTENER_ID}/validation-change").mock(
+        return_value=httpx.Response(
+            409, json={"detail": "Une validation de remplacement est déjà en cours."})
+    )
+    monkeypatch.setenv("CCP_LANG", "fr")
+    i18n.reset()
+    try:
+        result = runner.invoke(app, [
+            "appgw", "listener", "validation-change", GW_ID,
+            "--listener-id", LISTENER_ID, "--acme-challenge", "http01",
+        ])
+    finally:
+        monkeypatch.setenv("CCP_LANG", "en")
+        i18n.reset()
+    assert result.exit_code == 1
+    assert "une validation est déjà en cours" in result.stdout
+
+
+def test_listener_validation_retry_requires_pending_request(runner, mock_api):
+    mock_api.get(f"/v1/app-gateways/{GW_ID}/listeners").mock(
+        return_value=httpx.Response(200, json=[_validation_listener_payload()])
+    )
+    result = runner.invoke(app, [
+        "appgw", "listener", "validation-retry", GW_ID, "--listener-id", LISTENER_ID,
+    ])
+    assert result.exit_code == 1
+    assert "no pending validation" in result.stdout.lower()
+
+
 # ---------------------------------------------------------------------------
 # Sub-app : route create avec basic auth (v0.12.0)
 # ---------------------------------------------------------------------------
@@ -2039,7 +2275,7 @@ def test_no_legacy_brand_terminology():
 
 
 def test_appgw_app_command_count():
-    """L'inventaire CLI inclut la commande de cache domaine.
+    """L'inventaire CLI inclut le cache domaine et la validation différée du certificat.
 
     Typer stocke `c.name=None` quand `@app.command()` est utilisé sans
     paramètre `name=...`. Dans ce cas le nom CLI dérive de la fonction.
@@ -2060,9 +2296,13 @@ def test_appgw_app_command_count():
         assert expected in top_level, f"{expected} manquant dans {top_level}"
 
     listener_cmds = _names(appgw.listener_app.registered_commands)
-    # add, get, list, cache, delete, renew-cert, rotate-cert (#53 : certificat client), update
-    assert len(listener_cmds) == 8, listener_cmds
-    for expected in ("add", "get", "list", "cache", "delete", "renew-cert", "rotate-cert", "update"):
+    # add, get, list, cache, delete, renew-cert, rotate-cert (#53 : certificat client), update,
+    # validation-change, validation-retry
+    assert len(listener_cmds) == 10, listener_cmds
+    for expected in (
+        "add", "get", "list", "cache", "delete", "renew-cert", "rotate-cert", "update",
+        "validation-change", "validation-retry",
+    ):
         assert expected in listener_cmds, f"listener {expected} manquant"
 
     tg_cmds = _names(appgw.tg_app.registered_commands)
@@ -2088,7 +2328,7 @@ def test_appgw_app_command_count():
         + len(route_cmds)
         + len(cache_cmds)
     )
-    assert total == 32  # #1828 : listener update, politiques d’accès ; cache par domaine
+    assert total == 34  # #1828 : listener update, politiques d’accès ; cache par domaine ; validation différée
 
 
 def test_format_api_error_messages():

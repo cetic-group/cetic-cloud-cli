@@ -837,4 +837,76 @@ MESSAGES: dict[str, str] = {
         "Non défini (domaine historique)",
     "HTTP cache of the domain":
         "Cache HTTP du domaine",
+    "Error: listener not found. Give its full UUID.":
+        "Erreur : listener introuvable. Fournissez son UUID complet.",
+    "Unreadable DNS credentials file or invalid JSON.":
+        "Fichier d’identifiants DNS illisible ou JSON invalide.",
+    "The DNS file must hold a JSON object of non-empty keys and values.":
+        "Le fichier DNS doit contenir un objet JSON de clés et valeurs non vides.",
+    "Access denied to change the certificate validation.":
+        "Accès refusé pour changer la validation du certificat.",
+    "Gateway or domain not found.":
+        "Passerelle ou domaine introuvable.",
+    "Conflict: a validation is already in progress, or the certificate or the gateway changed. Read the listener again.":
+        "Conflit : une validation est déjà en cours, ou le certificat ou la passerelle a changé. Relisez le listener.",
+    "The validation request failed. Check the listener configuration.":
+        "La demande de validation a échoué. Vérifiez la configuration du listener.",
+    "Error: incomplete validation response. Read the listener again.":
+        "Erreur : réponse de validation incomplète. Relisez le listener.",
+    "Error: the API did not confirm the request. Read the listener again before any new action.":
+        "Erreur : l’API n’a pas confirmé la demande. Relisez le listener avant toute nouvelle action.",
+    "Completed":
+        "Terminée",
+    "Certificate validation":
+        "Validation du certificat",
+    (
+        "Request a new ACME validation without removing the active certificate.\n"
+        "\n"
+        "The CLI reads the current certificate revision first and sends it as\n"
+        "expected_certificate_revision: a stale revision or a validation already\n"
+        "in progress is refused (409). Follow the state with `listener get`; a\n"
+        "failure keeps the certificate in service.\n"
+        "\n"
+        "Examples:\n"
+        "  cetic appgw listener validation-change web-edge \\\n"
+        "    --listener-id <listener-uuid> --acme-challenge http01\n"
+        "  cetic appgw listener validation-change web-edge \\\n"
+        "    --listener-id <listener-uuid> --acme-challenge dns01 \\\n"
+        "    --dns-provider ovh --dns-credentials-file ./dns-credentials.json"
+    ):
+        (
+        "Demande une nouvelle validation ACME sans retirer le certificat actif.\n"
+        "\n"
+        "Le CLI lit d’abord la révision courante du certificat et l’envoie comme\n"
+        "expected_certificate_revision : une révision périmée ou une validation déjà\n"
+        "en cours est refusée (409). Suivez l’état avec `listener get` ; un échec\n"
+        "conserve le certificat en service.\n"
+        "\n"
+        "Exemples :\n"
+        "  cetic appgw listener validation-change web-edge \\\n"
+        "    --listener-id <listener-uuid> --acme-challenge http01\n"
+        "  cetic appgw listener validation-change web-edge \\\n"
+        "    --listener-id <listener-uuid> --acme-challenge dns01 \\\n"
+        "    --dns-provider ovh --dns-credentials-file ./dns-credentials.json"
+    ),
+    "Full UUID of the listener":
+        "UUID complet du listener",
+    "New method: http01 or dns01":
+        "Nouvelle méthode : http01 ou dns01",
+    "DNS provider for dns01":
+        "Fournisseur DNS pour dns01",
+    "Local JSON file of the DNS credentials; no value on the command line":
+        "Fichier JSON local des identifiants DNS ; aucune valeur dans la ligne de commande",
+    "Error: --acme-challenge must be http01 or dns01.":
+        "Erreur : --acme-challenge doit être http01 ou dns01.",
+    "Error: dns01 requires --dns-provider and --dns-credentials-file.":
+        "Erreur : dns01 requiert --dns-provider et --dns-credentials-file.",
+    "Error: http01 takes no DNS credentials.":
+        "Erreur : http01 ne prend pas d’identifiants DNS.",
+    "Error: no certificate in service or no certificate revision. Read the listener again.":
+        "Erreur : aucun certificat en service ou révision du certificat indisponible. Relisez le listener.",
+    "Retry a staged validation after a failure or a lost dispatch.":
+        "Relance une validation différée après un échec ou un dispatch perdu.",
+    "Error: no pending validation to retry.":
+        "Erreur : aucune validation en attente à reprendre.",
 }

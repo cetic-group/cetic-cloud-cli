@@ -19,6 +19,8 @@ Fonctionnement :
 
 from __future__ import annotations
 
+import json
+import re
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -805,6 +807,206 @@ def listener_cache(
             "configuration": shown(label, _DOMAIN_CACHE_STATES[key]),
         },
         title=tr("HTTP cache of the domain"),
+    )
+
+
+def _validation_listener(gid: str, listener_id: str) -> dict[str, Any]:
+    """Lit un listener exact avant toute demande de rotation ACME."""
+    try:
+        listeners = client.get(f"{APPGW_PATH}/{gid}/listeners")
+    except client.APIError as e:
+        raise _bail(e) from e
+    listener = next((item for item in listeners if item.get("id") == listener_id), None)
+    if listener is None:
+        rprint("[red]" + tr("Error: listener not found. Give its full UUID.") + "[/red]")
+        raise typer.Exit(1)
+    return listener
+
+
+def _dns_credentials_from_file(path: Path) -> dict[str, str]:
+    """Lit un objet JSON sans jamais inclure sa valeur dans les erreurs."""
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as e:
+        raise ValueError(tr("Unreadable DNS credentials file or invalid JSON.")) from e
+    if not isinstance(payload, dict) or not payload or not all(
+        isinstance(key, str) and key and isinstance(value, str) and value
+        for key, value in payload.items()
+    ):
+        raise ValueError(tr("The DNS file must hold a JSON object of non-empty keys and values."))
+    return payload
+
+
+def _validation_api_error(e: client.APIError) -> typer.Exit:
+    """Évite de reproduire un détail API qui pourrait contenir un secret DNS."""
+    message = {
+        403: tr("Access denied to change the certificate validation."),
+        404: tr("Gateway or domain not found."),
+        409: tr(
+            "Conflict: a validation is already in progress, or the certificate "
+            "or the gateway changed. Read the listener again."
+        ),
+    }.get(
+        e.status_code,
+        tr("The validation request failed. Check the listener configuration."),
+    )
+    rprint("[red]" + tr("Error: {message}").format(message=message) + "[/red]")
+    return typer.Exit(1)
+
+
+def _show_validation_result(
+    listener: dict[str, Any], before: dict[str, Any], challenge: str,
+    provider: str | None, request_id: str | None = None,
+    previous_request_id: str | None = None,
+) -> None:
+    if not isinstance(listener, dict):
+        rprint("[red]" + tr(
+            "Error: incomplete validation response. Read the listener again.") + "[/red]")
+        raise typer.Exit(1)
+    pending = listener.get("pending_validation")
+    revision_before = before.get("certificate_revision")
+    same_request = (
+        isinstance(pending, dict)
+        and bool(pending.get("id"))
+        and (request_id is None or pending.get("id") == request_id)
+        and (previous_request_id is None or pending.get("id") != previous_request_id)
+        and pending.get("acme_challenge") == challenge
+        and pending.get("acme_dns_provider") == provider
+        and pending.get("status") in {"pending", "issuing", "ready", "failed"}
+        and listener.get("certificate_revision") == revision_before
+        and listener.get("cert_path") == before.get("cert_path")
+        and listener.get("acme_challenge") == before.get("acme_challenge")
+        and listener.get("acme_dns_provider") == before.get("acme_dns_provider")
+        and listener.get("id") == before.get("id")
+    )
+    already_promoted = (
+        pending is None
+        and listener.get("certificate_revision") != revision_before
+        and listener.get("acme_status") == "issued"
+        and listener.get("acme_challenge") == challenge
+        and listener.get("acme_dns_provider") == provider
+        and listener.get("id") == before.get("id")
+    )
+    if not (same_request or already_promoted):
+        rprint("[red]" + tr(
+            "Error: the API did not confirm the request. "
+            "Read the listener again before any new action."
+        ) + "[/red]")
+        raise typer.Exit(1)
+    render_one(
+        {
+            "listener_id": listener["id"],
+            "hostname": listener.get("hostname"),
+            # Statut API brut ; `completed` hors langue en json/yaml.
+            "validation": (
+                shown(tr("Completed"), "completed") if already_promoted else pending["status"]
+            ),
+            "pending_request_id": None if already_promoted else pending["id"],
+            "active_challenge": listener.get("acme_challenge"),
+            "active_dns_provider": listener.get("acme_dns_provider"),
+            "certificate_revision": listener.get("certificate_revision"),
+        },
+        title=tr("Certificate validation"),
+    )
+
+
+@listener_app.command(name="validation-change", help=tr(
+        "Request a new ACME validation without removing the active certificate.\n"
+        "\n"
+        "The CLI reads the current certificate revision first and sends it as\n"
+        "expected_certificate_revision: a stale revision or a validation already\n"
+        "in progress is refused (409). Follow the state with `listener get`; a\n"
+        "failure keeps the certificate in service.\n"
+        "\n"
+        "Examples:\n"
+        "  cetic appgw listener validation-change web-edge \\\n"
+        "    --listener-id <listener-uuid> --acme-challenge http01\n"
+        "  cetic appgw listener validation-change web-edge \\\n"
+        "    --listener-id <listener-uuid> --acme-challenge dns01 \\\n"
+        "    --dns-provider ovh --dns-credentials-file ./dns-credentials.json"
+    ))
+def listener_validation_change(
+    id_or_name: str = typer.Argument(..., metavar="GW_ID|GW_NAME"),
+    listener_id: str = typer.Option(..., "--listener-id", help=tr("Full UUID of the listener")),
+    acme_challenge: str = typer.Option(
+        ..., "--acme-challenge", help=tr("New method: http01 or dns01"),
+    ),
+    dns_provider: str | None = typer.Option(
+        None, "--dns-provider", help=tr("DNS provider for dns01"),
+    ),
+    dns_credentials_file: Path | None = typer.Option(  # noqa: B008
+        None, "--dns-credentials-file", exists=True, dir_okay=False,
+        help=tr("Local JSON file of the DNS credentials; no value on the command line"),
+    ),
+) -> None:
+    if acme_challenge not in ("http01", "dns01"):
+        rprint("[red]" + tr("Error: --acme-challenge must be http01 or dns01.") + "[/red]")
+        raise typer.Exit(1)
+    if acme_challenge == "dns01" and (not dns_provider or dns_credentials_file is None):
+        rprint("[red]" + tr(
+            "Error: dns01 requires --dns-provider and --dns-credentials-file.") + "[/red]")
+        raise typer.Exit(1)
+    if acme_challenge == "http01" and (dns_provider or dns_credentials_file):
+        rprint("[red]" + tr("Error: http01 takes no DNS credentials.") + "[/red]")
+        raise typer.Exit(1)
+    gid = _resolve_appgw(id_or_name)
+    before = _validation_listener(gid, listener_id)
+    revision = before.get("certificate_revision")
+    if (before.get("acme_status") != "issued" or not before.get("cert_path")
+            or not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{64}", revision)):
+        rprint("[red]" + tr(
+            "Error: no certificate in service or no certificate revision. "
+            "Read the listener again."
+        ) + "[/red]")
+        raise typer.Exit(1)
+    body: dict[str, Any] = {
+        "acme_challenge": acme_challenge,
+        "expected_certificate_revision": revision,
+    }
+    if acme_challenge == "dns01":
+        try:
+            body["acme_dns_credentials"] = _dns_credentials_from_file(dns_credentials_file)
+        except ValueError as e:
+            rprint("[red]" + tr("Error: {message}").format(message=e) + "[/red]")
+            raise typer.Exit(1) from e
+        body["acme_dns_provider"] = dns_provider
+    try:
+        result = client.post(
+            f"{APPGW_PATH}/{gid}/listeners/{listener_id}/validation-change", json=body,
+        )
+    except client.APIError as e:
+        raise _validation_api_error(e) from e
+    previous = before.get("pending_validation")
+    _show_validation_result(
+        result, before, acme_challenge, dns_provider,
+        previous_request_id=previous.get("id") if isinstance(previous, dict) else None,
+    )
+
+
+@listener_app.command(name="validation-retry", help=tr(
+    "Retry a staged validation after a failure or a lost dispatch."))
+def listener_validation_retry(
+    id_or_name: str = typer.Argument(..., metavar="GW_ID|GW_NAME"),
+    listener_id: str = typer.Option(..., "--listener-id", help=tr("Full UUID of the listener")),
+) -> None:
+    gid = _resolve_appgw(id_or_name)
+    before = _validation_listener(gid, listener_id)
+    pending = before.get("pending_validation")
+    if (not isinstance(pending, dict) or not pending.get("id")
+            or pending.get("acme_challenge") not in ("http01", "dns01")):
+        rprint("[red]" + tr("Error: no pending validation to retry.") + "[/red]")
+        raise typer.Exit(1)
+    # expected_request_id : l'API refuse (409) si la demande a été remplacée.
+    try:
+        result = client.post(
+            f"{APPGW_PATH}/{gid}/listeners/{listener_id}/validation-change/retry"
+            f"?expected_request_id={pending['id']}",
+        )
+    except client.APIError as e:
+        raise _validation_api_error(e) from e
+    _show_validation_result(
+        result, before, pending["acme_challenge"],
+        pending.get("acme_dns_provider"), pending["id"],
     )
 
 
