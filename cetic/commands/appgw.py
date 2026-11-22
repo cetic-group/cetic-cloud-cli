@@ -183,9 +183,16 @@ def _status_color(status: str) -> str:
 
 
 def _format_health_status(status: str) -> str:
-    """Renvoie un texte coloré Rich (UP vert, DOWN rouge, autres ambre)."""
-    color = _status_color(status)
-    return f"[{color}]{status or '-'}[/{color}]"
+    """N'annonce jamais un membre sain sans mesure UP explicite."""
+    labels = {
+        "UP": ("green", tr("Healthy (UP)")),
+        "DOWN": ("red", tr("Down (DOWN)")),
+        "MAINT": ("yellow", tr("In maintenance")),
+        "no_check": ("yellow", tr("Not monitored")),
+        "unknown": ("yellow", tr("State unavailable")),
+    }
+    color, label = labels.get(status, labels["unknown"])
+    return f"[{color}]{label}[/{color}]"
 
 
 # ---------------------------------------------------------------------------
@@ -446,14 +453,7 @@ def detach_ip(
     rprint("[green]✓[/green] " + tr("IP detachment requested."))
 
 
-@app.command(help=tr(
-        "Show the UP/DOWN state of the backends per target group.\n"
-        "\n"
-        "Colored indicators:\n"
-        "  [green]UP[/green]    backend reachable + health check OK\n"
-        "  [red]DOWN[/red]      backend unreachable or check failed\n"
-        "  [yellow]TRANSIENT[/yellow] health check in progress (going up/down)"
-    ))
+@app.command(help=tr("Show the actually observed health of the members, per replica."))
 def health(
     id_or_name: str = typer.Argument(..., metavar="ID|NAME"),
 ) -> None:
@@ -463,35 +463,61 @@ def health(
     except client.APIError as e:
         raise _bail(e) from e
 
-    # Si l'API renvoie une structure {target_groups: [...]}, on affiche
-    # une table colorée. Sinon fallback render_one pour le format json/yaml.
-    target_groups = h.get("target_groups") if isinstance(h, dict) else None
-    if not target_groups:
+    # Les formats machine gardent le contrat API, sans table ni réécriture.
+    if config.get_output() != "table" or not isinstance(h, dict):
         render_one(h, title=tr("Application Gateway health"))
         return
+    # Le contrat est {appgw_id, state, replicas, backends}. L'ancienne API
+    # expose déjà `backends=[]` sans observation : absence de state = indisponible.
+    state = h.get("state", "unavailable")
+    replicas = h.get("replicas") or []
+    observed = sum(
+        replica.get("available") is True
+        for replica in replicas if isinstance(replica, dict)
+    )
+    suffix = (
+        " " + tr("({observed}/{total} replicas)").format(
+            observed=observed, total=len(replicas))
+        if replicas else ""
+    )
+    if state == "available":
+        rprint("[green]" + tr("Measure available{suffix}.").format(suffix=suffix) + "[/green]")
+    elif state == "partial":
+        rprint("[yellow]" + tr(
+            "Partial measure{suffix}: members that were not observed stay undetermined."
+        ).format(suffix=suffix) + "[/yellow]")
+    else:
+        rprint("[yellow]" + tr(
+            "Measure unavailable{suffix}: no member is reported healthy without an observation."
+        ).format(suffix=suffix) + "[/yellow]")
 
+    backends = h.get("backends") or []
     rows: list[dict[str, Any]] = []
-    for tg in target_groups:
-        tg_name = tg.get("name", "-")
-        for member in tg.get("members", []):
-            rows.append(
-                {
-                    "target_group": tg_name,
-                    "member_id": (member.get("id") or "-"),
-                    "address": f"{member.get('address', '-')}:{member.get('port', '-')}",
-                    "status": _format_health_status(member.get("status", "-")),
-                    "last_check": (member.get("last_check_at") or "-")[:19],
-                }
-            )
+    for backend in backends:
+        if not isinstance(backend, dict):
+            continue
+        role = {"primary": tr("Primary"), "secondary": tr("Secondary")}.get(
+            backend.get("replica_role"), "-"
+        )
+        rows.append({
+            "target_group": backend.get("target_group_id") or "-",
+            "member_id": backend.get("member_id") or "-",
+            "instance": backend.get("instance_key") or "-",
+            "replica": role,
+            "status": _format_health_status(backend.get("status", "unknown")),
+        })
+    if not rows:
+        rprint("[yellow]" + tr("No member state measured.") + "[/yellow]")
+        return
     render_list(
         rows,
-        title=tr("Backend health ({count})").format(count=len(rows)),
+        title=tr("Member health ({count} observations)").format(count=len(rows)),
         columns=[
             ("target_group", "Target group"),
             ("member_id", "Member"),
-            ("address", tr("Address")),
+            ("instance", "Instance"),
+            ("replica", tr("Replica")),
             ("status", tr("State")),
-            ("last_check", tr("Last check")),
         ],
     )
 

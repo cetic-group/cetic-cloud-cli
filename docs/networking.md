@@ -68,7 +68,8 @@ allow/deny, WAF, CORS, basic auth), all in a single product.
      --path /admin --allow-cidr 10.0.0.0/8 --allow-cidr 192.168.1.0/24
    ```
 
-5. **Check backend health** (colors: green UP, red DOWN):
+5. **Check member health** (green UP, red DOWN; a member is never shown healthy
+   without an explicit UP measure):
 
    ```bash
    cetic appgw health web-edge
