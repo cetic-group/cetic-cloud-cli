@@ -799,4 +799,42 @@ MESSAGES: dict[str, str] = {
         "Erreur : un target group bucket n’a pas de health check, --hc-enabled est refusé.",
     "Error: no target group {id} on this gateway. Give its full UUID.":
         "Erreur : aucun target group {id} sur cette gateway. Fournissez son UUID complet.",
+    (
+        "Read or change the HTTP cache of a domain.\n"
+        "\n"
+        "The cache must first be enabled on the gateway. A historical domain\n"
+        "without a choice keeps an unset state, distinct from disabled. A mTLS\n"
+        "domain is never cached: --enable is refused there.\n"
+        "\n"
+        "Examples:\n"
+        "  cetic appgw listener cache web-edge --listener-id <listener-uuid>\n"
+        "  cetic appgw listener cache web-edge --listener-id <listener-uuid> --enable"
+    ):
+        (
+        "Lit ou modifie le cache HTTP d’un domaine.\n"
+        "\n"
+        "Le cache doit d’abord être activé sur la passerelle. Un domaine historique\n"
+        "sans choix garde un état non défini, distinct de désactivé. Un domaine mTLS\n"
+        "n’est jamais mis en cache : --enable y est refusé.\n"
+        "\n"
+        "Exemples :\n"
+        "  cetic appgw listener cache web-edge --listener-id <listener-uuid>\n"
+        "  cetic appgw listener cache web-edge --listener-id <listener-uuid> --enable"
+    ),
+    "Enable or disable the cache for this domain; without an option, read the state":
+        "Activer ou désactiver le cache pour ce domaine ; sans option, lire l’état",
+    "Error: this API does not provide the per-domain cache yet. Deploy the compatible version before changing it.":
+        "Erreur : cette API ne fournit pas encore le cache par domaine. Déployez la version compatible avant de le modifier.",
+    "Error: a mTLS domain is never cached. Remove mTLS from the domain before enabling its cache.":
+        "Erreur : un domaine mTLS n’est jamais mis en cache. Retirez le mTLS du domaine avant d’activer son cache.",
+    "Error: the API did not confirm the requested cache state. Read the domain again before going on.":
+        "Erreur : l’API n’a pas confirmé l’état du cache demandé. Relisez le domaine avant de poursuivre.",
+    "Unavailable (old API)":
+        "Indisponible (API ancienne)",
+    "Disabled (mTLS domain)":
+        "Désactivé (domaine mTLS)",
+    "Unset (historical domain)":
+        "Non défini (domaine historique)",
+    "HTTP cache of the domain":
+        "Cache HTTP du domaine",
 }
