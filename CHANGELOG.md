@@ -17,6 +17,14 @@
 - README and docs are in English only; the French-named docs are renamed
   (`commands.md`, `email.md`, `scheduler.md`, `networking.md`).
 
+### Added
+
+- `cetic appgw tg create` and `tg update` accept `--hc-enabled/--no-hc-enabled`
+  to turn the target group health check on or off; the CLI fails if the API
+  does not confirm the requested state. `--hc-enabled` is refused on a bucket
+  target group, which never has a health check. `tg list` adds a
+  `Health check` column (`health_check`: `true`, `false` or `null` in json/yaml).
+
 ### Fixed
 
 - `cetic appgw health` reads the real API contract (`state`, `replicas`,

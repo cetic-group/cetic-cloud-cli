@@ -808,7 +808,8 @@ def listener_rotate_cert(
         "\n"
         "Examples:\n"
         "  cetic appgw tg create web-edge --name api-pool\n"
-        "  cetic appgw tg create web-edge --name web-pool --algorithm leastconn"
+        "  cetic appgw tg create web-edge --name web-pool --algorithm leastconn\n"
+        "  cetic appgw tg create web-edge --name unmanaged --no-hc-enabled"
     ))
 def tg_create(
     id_or_name: str = typer.Argument(..., metavar="GW_ID|GW_NAME"),
@@ -817,15 +818,37 @@ def tg_create(
         "roundrobin", "--algorithm",
         help=tr("Load balancing algorithm: roundrobin / leastconn / source / random"),
     ),
+    hc_enabled: bool | None = typer.Option(
+        None, "--hc-enabled/--no-hc-enabled",
+        help=tr("Enable or disable the health check (enabled by default)"),
+    ),
 ) -> None:
     gid = _resolve_appgw(id_or_name)
+    # Groupe `upstream` seul : la CLI ne crée pas de groupe `bucket`, dont
+    # l'API force hc_enabled à false.
     body: dict[str, Any] = {"name": name, "algorithm": algorithm}
+    if hc_enabled is not None:
+        body["hc_enabled"] = hc_enabled
     try:
         tg = client.post(f"{APPGW_PATH}/{gid}/target-groups", json=body)
     except client.APIError as e:
         raise _bail(e) from e
+    if hc_enabled is not None and tg.get("hc_enabled") is not hc_enabled:
+        rprint("[red]" + tr(
+            "The target group was created, but the API did not confirm the requested "
+            "health check state. Check the group {id} before going on."
+        ).format(id=tg.get("id", "-")) + "[/red]")
+        raise typer.Exit(1)
     rprint("[green]✓[/green] " + tr("Target group created: [bold]{id}[/bold] ({name})").format(
         id=tg["id"], name=tg.get("name", name)))
+
+
+def _hc_label(enabled: Any) -> str:
+    if enabled is True:
+        return tr("Enabled")
+    if enabled is False:
+        return tr("Disabled")
+    return "-"
 
 
 @tg_app.command(name="list", help=tr("List the target groups of a gateway."))
@@ -842,7 +865,11 @@ def tg_list(
             "id": tg["id"],
             "name": tg.get("name", "-"),
             "algorithm": tg.get("algorithm", "-"),
-            "hc_path": tg.get("hc_path", "-"),
+            "health_check": shown(_hc_label(tg.get("hc_enabled")), tg.get("hc_enabled")),
+            "hc_path": (
+                tg.get("hc_path", "-") if tg.get("hc_enabled") is not False
+                else shown("-", tg.get("hc_path", "-"))
+            ),
             "members": str(len(tg.get("members") or [])),
         }
         for tg in items
@@ -854,6 +881,7 @@ def tg_list(
             ("id", "ID"),
             ("name", tr("Name")),
             ("algorithm", tr("Algorithm")),
+            ("health_check", "Health check"),
             ("hc_path", "Health path"),
             ("members", tr("Members")),
         ],
@@ -891,7 +919,12 @@ _TG_HC_METHODS = {"GET", "HEAD", "POST"}
         "\n"
         "  # Fine-tune the health check\n"
         "  cetic appgw tg update web-edge --tg-id <tg-uuid> \\\n"
-        "    --hc-path /health --hc-interval-sec 10 --hc-healthy-threshold 3"
+        "    --hc-path /health --hc-interval-sec 10 --hc-healthy-threshold 3\n"
+        "\n"
+        "  # Disable the health check (the members become unmonitored)\n"
+        "  cetic appgw tg update web-edge --tg-id <tg-uuid> --no-hc-enabled\n"
+        "\n"
+        "A bucket target group never has a health check: --hc-enabled is refused there."
     ))
 def tg_update(
     id_or_name: str = typer.Argument(..., metavar="GW_ID|GW_NAME"),
@@ -902,6 +935,10 @@ def tg_update(
     algorithm: str | None = typer.Option(
         None, "--algorithm",
         help=tr("Load balancing algorithm: roundrobin / leastconn / source / random"),
+    ),
+    hc_enabled: bool | None = typer.Option(
+        None, "--hc-enabled/--no-hc-enabled",
+        help=tr("Enable or disable the health check (never on a bucket target group)"),
     ),
     hc_protocol: str | None = typer.Option(
         None, "--hc-protocol",
@@ -977,6 +1014,8 @@ def tg_update(
         body["name"] = name
     if algorithm is not None:
         body["algorithm"] = algorithm
+    if hc_enabled is not None:
+        body["hc_enabled"] = hc_enabled
     if hc_protocol is not None:
         body["hc_protocol"] = hc_protocol
     if hc_method is not None:
@@ -1001,10 +1040,29 @@ def tg_update(
         raise typer.Exit(1)
 
     gid = _resolve_appgw(id_or_name)
+    if hc_enabled is True:
+        # L'API force hc_enabled à false sur un groupe `bucket` : refuser
+        # avant d'écrire plutôt que d'annoncer une sonde qui n'existera pas.
+        try:
+            groups = client.get(f"{APPGW_PATH}/{gid}/target-groups")
+        except client.APIError as e:
+            raise _bail(e) from e
+        current = next((g for g in groups or [] if g.get("id") == tg_id), None)
+        if current is not None and current.get("kind") == "bucket":
+            rprint("[red]" + tr(
+                "Error: a bucket target group has no health check, --hc-enabled is refused."
+            ) + "[/red]")
+            raise typer.Exit(1)
     try:
         tg = client.patch(f"{APPGW_PATH}/{gid}/target-groups/{tg_id}", json=body)
     except client.APIError as e:
         raise _bail(e) from e
+    if hc_enabled is not None and (tg or {}).get("hc_enabled") is not hc_enabled:
+        rprint("[red]" + tr(
+            "The API did not confirm the requested health check state. "
+            "Check the target group {id} before going on."
+        ).format(id=tg_id) + "[/red]")
+        raise typer.Exit(1)
     rprint("[green]✓[/green] " + tr("Target group updated: [bold]{id}[/bold]").format(
         id=(tg or {}).get("id", tg_id)))
 
