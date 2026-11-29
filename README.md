@@ -6,7 +6,7 @@ Official command-line interface for [CETIC Cloud Platform](https://docs.cloud.ce
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue)](LICENSE)
 
 ```bash
-cetic auth login
+cetic auth login --sso github
 cetic vm create --name web-01 --region RNN --plan small
 cetic k8s kubeconfig <cluster-id> > ~/.kube/config
 cetic db pg create --name app-db --region RNN --vpc <VPC> --vnet <VNET> --plan small
@@ -53,7 +53,7 @@ The CLI reads configuration from environment variables (priority over the config
 
 | Variable | Description | Default |
 |---|---|---|
-| `CCP_API_KEY` | API key (Bearer token) | — *(required)* |
+| `CCP_API_KEY` | API key (Bearer token) | — *(optional, overrides the stored credential)* |
 | `CCP_API_URL` | API base URL | `https://api.cloud.cetic-group.com` |
 | `CCP_REGION` | Region (stored, not yet applied by commands: pass `--region`) | `RNN` |
 | `CCP_OUTPUT` | Output format | `table` *(table / json / yaml)* |
@@ -61,7 +61,7 @@ The CLI reads configuration from environment variables (priority over the config
 
 > Upgrading from a previous version? Your old config (`~/.config/cetic/config.toml`) is migrated automatically to `~/.ccp/config` on first run.
 
-Generate an API key in the CETIC Cloud console under **Settings → API Keys**, or use `cetic auth login` for interactive authentication.
+Generate an API key in the CETIC Cloud console under **Settings → API Keys**, then `cetic auth login --api-key` to store it, or use `cetic auth login --sso github|google` for browser authentication. Email and password login is not available in the CLI: it requires the console login page's anti-bot check.
 
 > **Trousseau système** : les mots de passe admin des registries de conteneurs (`cetic registry`) sont stockés dans le trousseau système via la lib `keyring` (Keychain macOS, libsecret/GNOME Keyring Linux, Credential Manager Windows). Le CLI propose la sauvegarde à la création — vous pouvez aussi répondre `n` et fournir le mot de passe au login interactif.
 
@@ -497,8 +497,10 @@ Cf. [docs/iam](https://docs.cloud.cetic-group.com/services/iam) pour le détail 
 
 ```bash
 # Authentication
-cetic auth login                  # interactive (email + password)
 cetic auth login --sso github     # SSO via le navigateur (github | google) — depuis v0.34.0
+cetic auth login --api-key        # store an API key created in the console (read from stdin)
+# Email + password: not available in the CLI (console anti-bot check).
+# CCP_API_KEY, when set, takes precedence over the stored credential.
 cetic auth whoami                 # show current identity
 
 # Compute
@@ -555,7 +557,8 @@ cetic appgw plans                     # plans Application Gateway (appgw-small/m
 # Kubernetes
 cetic k8s list
 cetic k8s create --name prod --region RNN --pool-plan medium --pool-min 1 --pool-max 5
-cetic k8s create --name prod --region RNN --os ubuntu   # OS des nœuds : flatcar (défaut)|ubuntu|rocky9
+cetic k8s create --name prod --region RNN --os ubuntu   # OS des nœuds : flatcar (défaut)|ubuntu|rocky10
+cetic k8s update <cluster-id> --os ubuntu   # OS par défaut des nouveaux pools (les pools existants gardent le leur)
 cetic k8s create --name prod --region RNN --version v1.32.0 --pool-version v1.31.0  # --version=control plane, --pool-version=workers du pool initial (≤ CP, omis=hérite)
 cetic k8s kubeconfig <cluster-id> > ~/.kube/config
 cetic k8s plans                       # plans node pool (restriction CCKS appliquée)
@@ -581,8 +584,27 @@ cetic k8s maintenance set <cluster-id> --auto-mineure --jours sam,dim --heure-de
     --gel 2026-12-20:2027-01-03       # fenêtre (options omises = inchangées), périodes de gel
 cetic k8s oidc set <cluster-id> --issuer-url https://sso.example.com/realms/acme --client-id kube
 cetic k8s kubeconfig <cluster-id> --mode sso > ~/.kube/config     # kubelogin (kubectl oidc-login)
+cetic k8s kubeconfig <cluster-id> --mode sso-private > ~/.kube/config   # SSO par l'endpoint privé (VPN/VNet, sans IP publique)
 cetic k8s oidc delete <cluster-id>
+
+# Kubernetes — DNS personnalisé et DNS privé (cetic-cloud-platform#2181)
+cetic k8s get <cluster-id>            # custom_dns, et private_dns : état, zones du VPC, motif d'attente
+cetic k8s dns get <cluster-id>        # détail : domaines personnalisés, zones du VPC, zones exclues, résolveur
+cetic k8s dns set <cluster-id> -d corp.example=10.0.1.10,10.0.1.11 -d lab.example=10.0.2.53
+                                      # remplace TOUTE la liste : 5 domaines au plus, 1 ou 2 serveurs
+                                      # (le second en secours) dans un sous-réseau du VPC, port 53
+cetic k8s dns clear <cluster-id>      # vide le DNS personnalisé (les zones DNS privées du VPC restent)
 ```
+
+> **DNS du cluster.** Les zones DNS privées du VPC sont ajoutées d'office au
+> CoreDNS du cluster ; `cetic k8s dns set` y ajoute vos propres domaines, résolus
+> par vos serveurs. Aucun redémarrage : CoreDNS recharge sa configuration, active
+> en 2 minutes au plus. Un refus de l'API (serveur hors du VPC, zone déjà portée
+> par le DNS privé du VPC…) est détaillé ligne par ligne.
+>
+> **Kubeconfig SSO.** `--mode sso` passe par l'endpoint public (IP publique
+> attachée) ; `--mode sso-private` par l'endpoint privé du VNet, celui de
+> `--mode private` (VPN ou VNet). Les deux imposent PKCE (`S256`).
 
 > **Changements de comportement (cetic-cloud-platform#2143)**
 > - `cetic k8s upgrade-version` (et l'ancien `cetic k8s upgrade`, désormais alias
@@ -595,6 +617,14 @@ cetic k8s oidc delete <cluster-id>
 > - `cetic k8s list -o json` : `tier` est la valeur brute (`dev`/`prod`, plus de balisage
 >   Rich) ; nouvelles clés `plan`, `patch_disponible`, `upgrade_en_cours`.
 > - Les erreurs de l'API des commandes `cetic k8s` sont écrites sur stderr.
+
+> **OS des nœuds (cetic-cloud-platform#2155)**
+> - L'OS du cluster (`os_image`) est l'**OS par défaut des nouveaux pools** :
+>   `cetic k8s update <cluster> --os <os>` le change sans recréer le cluster. Les
+>   pools qui en héritaient sont d'abord fixés sur leur OS actuel : aucun nœud ne
+>   change.
+> - Rocky Linux 9 (`rocky9`) est retiré : `--os rocky9` est refusé. Un cluster ou
+>   un pool qui le porterait encore reste affiché tel quel.
 
 ```bash
 # Planificateur marche/arrêt (depuis v0.41.0) — éteindre nuits + week-ends
