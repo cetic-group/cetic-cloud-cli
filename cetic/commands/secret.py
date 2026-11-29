@@ -12,7 +12,7 @@ Sous-commandes :
     cetic secret list
     cetic secret get ID|NAME
     cetic secret create NAME --data key=value --data "cert=@/path/to/file"
-    cetic secret update ID|NAME --description "..." --label key=value
+    cetic secret update ID|NAME --description "..." --tag env:prod
     cetic secret rotate ID|NAME --data key=value
     cetic secret value ID|NAME [--key KEY] [--yes]
     cetic secret delete ID|NAME [--yes]
@@ -101,6 +101,33 @@ def _read_file_value(path: str) -> str:
         return raw.decode("utf-8")
     except UnicodeDecodeError:
         return base64.b64encode(raw).decode("ascii")
+
+
+_TAG_RE = re.compile(r"^[a-z0-9._:/-]{1,50}$")
+
+
+def _tags(tag: list[str], label: list[str]) -> list[str]:
+    """Tags du secret : l'API attend `tags: list[str]` (minuscules, chiffres,
+    `. _ : / -`, 50 caractères au plus). `--label key=value`, l'ancienne
+    option, était ignoré par l'API ; il reste accepté et devient le tag
+    `key:value`.
+
+    Compatibilité : un label qui ne donne pas un tag valide
+    (`owner=Jean Dupont`, `url=https://x?y`) est ignoré avec un avertissement,
+    comme l'API l'ignorait, au lieu de faire échouer la commande en 422 ; et
+    `--label` sans `=` reste refusé, comme avant."""
+    convertis: list[str] = []
+    for item in label:
+        if "=" not in item:
+            raise typer.BadParameter(f"--label '{item}' : format attendu 'key=value'.")
+        candidat = item.replace("=", ":", 1).strip().lower()
+        if _TAG_RE.fullmatch(candidat):
+            convertis.append(candidat)
+        else:
+            rprint(f"[yellow]⚠ --label '{item}' ignoré : un tag n'accepte que lettres "
+                   "minuscules, chiffres et `. _ : / -` (50 caractères au plus). "
+                   "Utilisez --tag.[/yellow]")
+    return [*tag, *convertis]
 
 
 def _parse_kv(items: list[str], *, allow_file_ref: bool = False) -> dict[str, str]:
@@ -231,7 +258,7 @@ def list_secrets(
             "version": str(s.get("version", 1)),
             "rotated": (s.get("last_rotated_at") or "—")[:10],
             "created": (s.get("created_at") or "—")[:10],
-            "labels": ", ".join(f"{k}={v}" for k, v in (s.get("labels") or {}).items())
+            "labels": ", ".join(s.get("tags") or [])
                        or "—",
         }
         for s in items
@@ -250,7 +277,7 @@ def list_secrets(
             ("version", "Version"),
             ("rotated", "Rotation"),
             ("created", "Créé"),
-            ("labels", "Labels"),
+            ("labels", "Tags"),
         ],
     )
 
@@ -284,9 +311,13 @@ def create(
              "(ex : --data 'cert=@/path/to/cert.pem').",
     ),
     description: str | None = typer.Option(None, "--description", help="Description courte"),
+    tag: list[str] = typer.Option(
+        [], "--tag", "-t",
+        help="Tag (répétable, optionnel), ex. 'env:prod'.",
+    ),
     label: list[str] = typer.Option(
-        [], "--label", "-l",
-        help="Label 'key=value' (répétable, optionnel).",
+        [], "--label", "-l", hidden=True,
+        help="Ancienne forme 'key=value', convertie en tag 'key:value'.",
     ),
 ) -> None:
     """Crée un nouveau secret (coffre-fort de paires clé/valeur).
@@ -300,21 +331,19 @@ def create(
             --data password=p@ssw0rd \\
             --data username=admin \\
             --description "Base de données prod" \\
-            --label env=prod
+            --tag env:prod
 
         cetic secret create my-cert \\
             --data "tls.crt=@/etc/ssl/fullchain.pem" \\
             --data "tls.key=@/etc/ssl/privkey.pem" \\
-            --label app=web
+            --tag app:web
     """
     data_dict = _parse_kv(data, allow_file_ref=True)
     _validate_data_dict(data_dict)
-    labels = _parse_kv(label) if label else {}
-
     body: dict[str, Any] = {
         "name": name,
         "data": data_dict,
-        "labels": labels,
+        "tags": _tags(tag, label),
     }
     if description is not None:
         body["description"] = description
@@ -333,12 +362,16 @@ def create(
 def update(
     id_or_name: str = typer.Argument(..., metavar="ID|NAME"),
     description: str | None = typer.Option(None, "--description", help="Nouvelle description"),
+    tag: list[str] = typer.Option(
+        [], "--tag", "-t",
+        help="Remplace les tags (répétable). Sans cet argument, tags inchangés.",
+    ),
     label: list[str] = typer.Option(
-        [], "--label", "-l",
-        help="Remplace les labels (répétable). Sans cet argument, labels inchangés.",
+        [], "--label", "-l", hidden=True,
+        help="Ancienne forme 'key=value', convertie en tag 'key:value'.",
     ),
 ) -> None:
-    """Modifie les metadata d'un secret (description, labels).
+    """Modifie les metadata d'un secret (description, tags).
 
     Pour rotater la valeur, utilisez `cetic secret rotate`.
     """
@@ -346,10 +379,14 @@ def update(
     body: dict[str, Any] = {}
     if description is not None:
         body["description"] = description if description else None
-    if label:
-        body["labels"] = _parse_kv(label)
+    # Seulement si au moins un tag reste : l'API remplace la liste, et un
+    # `--label` entièrement ignoré enverrait `tags: []`, ce qui effacerait les
+    # tags existants alors que le message dit « ignoré ».
+    tags = _tags(tag, label)
+    if tags:
+        body["tags"] = tags
     if not body:
-        rprint("[yellow]Rien à modifier (passez --description ou --label).[/yellow]")
+        rprint("[yellow]Rien à modifier (passez --description ou --tag).[/yellow]")
         raise typer.Exit(0)
     try:
         secret = client.patch(f"{SECRET_PATH}/{sid}", json=body)
