@@ -8,6 +8,7 @@ from rich import print as rprint
 from cetic import client, config
 from cetic.commands._catalog import render_compute_plans
 from cetic.commands._gateway import (
+    render_acme_providers,
     cert_expiry_label,
     network_label,
     read_cert_pair,
@@ -16,7 +17,7 @@ from cetic.commands._gateway import (
     target_label,
     validate_created_replica_count,
 )
-from cetic.commands._render import render_list, render_one
+from cetic.commands._render import render_list, render_one, filter_region
 
 app = typer.Typer(help="Load Balancers CETIC Cloud")
 backend_app = typer.Typer(help="Backends d'un listener LB")
@@ -175,6 +176,7 @@ def list_lbs(region: str | None = typer.Option(None, "--region", "-r")) -> None:
     except client.APIError as e:
         rprint(f"[red]Erreur : {e.detail}[/red]")
         raise typer.Exit(1)
+    items = filter_region(items, region)  # l'API ignore ?region=
     rows = [
         {"id": lb["id"], "name": lb["name"], "region": lb["region"],
          "plan": lb.get("plan") or "—",
@@ -318,8 +320,7 @@ def create(
         --acme-challenge custom --cert-file fullchain.pem --key-file privkey.pem \\
         --backend vmss:<vmss-uuid>:8080
 
-    Pour des topologies à plusieurs listeners, utiliser Terraform
-    (`ccp_load_balancer`) — le backend n'accepte les listeners qu'à la création.
+    D'autres listeners s'ajoutent ensuite avec `cetic lb listener add`.
     """
     if plan not in _LB_PLANS:
         rprint(f"[red]Erreur : --plan doit être l'un de {', '.join(_LB_PLANS)}.[/red]")
@@ -504,18 +505,8 @@ def acme_providers() -> None:
     except client.APIError as e:
         rprint(f"[red]Erreur : {e.detail}[/red]")
         raise typer.Exit(1)
-    rows = []
-    for key, spec in (data or {}).items():
-        spec = spec or {}
-        fields = spec.get("fields") or []
-        rows.append({
-            "key": key,
-            "label": spec.get("label") or "—",
-            "fields": ", ".join(str(f) for f in fields) or "—",
-        })
-    render_list(rows, title=f"Providers DNS-01 ({len(rows)})",
-                columns=[("key", "Identifiant"), ("label", "Libellé"),
-                         ("fields", "Credentials requis")])
+    # Forme de sortie d'avant la factorisation : `key` / `fields`.
+    render_acme_providers(data, cle="key", identifiants="fields", titre="Providers DNS-01")
 
 
 @app.command(name="acme-retry")

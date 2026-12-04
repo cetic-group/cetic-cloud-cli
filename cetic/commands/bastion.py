@@ -30,6 +30,7 @@ from rich import print as rprint
 
 from cetic import client
 from cetic.commands._render import render_list, render_one
+from cetic._auth_hint import NON_AUTHENTIFIE
 
 
 BASTION_PATH = "/v1/bastions"
@@ -49,7 +50,7 @@ app.add_typer(vpc_app, name="vpc")
 
 def _format_api_error(e: client.APIError) -> str:
     if e.status_code == 401:
-        return "Non authentifié — vérifiez `cetic auth login` ou `CCP_API_KEY`."
+        return NON_AUTHENTIFIE
     if e.status_code == 403:
         return "Accès refusé — droits insuffisants pour gérer le bastion."
     if e.status_code == 404:
@@ -119,7 +120,7 @@ def create(
     """Crée un bastion SSH dans un VPC.
 
     Le bastion expose un point d'entrée SSH unique et auditable vers les
-    ressources privées du VPC. Une fois `running`, ouvrez une session avec
+    ressources privées du VPC. Une fois `active`, ouvrez une session avec
     `cetic ssh <CIBLE> --bastion <hôte>`.
     """
     body: dict[str, Any] = {"name": name, "region": region, "vpc_id": vpc, "plan": plan}

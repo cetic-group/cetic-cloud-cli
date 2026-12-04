@@ -173,7 +173,8 @@ def test_create_happy_path(runner, mock_api):
     assert captured["body"]["name"] == "web-edge"
     assert captured["body"]["region"] == "RNN"
     assert captured["body"]["plan"] == "small"
-    assert captured["body"]["vpc_id"] == VPC_ID
+    # L'API déduit le VPC du VNet : `vpc_id` n'est plus envoyé.
+    assert "vpc_id" not in captured["body"]
     assert captured["body"]["vnet_id"] == VNET_ID
     assert "public_ip_id" not in captured["body"]
 
@@ -1435,7 +1436,9 @@ def test_route_update_basic_auth_disable(runner, mock_api):
         ],
     )
     assert result.exit_code == 0, result.stdout
-    assert captured["body"] == {"basic_auth_secret_ref": None}
+    # L'API désactive sur une liste vide ; `basic_auth_secret_ref: null`
+    # était ignoré.
+    assert captured["body"] == {"basic_auth_users": []}
 
 
 def test_route_create_with_strip_prefix(runner, mock_api):
@@ -1588,49 +1591,27 @@ def test_route_update_no_fields_fails(runner, mock_api):
 # ---------------------------------------------------------------------------
 
 
-def test_acme_providers_list_of_dicts(runner, mock_api):
-    mock_api.get("/v1/app-gateways/acme/dns-providers").mock(
-        return_value=httpx.Response(
-            200,
-            json=[
-                {
-                    "name": "ionos",
-                    "label": "IONOS",
-                    "required_credentials": ["IONOS_API_KEY"],
-                },
-                {
-                    "name": "ovh",
-                    "label": "OVHcloud",
-                    "required_credentials": [
-                        "OVH_APPLICATION_KEY",
-                        "OVH_APPLICATION_SECRET",
-                        "OVH_CONSUMER_KEY",
-                    ],
-                },
-            ],
-        )
-    )
-    result = runner.invoke(app, ["appgw", "acme-providers"])
-    assert result.exit_code == 0, result.stdout
-    assert "ionos" in result.stdout
-    assert "OVHcloud" in result.stdout
-    assert "Providers DNS-01 disponibles (2)" in result.stdout
-
-
-def test_acme_providers_envelope_form(runner, mock_api):
+def test_acme_providers_forme_de_l_api(runner, mock_api):
+    """Forme réelle de l'API (`{clé: {label, fields}}`, catalogue partagé avec
+    le LB). Les anciens tests utilisaient une liste et une enveloppe
+    `{"providers": [...]}` que l'API ne rend pas : la commande affichait une
+    liste vide en vrai."""
     mock_api.get("/v1/app-gateways/acme/dns-providers").mock(
         return_value=httpx.Response(
             200,
             json={
-                "providers": [
-                    {"name": "cloudflare", "label": "Cloudflare"},
-                ]
+                "cloudflare": {"label": "Cloudflare", "fields": ["api_token"]},
+                "route53": {"label": "AWS Route53",
+                            "fields": ["aws_access_key_id", "aws_secret_access_key"]},
             },
         )
     )
     result = runner.invoke(app, ["appgw", "acme-providers"])
     assert result.exit_code == 0, result.stdout
     assert "cloudflare" in result.stdout
+    assert "AWS Route53" in result.stdout
+    assert "aws_access_key_id" in result.stdout
+    assert "Providers DNS-01 disponibles (2)" in result.stdout
 
 
 def test_acme_providers_500(runner, mock_api):

@@ -1,4 +1,4 @@
-"""Tests pour `cetic k8s` — create --tier, list (colonne Tier), kubeconfig --mode.
+"""Tests pour `cetic k8s` — create --plan/--tier, list (colonne Plan), kubeconfig --mode.
 
 Cascade côté CLI v0.17.0 d'une feature CCKS HA livrée par CCP api v2.6.9 :
 - POST /v1/k8s/clusters accepte body `tier: dev|prod`
@@ -54,11 +54,17 @@ def _create_args(*extra: str) -> list[str]:
         "--vpc", VPC_ID,
         "--vnet", VNET_ID,
         "--template", "clks-capi-debian-13",
+        # Version explicite : sans elle, la CLI lit la dernière version
+        # disponible.
+        *([] if "--version" in extra else ["--version", "1.31.0"]),
+        # OS explicite : avec --template et sans --os, la CLI lit l'OS du
+        # template.
+        *([] if "--os" in extra else ["--os", "flatcar"]),
         *extra,
     ]
 
 
-def test_create_default_tier_is_dev(runner, mock_api):
+def test_create_default_leaves_plan_to_server(runner, mock_api):
     captured: dict[str, Any] = {}
 
     def _capture(request: httpx.Request) -> httpx.Response:
@@ -68,10 +74,14 @@ def test_create_default_tier_is_dev(runner, mock_api):
     mock_api.post("/v1/k8s/clusters").mock(side_effect=_capture)
     result = runner.invoke(app, _create_args())
     assert result.exit_code == 0, result.stdout
-    assert captured["body"]["tier"] == "dev"
+    # Ni --plan ni --tier : le serveur applique son défaut (starter).
+    assert "plan" not in captured["body"]
+    assert "tier" not in captured["body"]
+    assert "déprécié" not in result.output
+    assert "plan : starter" in result.stdout
 
 
-def test_create_tier_prod(runner, mock_api):
+def test_create_tier_prod_maps_to_standard_with_warning(runner, mock_api):
     captured: dict[str, Any] = {}
 
     def _capture(request: httpx.Request) -> httpx.Response:
@@ -81,8 +91,14 @@ def test_create_tier_prod(runner, mock_api):
     mock_api.post("/v1/k8s/clusters").mock(side_effect=_capture)
     result = runner.invoke(app, _create_args("--tier", "prod"))
     assert result.exit_code == 0, result.stdout
+    # `tier` transmis avec `plan` : une API antérieure à #2143 ignore `plan`.
+    assert captured["body"]["plan"] == "standard"
     assert captured["body"]["tier"] == "prod"
     assert "Cluster créé" in result.stdout
+    # Avertissement de dépréciation sur stderr, pas dans stdout.
+    assert "déprécié" in result.stderr
+    assert "--plan standard" in result.stderr
+    assert "déprécié" not in result.stdout
 
 
 def test_create_tier_case_insensitive(runner, mock_api):
@@ -95,7 +111,7 @@ def test_create_tier_case_insensitive(runner, mock_api):
     mock_api.post("/v1/k8s/clusters").mock(side_effect=_capture)
     result = runner.invoke(app, _create_args("--tier", "PROD"))
     assert result.exit_code == 0, result.stdout
-    # Normalisé en lowercase avant d'être envoyé.
+    assert captured["body"]["plan"] == "standard"
     assert captured["body"]["tier"] == "prod"
 
 
@@ -108,31 +124,25 @@ def test_create_tier_invalid_rejected(runner, mock_api):
 
 
 # ---------------------------------------------------------------------------
-# list — colonne Tier
+# list — colonne Plan (le tier, déprécié, reste dans le JSON)
 # ---------------------------------------------------------------------------
 
 
-def test_list_table_shows_tier_column(runner, mock_api):
+def test_list_table_shows_plan_column(runner, mock_api):
+    pro = _cluster("22222222-3333-4444-5555-666666666666", "ccks-prod", tier="prod")
+    pro["plan"] = "pro"
     mock_api.get("/v1/k8s/clusters").mock(
         return_value=httpx.Response(
             200,
-            json=[
-                _cluster(CLUSTER_ID, "ccks-dev", tier="dev"),
-                _cluster(
-                    "22222222-3333-4444-5555-666666666666",
-                    "ccks-prod",
-                    tier="prod",
-                ),
-            ],
+            json=[_cluster(CLUSTER_ID, "ccks-dev", tier="dev"), pro],
         )
     )
     result = runner.invoke(app, ["k8s", "list"])
     assert result.exit_code == 0, result.stdout
-    # En-tête de colonne présent.
-    assert "Tier" in result.stdout
-    # Les 2 valeurs apparaissent.
-    assert "dev" in result.stdout
-    assert "prod" in result.stdout
+    assert "Plan" in result.stdout
+    # Sans champ `plan` (API antérieure), il est déduit du tier : dev → starter.
+    assert "starter" in result.stdout
+    assert "pro" in result.stdout
     assert "ccks-dev" in result.stdout
     assert "ccks-prod" in result.stdout
 
@@ -154,14 +164,13 @@ def test_list_json_exposes_tier(runner, mock_api, monkeypatch):
     data = json.loads(result.stdout)
     assert isinstance(data, list)
     assert len(data) == 2
-    # Le rendu JSON conserve le tier brut (pas le markup Rich).
-    tiers = {row["tier"] for row in data}
-    assert "dev" in str(tiers)
-    assert "prod" in str(tiers)
+    # Le rendu JSON conserve les valeurs brutes (pas le markup Rich).
+    assert {row["tier"] for row in data} == {"dev", "prod"}
+    assert {row["plan"] for row in data} == {"starter", "standard"}
 
 
 def test_list_legacy_payload_without_tier(runner, mock_api):
-    """Backend ancien qui ne renvoie pas encore `tier` → fallback `—`."""
+    """Backend ancien qui ne renvoie ni `plan` ni `tier` → fallback `—`."""
     legacy = {
         "id": CLUSTER_ID,
         "name": "old-ccks",
@@ -172,7 +181,7 @@ def test_list_legacy_payload_without_tier(runner, mock_api):
     mock_api.get("/v1/k8s/clusters").mock(return_value=httpx.Response(200, json=[legacy]))
     result = runner.invoke(app, ["k8s", "list"])
     assert result.exit_code == 0, result.stdout
-    assert "Tier" in result.stdout
+    assert "Plan" in result.stdout
     assert "old-ccks" in result.stdout
 
 
@@ -546,7 +555,8 @@ def _template(
     return {
         "os": os_slug,
         "os_key": os_key,
-        "os_label": {"flatcar": "Flatcar", "ubuntu": "Ubuntu", "rocky9": "Rocky Linux 9"}[os_slug],
+        "os_label": {"flatcar": "Flatcar", "ubuntu": "Ubuntu", "rocky10": "Rocky Linux 10",
+                     "rocky9": "Rocky Linux 9"}[os_slug],
         "display_name": f"Kubernetes {k8s_version} ({os_slug})",
         "k8s_version": k8s_version,
         "region": region,
@@ -562,11 +572,15 @@ def test_create_default_os_is_flatcar(runner, mock_api):
         return httpx.Response(201, json=_cluster(status="Provisioning"))
 
     mock_api.post("/v1/k8s/clusters").mock(side_effect=_capture)
-    # --template fourni → pas de lookup templates.
-    result = runner.invoke(app, _create_args())
+    # Ni --os ni --template : défaut flatcar, template résolu dans la liste.
+    mock_api.get("/v1/k8s/templates").mock(return_value=httpx.Response(200, json=[
+        _template("ubuntu", "kube-v1-31-0-ubuntu", "1.31.0"),
+        _template("flatcar", "kube-v1-31-0-flatcar", "1.31.0")]))
+    result = runner.invoke(app, ["k8s", "create", "--name", "ccks-prod", "--region", "fr-par-1",
+                                 "--vpc", VPC_ID, "--vnet", VNET_ID, "--version", "1.31.0"])
     assert result.exit_code == 0, result.stdout
     assert captured["body"]["os_image"] == "flatcar"
-    assert captured["body"]["os_template_key"] == "clks-capi-debian-13"
+    assert captured["body"]["os_template_key"] == "kube-v1-31-0-flatcar"
 
 
 def test_create_os_explicit_sent(runner, mock_api):
@@ -587,19 +601,27 @@ def test_create_os_case_insensitive(runner, mock_api):
 
     def _capture(request: httpx.Request) -> httpx.Response:
         captured["body"] = json.loads(request.content)
-        return httpx.Response(201, json=_cluster(os_image="rocky9"))
+        return httpx.Response(201, json=_cluster(os_image="rocky10"))
 
     mock_api.post("/v1/k8s/clusters").mock(side_effect=_capture)
-    result = runner.invoke(app, _create_args("--os", "ROCKY9"))
+    result = runner.invoke(app, _create_args("--os", "ROCKY10"))
     assert result.exit_code == 0, result.stdout
-    assert captured["body"]["os_image"] == "rocky9"
+    assert captured["body"]["os_image"] == "rocky10"
 
 
 def test_create_os_invalid_rejected(runner, mock_api):
     result = runner.invoke(app, _create_args("--os", "windows"))
     assert result.exit_code == 1
-    assert "invalide" in result.stdout.lower()
+    assert "invalide" in result.stderr.lower()
     assert not any(call.request.method == "POST" for call in mock_api.calls)
+
+
+def test_create_os_rocky9_refused(runner, mock_api):
+    """cetic-cloud-platform#2155 : Rocky Linux 9 retiré, refusé avec un message clair."""
+    result = runner.invoke(app, _create_args("--os", "Rocky9"))
+    assert result.exit_code == 1
+    assert "Rocky Linux 9 est retiré" in " ".join(result.stderr.split())
+    assert not mock_api.calls
 
 
 def test_create_resolves_template_from_os_and_version(runner, mock_api):
@@ -610,7 +632,7 @@ def test_create_resolves_template_from_os_and_version(runner, mock_api):
         return_value=httpx.Response(200, json=[
             _template("flatcar", "kube-v1-31-0-flatcar"),
             _template("ubuntu", "kube-v1-31-0-ubuntu"),
-            _template("rocky9", "kube-v1-31-0-rocky9"),
+            _template("rocky10", "kube-v1-31-0-rocky10"),
         ])
     )
 
@@ -644,7 +666,7 @@ def test_create_no_matching_template_errors(runner, mock_api):
         "--region", "fr-par-1",
         "--vpc", VPC_ID,
         "--vnet", VNET_ID,
-        "--os", "rocky9",
+        "--os", "rocky10",
     ]
     result = runner.invoke(app, args)
     assert result.exit_code == 1
@@ -668,11 +690,12 @@ def test_resolve_os_template_key_unit():
     ) is None
     # OS absent → None.
     assert _resolve_os_template_key(
-        templates, region="fr-par-1", k8s_version="v1.31.0", os_slug="rocky9"
+        templates, region="fr-par-1", k8s_version="v1.31.0", os_slug="rocky10"
     ) is None
 
 
 def test_list_shows_os_column(runner, mock_api):
+    # `rocky9` lu en base (retiré en écriture, #2155) : affiché tel quel.
     mock_api.get("/v1/k8s/clusters").mock(
         return_value=httpx.Response(200, json=[
             _cluster(CLUSTER_ID, "ccks-ubuntu", os_image="ubuntu"),
@@ -725,7 +748,8 @@ def test_create_pool_version_sent_in_initial_pool(runner, mock_api):
     mock_api.post("/v1/k8s/clusters").mock(side_effect=_capture)
     result = runner.invoke(app, _create_args("--version", "v1.32.0", "--pool-version", "v1.31.0"))
     assert result.exit_code == 0, result.stdout
-    assert captured["body"]["k8s_version"] == "v1.32.0"
+    # L'API refuse le « v » à la création du cluster : la CLI le retire ; les pools l'acceptent.
+    assert captured["body"]["k8s_version"] == "1.32.0"
     assert captured["body"]["initial_pool"]["k8s_version"] == "v1.31.0"
 
 
@@ -943,3 +967,209 @@ def test_create_survives_unreadable_vnet_list(runner, mock_api):
     result = runner.invoke(app, _create_args())
     assert result.exit_code == 0, result.stdout
     assert "Cluster créé" in result.stdout
+
+
+def test_create_sans_version_prend_la_plus_recente_sans_v(runner, mock_api):
+    """L'ancien défaut `v1.31.0` ne correspondait
+    à aucun build, et l'API refuse le « v » à la création d'un cluster."""
+    captured: dict[str, Any] = {}
+    mock_api.get("/v1/k8s/templates").mock(return_value=httpx.Response(200, json=[
+        _template("flatcar", "kube-v1-33-2-flatcar", "1.33.2"),
+        _template("flatcar", "kube-v1-34-8-flatcar", "1.34.8"),
+        _template("ubuntu", "kube-v1-35-0-ubuntu", "1.35.0"),
+    ]))
+
+    def _capture(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(201, json=_cluster(status="Provisioning"))
+
+    mock_api.post("/v1/k8s/clusters").mock(side_effect=_capture)
+    result = runner.invoke(app, ["k8s", "create", "--name", "ccks-prod", "--region", "fr-par-1",
+                                 "--vpc", VPC_ID, "--vnet", VNET_ID])
+    assert result.exit_code == 0, result.stdout + result.stderr
+    assert captured["body"]["k8s_version"] == "1.34.8"
+    assert captured["body"]["os_template_key"] == "kube-v1-34-8-flatcar"
+
+
+def test_create_version_avec_v_envoyee_sans_v(runner, mock_api):
+    captured: dict[str, Any] = {}
+    mock_api.get("/v1/k8s/templates").mock(return_value=httpx.Response(200, json=[
+        _template("flatcar", "kube-v1-34-8-flatcar", "1.34.8")]))
+
+    def _capture(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(201, json=_cluster(status="Provisioning"))
+
+    mock_api.post("/v1/k8s/clusters").mock(side_effect=_capture)
+    result = runner.invoke(app, ["k8s", "create", "--name", "ccks-prod", "--region", "fr-par-1",
+                                 "--vpc", VPC_ID, "--vnet", VNET_ID, "--version", "v1.34.8"])
+    assert result.exit_code == 0, result.stdout + result.stderr
+    assert captured["body"]["k8s_version"] == "1.34.8"
+    assert captured["body"]["os_template_key"] == "kube-v1-34-8-flatcar"
+
+
+def test_create_template_sans_version_prend_la_version_du_template(runner, mock_api):
+    """Avec --template, la version est celle du template,
+    pas la plus récente de la région (la casse de la région est couverte par
+    `test_create_sans_version_region_insensible_a_la_casse`)."""
+    captured: dict[str, Any] = {}
+    mock_api.get("/v1/k8s/templates").mock(return_value=httpx.Response(200, json=[
+        _template("flatcar", "kube-v1-33-2", "1.33.2", region="FR-PAR-1"),
+        _template("flatcar", "kube-v1-34-8", "1.34.8", region="FR-PAR-1"),
+    ]))
+
+    def _capture(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(201, json=_cluster(status="Provisioning"))
+
+    mock_api.post("/v1/k8s/clusters").mock(side_effect=_capture)
+    result = runner.invoke(app, ["k8s", "create", "--name", "ccks-prod", "--region", "fr-par-1",
+                                 "--vpc", VPC_ID, "--vnet", VNET_ID, "--template", "kube-v1-33-2"])
+    assert result.exit_code == 0, result.stdout + result.stderr
+    assert captured["body"]["k8s_version"] == "1.33.2"
+    assert captured["body"]["os_template_key"] == "kube-v1-33-2"
+
+
+def test_create_sans_version_region_insensible_a_la_casse(runner, mock_api):
+    captured: dict[str, Any] = {}
+    mock_api.get("/v1/k8s/templates").mock(return_value=httpx.Response(200, json=[
+        _template("flatcar", "kube-v1-34-8", "1.34.8", region="RNN")]))
+
+    def _capture(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(201, json=_cluster(status="Provisioning"))
+
+    mock_api.post("/v1/k8s/clusters").mock(side_effect=_capture)
+    result = runner.invoke(app, ["k8s", "create", "--name", "ccks-prod", "--region", "rnn",
+                                 "--vpc", VPC_ID, "--vnet", VNET_ID])
+    assert result.exit_code == 0, result.stdout + result.stderr
+    assert captured["body"]["k8s_version"] == "1.34.8"
+
+
+def test_create_template_inconnu_dans_la_region(runner, mock_api):
+    mock_api.get("/v1/k8s/templates").mock(return_value=httpx.Response(200, json=[
+        _template("flatcar", "kube-v1-34-8", "1.34.8")]))
+    post = mock_api.post("/v1/k8s/clusters").mock(return_value=httpx.Response(201, json={}))
+    result = runner.invoke(app, ["k8s", "create", "--name", "ccks-prod", "--region", "fr-par-1",
+                                 "--vpc", VPC_ID, "--vnet", VNET_ID, "--template", "kube-absent"])
+    assert result.exit_code == 1
+    assert "Template inconnu" in result.stdout
+    assert not post.called
+
+
+def test_create_template_sans_os_prend_l_os_du_template(runner, mock_api):
+    """`--template` d'un template ubuntu sans `--os` : `os_image` est celui du
+    template (le défaut `flatcar` faisait dériver d'autres `matchTags`)."""
+    captured: dict[str, Any] = {}
+    mock_api.get("/v1/k8s/templates").mock(return_value=httpx.Response(200, json=[
+        _template("ubuntu", "kube-v1-34-8", "1.34.8")]))
+
+    def _capture(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(201, json=_cluster(status="Provisioning"))
+
+    mock_api.post("/v1/k8s/clusters").mock(side_effect=_capture)
+    result = runner.invoke(app, ["k8s", "create", "--name", "ccks-prod", "--region", "fr-par-1",
+                                 "--vpc", VPC_ID, "--vnet", VNET_ID, "--template", "kube-v1-34-8",
+                                 "--version", "1.34.8"])
+    assert result.exit_code == 0, result.stdout + result.stderr
+    assert captured["body"]["os_image"] == "ubuntu"
+
+
+def test_create_template_et_os_incompatibles(runner, mock_api):
+    """La clé n'existe qu'en Ubuntu dans la région : `--os flatcar` est refusé."""
+    mock_api.get("/v1/k8s/templates").mock(return_value=httpx.Response(200, json=[
+        _template("ubuntu", "kube-v1-34-8", "1.34.8")]))
+    post = mock_api.post("/v1/k8s/clusters").mock(return_value=httpx.Response(201, json={}))
+    result = runner.invoke(app, ["k8s", "create", "--name", "ccks-prod", "--region", "fr-par-1",
+                                 "--vpc", VPC_ID, "--vnet", VNET_ID, "--template", "kube-v1-34-8",
+                                 "--os", "flatcar"])
+    assert result.exit_code == 1
+    assert "n'existe pas en Flatcar" in result.stdout
+    assert not post.called
+
+
+def test_os_rocky9_retire_mais_lisible() -> None:
+    """Rocky Linux 9 retiré des valeurs autorisées ; une valeur `rocky9` lue
+    garde son libellé."""
+    from cetic.commands import k8s as k8s_cmd
+
+    assert k8s_cmd.VALID_OS == ("flatcar", "ubuntu", "rocky10")
+    assert k8s_cmd._fmt_os("rocky10") == "Rocky Linux 10"
+    assert k8s_cmd._fmt_os("rocky9") == "Rocky Linux 9"
+
+
+
+def _multi_os() -> list[dict[str, Any]]:
+    """Format réel de l'API : la même clé `kube-v1-34-8` pour chaque OS, liste
+    triée par (région, version, OS)."""
+    return [_template("flatcar", "kube-v1-34-8", "1.34.8"),
+            _template("rocky10", "kube-v1-34-8", "1.34.8"),
+            _template("ubuntu", "kube-v1-34-8", "1.34.8")]
+
+
+def test_create_template_partage_et_os_ubuntu_sans_version(runner, mock_api):
+    """`--template kube-v1-34-8 --os ubuntu` sans `--version` était
+    refusé (la première entrée, Flatcar, était prise)."""
+    captured: dict[str, Any] = {}
+    mock_api.get("/v1/k8s/templates").mock(return_value=httpx.Response(200, json=_multi_os()))
+
+    def _capture(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(201, json=_cluster(status="Provisioning"))
+
+    mock_api.post("/v1/k8s/clusters").mock(side_effect=_capture)
+    result = runner.invoke(app, ["k8s", "create", "--name", "ccks-prod", "--region", "fr-par-1",
+                                 "--vpc", VPC_ID, "--vnet", VNET_ID, "--template", "kube-v1-34-8",
+                                 "--os", "ubuntu"])
+    assert result.exit_code == 0, result.stdout + result.stderr
+    assert captured["body"]["os_image"] == "ubuntu"
+    assert captured["body"]["os_template_key"] == "kube-v1-34-8"
+    assert captured["body"]["k8s_version"] == "1.34.8"
+
+
+def test_create_template_partage_sans_os_garde_flatcar(runner, mock_api):
+    """Clé partagée par plusieurs OS, sans `--os` : défaut Flatcar (l'OS ne se
+    déduit pas de la clé), jamais « le premier de la liste »."""
+    captured: dict[str, Any] = {}
+    liste = list(reversed(_multi_os()))  # ubuntu en premier : l'ordre ne doit pas compter
+    mock_api.get("/v1/k8s/templates").mock(return_value=httpx.Response(200, json=liste))
+
+    def _capture(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(201, json=_cluster(status="Provisioning"))
+
+    mock_api.post("/v1/k8s/clusters").mock(side_effect=_capture)
+    result = runner.invoke(app, ["k8s", "create", "--name", "ccks-prod", "--region", "fr-par-1",
+                                 "--vpc", VPC_ID, "--vnet", VNET_ID, "--template", "kube-v1-34-8"])
+    assert result.exit_code == 0, result.stdout + result.stderr
+    assert captured["body"]["os_image"] == "flatcar"
+
+
+def test_create_template_liste_vide_avec_version_passe(runner, mock_api):
+    """Région sans prérequis CCKS (liste vide) ou liste illisible :
+    `--template` + `--version` suffit, comme avant."""
+    captured: dict[str, Any] = {}
+    mock_api.get("/v1/k8s/templates").mock(return_value=httpx.Response(403, json={"detail": "x"}))
+
+    def _capture(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(201, json=_cluster(status="Provisioning"))
+
+    mock_api.post("/v1/k8s/clusters").mock(side_effect=_capture)
+    result = runner.invoke(app, ["k8s", "create", "--name", "ccks-prod", "--region", "fr-par-1",
+                                 "--vpc", VPC_ID, "--vnet", VNET_ID, "--template", "ccks-capi-x",
+                                 "--version", "1.34.8"])
+    assert result.exit_code == 0, result.stdout + result.stderr
+    assert captured["body"]["os_template_key"] == "ccks-capi-x"
+    assert captured["body"]["os_image"] == "flatcar"
+
+
+def test_create_template_liste_vide_sans_version_demande_version(runner, mock_api):
+    mock_api.get("/v1/k8s/templates").mock(return_value=httpx.Response(200, json=[]))
+    post = mock_api.post("/v1/k8s/clusters").mock(return_value=httpx.Response(201, json={}))
+    result = runner.invoke(app, ["k8s", "create", "--name", "ccks-prod", "--region", "fr-par-1",
+                                 "--vpc", VPC_ID, "--vnet", VNET_ID, "--template", "ccks-capi-x"])
+    assert result.exit_code == 1
+    assert "Passez --version" in result.stdout
+    assert not post.called

@@ -6,10 +6,10 @@ Official command-line interface for [CETIC Cloud Platform](https://docs.cloud.ce
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue)](LICENSE)
 
 ```bash
-cetic auth login
+cetic auth login --sso github
 cetic vm create --name web-01 --region RNN --plan small
 cetic k8s kubeconfig <cluster-id> > ~/.kube/config
-cetic db pg create --name app-db --region RNN --vnet <VNET> --plan small
+cetic db pg create --name app-db --region RNN --vpc <VPC> --vnet <VNET> --plan small
 ```
 
 ## Installation
@@ -53,15 +53,15 @@ The CLI reads configuration from environment variables (priority over the config
 
 | Variable | Description | Default |
 |---|---|---|
-| `CCP_API_KEY` | API key (Bearer token) | — *(required)* |
+| `CCP_API_KEY` | API key (Bearer token) | — *(optional, overrides the stored credential)* |
 | `CCP_API_URL` | API base URL | `https://api.cloud.cetic-group.com` |
-| `CCP_REGION` | Active region | `RNN` |
+| `CCP_REGION` | Region (stored, not yet applied by commands: pass `--region`) | `RNN` |
 | `CCP_OUTPUT` | Output format | `table` *(table / json / yaml)* |
-| `CCP_LANG` | Language | `fr` *(fr / en)* |
+| `CCP_LANG` | Language (no effect: the CLI is in French) | `fr` |
 
 > Upgrading from a previous version? Your old config (`~/.config/cetic/config.toml`) is migrated automatically to `~/.ccp/config` on first run.
 
-Generate an API key in the CETIC Cloud console under **Settings → API Keys**, or use `cetic auth login` for interactive authentication.
+Generate an API key in the CETIC Cloud console under **Settings → API Keys**, then `cetic auth login --api-key` to store it, or use `cetic auth login --sso github|google` for browser authentication. Email and password login is not available in the CLI: it requires the console login page's anti-bot check.
 
 > **Trousseau système** : les mots de passe admin des registries de conteneurs (`cetic registry`) sont stockés dans le trousseau système via la lib `keyring` (Keychain macOS, libsecret/GNOME Keyring Linux, Credential Manager Windows). Le CLI propose la sauvegarde à la création — vous pouvez aussi répondre `n` et fournir le mot de passe au login interactif.
 
@@ -103,7 +103,7 @@ limit, IP allow/deny, WAF, CORS, basic auth) — tout en un seul produit.
 
    ```bash
    cetic appgw create --name web-edge --region RNN --plan small \
-     --vpc prod --vnet web-tier
+     --vnet <VNET_UUID>
    ```
 
 2. **Ajouter un listener** (hostname + cert ACME automatique) :
@@ -497,8 +497,10 @@ Cf. [docs/iam](https://docs.cloud.cetic-group.com/services/iam) pour le détail 
 
 ```bash
 # Authentication
-cetic auth login                  # interactive (email + password)
 cetic auth login --sso github     # SSO via le navigateur (github | google) — depuis v0.34.0
+cetic auth login --api-key        # store an API key created in the console (read from stdin)
+# Email + password: not available in the CLI (console anti-bot check).
+# CCP_API_KEY, when set, takes precedence over the stored credential.
 cetic auth whoami                 # show current identity
 
 # Compute
@@ -524,7 +526,7 @@ cetic container create --name api --region RNN --vnet <VNET> \
     --disk-gb 40                           # défaut = disque du plan si omis
 cetic container resize-disk <ID> --disk-gb 80    # agrandissement uniquement
 cetic vm resize-disk <ID> --disk-gb 100
-cetic k8s create --name prod --region RNN --disk-gb 60          # pool initial
+cetic k8s create --name prod --region RNN --disk-gb 60          # pool initial (défaut 20 Go, fixé à la création)
 cetic k8s pool create <cluster-id> --name gpu --disk-gb 60
 cetic db pg resize-disk <ID> --storage-gb 50     # idem mysql/redis/mongo
 cetic registry create --name reg --region RNN --storage-gb 100
@@ -555,7 +557,8 @@ cetic appgw plans                     # plans Application Gateway (appgw-small/m
 # Kubernetes
 cetic k8s list
 cetic k8s create --name prod --region RNN --pool-plan medium --pool-min 1 --pool-max 5
-cetic k8s create --name prod --region RNN --os ubuntu   # OS des nœuds : flatcar (défaut)|ubuntu|rocky9
+cetic k8s create --name prod --region RNN --os ubuntu   # OS des nœuds : flatcar (défaut)|ubuntu|rocky10
+cetic k8s update <cluster-id> --os ubuntu   # OS par défaut des nouveaux pools (les pools existants gardent le leur)
 cetic k8s create --name prod --region RNN --version v1.32.0 --pool-version v1.31.0  # --version=control plane, --pool-version=workers du pool initial (≤ CP, omis=hérite)
 cetic k8s kubeconfig <cluster-id> > ~/.kube/config
 cetic k8s plans                       # plans node pool (restriction CCKS appliquée)
@@ -566,6 +569,64 @@ cetic k8s pool list <cluster-id>      # colonne Version : version du pool (worke
 cetic k8s pool create <cluster-id> --name gpu --version v1.31.0   # --version=workers (≤ CP, omis=hérite)
 cetic k8s pool update <cluster-id> <pool-id> --version v1.31.2    # pin/upgrade la version du pool
 
+# Kubernetes — plans, mises à niveau, maintenance, SSO (cetic-cloud-platform#2143)
+cetic k8s cluster-plans               # starter (gratuit) | standard | pro : nœuds max, etcd, HA, prix
+cetic k8s create --name prod --region RNN --plan standard   # --tier dev|prod déprécié (dev=starter, prod=standard)
+cetic k8s set-plan <cluster-id> --plan pro                  # standard ↔ pro à chaud ; starter ↔ payant = recréer
+cetic k8s get <cluster-id>            # plan, nœuds max, volume etcd, patch disponible, mise à niveau en cours
+cetic k8s upgrade-version <cluster-id> --version v1.32.0    # PLAN DE CONTRÔLE seul (les pools restent épinglés)
+cetic k8s pool upgrade <cluster-id> <pool-id> --version v1.32.0   # puis chaque pool
+cetic k8s upgrade-patch <cluster-id>  # patch disponible en un geste : plan de contrôle puis pools
+cetic k8s upgrades <cluster-id>       # historique (manuelles et automatiques)
+cetic k8s upgrade-cancel <cluster-id> # annule les étapes restantes d'une mise à niveau en pause
+cetic k8s maintenance get <cluster-id>
+cetic k8s maintenance set <cluster-id> --auto-mineure --jours sam,dim --heure-debut 03:00 \
+    --gel 2026-12-20:2027-01-03       # fenêtre (options omises = inchangées), périodes de gel
+cetic k8s oidc set <cluster-id> --issuer-url https://sso.example.com/realms/acme --client-id kube
+cetic k8s kubeconfig <cluster-id> --mode sso > ~/.kube/config     # kubelogin (kubectl oidc-login)
+cetic k8s kubeconfig <cluster-id> --mode sso-private > ~/.kube/config   # SSO par l'endpoint privé (VPN/VNet, sans IP publique)
+cetic k8s oidc delete <cluster-id>
+
+# Kubernetes — DNS personnalisé et DNS privé (cetic-cloud-platform#2181)
+cetic k8s get <cluster-id>            # custom_dns, et private_dns : état, zones du VPC, motif d'attente
+cetic k8s dns get <cluster-id>        # détail : domaines personnalisés, zones du VPC, zones exclues, résolveur
+cetic k8s dns set <cluster-id> -d corp.example=10.0.1.10,10.0.1.11 -d lab.example=10.0.2.53
+                                      # remplace TOUTE la liste : 5 domaines au plus, 1 ou 2 serveurs
+                                      # (le second en secours) dans un sous-réseau du VPC, port 53
+cetic k8s dns clear <cluster-id>      # vide le DNS personnalisé (les zones DNS privées du VPC restent)
+```
+
+> **DNS du cluster.** Les zones DNS privées du VPC sont ajoutées d'office au
+> CoreDNS du cluster ; `cetic k8s dns set` y ajoute vos propres domaines, résolus
+> par vos serveurs. Aucun redémarrage : CoreDNS recharge sa configuration, active
+> en 2 minutes au plus. Un refus de l'API (serveur hors du VPC, zone déjà portée
+> par le DNS privé du VPC…) est détaillé ligne par ligne.
+>
+> **Kubeconfig SSO.** `--mode sso` passe par l'endpoint public (IP publique
+> attachée) ; `--mode sso-private` par l'endpoint privé du VNet, celui de
+> `--mode private` (VPN ou VNet). Les deux imposent PKCE (`S256`).
+
+> **Changements de comportement (cetic-cloud-platform#2143)**
+> - `cetic k8s upgrade-version` (et l'ancien `cetic k8s upgrade`, désormais alias
+>   déprécié) ne met plus à niveau que le **plan de contrôle** : les pools qui
+>   héritaient de sa version restent sur l'ancienne. La commande liste chaque pool
+>   concerné avec la commande exacte `cetic k8s pool upgrade <cluster> <pool> --version <X>` ;
+>   pour un patch, `cetic k8s upgrade-patch` traite plan de contrôle et pools en une fois.
+> - `cetic k8s create --tier` est déprécié au profit de `--plan` (toujours transmis
+>   tel quel à l'API, avec le `plan` correspondant).
+> - `cetic k8s list -o json` : `tier` est la valeur brute (`dev`/`prod`, plus de balisage
+>   Rich) ; nouvelles clés `plan`, `patch_disponible`, `upgrade_en_cours`.
+> - Les erreurs de l'API des commandes `cetic k8s` sont écrites sur stderr.
+
+> **OS des nœuds (cetic-cloud-platform#2155)**
+> - L'OS du cluster (`os_image`) est l'**OS par défaut des nouveaux pools** :
+>   `cetic k8s update <cluster> --os <os>` le change sans recréer le cluster. Les
+>   pools qui en héritaient sont d'abord fixés sur leur OS actuel : aucun nœud ne
+>   change.
+> - Rocky Linux 9 (`rocky9`) est retiré : `--os rocky9` est refusé. Un cluster ou
+>   un pool qui le porterait encore reste affiché tel quel.
+
+```bash
 # Planificateur marche/arrêt (depuis v0.41.0) — éteindre nuits + week-ends
 cetic schedule list                                        # état ON/OFF + coût estimé/mois
 cetic schedule create weekend --vm web-01 --off "fri:20-mon:08"   # OFF vendredi 20h → lundi 08h
@@ -634,7 +695,7 @@ cetic lb update <lb-uuid> --error-page-file maintenance.html  # page d'indisponi
 cetic lb health <lb-uuid>                                    # instances en service par scale set
 
 # Application Gateways (L7 HTTP/HTTPS routing, depuis v0.11.0)
-cetic appgw create --name web-edge --region RNN --plan small --vpc prod --vnet web-tier
+cetic appgw create --name web-edge --region RNN --plan small --vnet <VNET_UUID>
 cetic appgw listener add web-edge --hostname api.example.com --acme-challenge http01
 cetic appgw tg create web-edge --name api-pool
 cetic appgw tg member add web-edge --tg-id <tg-uuid> --container <ct-uuid> --port 8080
@@ -661,12 +722,12 @@ cetic email account create contact@exemple.com          # mot de passe demandé,
 cetic email alias create info@exemple.com --to contact@exemple.com
 
 # Databases
-cetic db pg create --name app-db --region RNN --vnet <VNET> --plan small   # sans --engine-version : version par défaut du catalogue
+cetic db pg create --name app-db --region RNN --vpc <VPC> --vnet <VNET> --plan small   # sans --engine-version : version par défaut du catalogue
 cetic db pg versions                                     # versions proposées et version par défaut
-cetic db pg create --name app-db --region RNN --vnet <VNET> --engine-version 17
-cetic db pg create --name app-db --region RNN --vnet <VNET> --replicas 3 \
+cetic db pg create --name app-db --region RNN --vpc <VPC> --vnet <VNET> --engine-version 17
+cetic db pg create --name app-db --region RNN --vpc <VPC> --vnet <VNET> --replicas 3 \
     --database app --pgbouncer --tag prod                # HA (3 réplicas), base initiale, PgBouncer (HA seule, non modifiable)
-cetic db redis create --name cache --region RNN --vnet <VNET> --replicas 1  # --tier dev|prod reste accepté (dev = 1, prod = 3)
+cetic db redis create --name cache --region RNN --vpc <VPC> --vnet <VNET> --replicas 1  # --tier dev|prod reste accepté (dev = 1, prod = 3)
 cetic db pg credentials <id>
 
 # Extensions PostgreSQL — à activer d'abord sur l'instance par le support
