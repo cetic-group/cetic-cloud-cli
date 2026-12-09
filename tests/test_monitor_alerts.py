@@ -429,6 +429,8 @@ def test_ag_test(runner, mock_api):
     assert result.exit_code == 0, result.stdout
     assert route.called
     assert EVENT_ID in result.stdout
+    # 202 = mise en file, pas un envoi constaté (revue #2269, nit 5).
+    assert "demandée" in result.stdout and "envoyée" not in result.stdout
 
 
 # ---------------------------------------------------------------------------

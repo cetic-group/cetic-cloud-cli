@@ -737,7 +737,10 @@ def test_action_group(
     action_group: str = typer.Argument(..., metavar="ID|NOM"),
     workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
 ) -> None:
-    """Envoie une notification de test à tous les récepteurs (compte dans le plafond horaire)."""
+    """Demande une notification de test vers tous les récepteurs (compte dans le plafond horaire).
+
+    L'API répond 202 : la notification est mise en file, son résultat par
+    récepteur se lit ensuite dans l'historique."""
     ws = _ws_path(workspace)
     agid = _resolve_in(f"{ws}/action-groups", action_group, "groupe d'actions")
     try:
@@ -747,7 +750,7 @@ def test_action_group(
     if _structured():
         render_one(res, title="")
         return
-    rprint(f"[green]✓[/green] Notification de test envoyée (événement {res.get('event_id')}).")
+    rprint(f"[green]✓[/green] Notification de test demandée (événement {res.get('event_id')}).")
     rprint(f"[dim]Résultat par récepteur : cetic monitor alert history -w {escape(workspace)}"
            "[/dim]")
 
