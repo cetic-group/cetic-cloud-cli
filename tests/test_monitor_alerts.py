@@ -282,6 +282,24 @@ def test_rule_create_depuis_modele_garde_un_for_seconds_nul(runner, mock_api):
     assert body["threshold"] == 10 and body["template"] == "app_error_logs"
 
 
+def test_rule_create_depuis_le_modele_database_down(runner, mock_api):
+    """Revue #2269 n°6, point 3 : modèle des bases DBaaS connectées ; la
+    condition (requête, `<`, 1, 5 min, critical) est copiée telle quelle."""
+    modele = {"id": "database_down", "resource_type": "database", "signal": "metrics",
+              "query": 'max by (ccp_resource_id, ccp_resource_name) (ccp_resource_up{ccp_resource_type="database"})',
+              "operator": "<", "threshold": 1, "for_seconds": 300, "severity": "critical"}
+    mock_api.get(f"{BASE}/alert-templates").mock(
+        return_value=httpx.Response(200, json=[*TEMPLATES, modele]))
+    route = mock_api.post(f"{BASE}/alert-rules").mock(
+        return_value=httpx.Response(201, json=_rule()))
+    result = runner.invoke(app, ["monitor", "alert", "rule", "create", "-w", WS_ID,
+                                 "--name", "base arrêtée", "--from-template", "database_down"])
+    assert result.exit_code == 0, result.stdout
+    body = _body(route)
+    assert body["template"] == "database_down" and body["query"] == modele["query"]
+    assert (body["operator"], body["threshold"], body["for_seconds"], body["severity"]) == ("<", 1, 300, "critical")
+
+
 def test_rule_delete(runner, mock_api):
     route = mock_api.delete(f"{BASE}/alert-rules/{RULE_ID}").mock(
         return_value=httpx.Response(204))
