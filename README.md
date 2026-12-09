@@ -649,6 +649,18 @@ cetic scp 10.0.1.42:/var/log/app ./logs -r   # download récursif
 cetic volume list
 cetic bucket list
 cetic bucket create --name backups --region RNN
+cetic bucket list                                                 # colonne « Chiffrement » : aucun | clé client
+# Bucket à clé client (SSE-C) : vous fournissez la clé, CETIC ne la connaît pas et ne peut pas la récupérer
+# (clé perdue = fichiers perdus). Choix DÉFINITIF à la création ; le bucket reste TOUJOURS privé.
+cetic bucket create --name coffre --region RNN --encryption sse-c
+# Lien signé sur un bucket à clé client : celui qui l'utilise doit envoyer lui-même les en-têtes
+# x-amz-server-side-encryption-customer-algorithm (AES256), ...-customer-key et ...-customer-key-md5,
+# tous deux en base64. --password est refusé (un lien protégé passerait par la plateforme, qui ne doit pas voir la clé).
+cetic bucket presign <bucket-uuid> rapport.pdf --method PUT --content-length 2048 --content-type application/pdf
+# Clé de 32 octets aléatoires, gardée dans un fichier (jamais sur la ligne de commande ni dans l'historique du shell) :
+head -c 32 /dev/urandom > cle.bin                  # à conserver en lieu sûr
+base64 < cle.bin | tr -d '\n'                      # valeur de ...-customer-key
+openssl dgst -md5 -binary cle.bin | base64         # valeur de ...-customer-key-md5 (MD5 de la clé BRUTE, en base64)
 # Versionnage — on suspend, on ne désactive jamais (S3 ne revient pas à « jamais versionné »)
 cetic bucket versioning show <bucket-uuid>                       # état, durée de conservation, synchronisation
 cetic bucket versioning enable <bucket-uuid> --noncurrent-days 90   # active ou reprend (sans -d : durée en place, sinon 30 j)
