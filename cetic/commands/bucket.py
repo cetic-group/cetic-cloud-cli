@@ -11,8 +11,22 @@ from cetic.commands.bucket_versioning import versioning_app
 _ENC_LABELS = {"none": "aucun", "sse_c": "clé client"}
 
 
+_EXEMPLE_CLE = (
+    "Exemple (la clé reste dans un fichier, jamais sur la ligne de commande) :\n"
+    "  head -c 32 /dev/urandom > cle.bin            # 32 octets aléatoires, à conserver en lieu sûr\n"
+    "  base64 < cle.bin | tr -d '\\n'                # valeur de ...-customer-key\n"
+    "  openssl dgst -md5 -binary cle.bin | base64   # valeur de ...-customer-key-md5 "
+    "(MD5 de la clé brute)"
+)
+
+
 def _is_placeholder(v: object) -> bool:
-    """Valeur d'en-tête à fournir par le client (texte entre chevrons)."""
+    """Valeur d'en-tête à fournir par le client.
+
+    L'API signale ces valeurs par un texte entre chevrons (« <à fournir par le
+    client> ») ; on se fonde sur cette convention (premier caractère « < »). Si
+    l'API change de convention, adapter ce test.
+    """
     return isinstance(v, str) and v.startswith("<")
 
 
@@ -59,7 +73,10 @@ def get(bucket_id: str = typer.Argument(...)) -> None:
         rprint(f"[red]Erreur : {e.detail}[/red]")
         raise typer.Exit(1)
     if config.get_output() == "table":
-        b = {**b, "Chiffrement": _enc_label(b)}
+        # Une seule ligne lisible : le mode brut et le dictionnaire sont masqués
+        # (ils restent dans la sortie JSON/YAML).
+        b = {**{k: v for k, v in b.items() if k not in ("encryption_mode", "encryption")},
+             "Chiffrement": _enc_label(b)}
     render_one(b, title=f"Bucket {b.get('name', bucket_id)}")
 
 
@@ -80,8 +97,9 @@ def create(
     region: str = typer.Option(..., "--region", "-r"),
     encryption: str | None = typer.Option(
         None, "--encryption",
-        help="Chiffrement des fichiers : aucun (défaut) ou sse-c "
-             "(clé fournie par vous, jamais connue de CETIC)"),
+        help="Chiffrement des fichiers : aucun (défaut) ou sse-c (clé fournie par "
+             "vous, que CETIC ne connaît pas et ne peut pas récupérer). Choix "
+             "définitif ; un bucket sse-c reste toujours privé."),
 ) -> None:
     """Crée un bucket S3."""
     body: dict = {"name": name, "region": region}
@@ -242,7 +260,14 @@ def presign(
     """Génère une URL signée pour lire (GET) ou envoyer (PUT) un objet.
 
     Avec --content-length et --content-type, le stockage refuse tout envoi dont la
-    taille ou le type diffère. Le lien reste utilisable jusqu'à son expiration."""
+    taille ou le type diffère. Le lien reste utilisable jusqu'à son expiration.
+
+    Bucket à clé client (--encryption sse-c) : celui qui utilise le lien doit
+    envoyer les en-têtes de clé, la clé (32 octets) et son MD5 (de la clé brute),
+    tous deux en base64. --password est refusé sur ces buckets.
+
+    Exemple : head -c 32 /dev/urandom > cle.bin ; base64 < cle.bin | tr -d '\\n' ;
+    openssl dgst -md5 -binary cle.bin | base64"""
     method = method.upper()
     if method not in {"GET", "PUT"}:
         rprint("[red]La méthode doit être GET ou PUT.[/red]")
@@ -278,11 +303,14 @@ def presign(
     )
     if not headers:
         return
-    if any(_is_placeholder(v) for v in headers.values()):
-        rprint("[yellow]En-têtes à envoyer avec la requête :[/yellow]")
-        for k, v in shown.items():
-            rprint(f"  {k}: {v}")
+    a_fournir = any(_is_placeholder(v) for v in headers.values())
+    # Bornes de taille/type (valeurs fixes) : tout en-tête non SSE-C déjà renseigné.
+    fixes = any(not _is_placeholder(v) and not k.lower().startswith("x-amz-server-side-encryption")
+                for k, v in headers.items())
+    if a_fournir:
+        rprint("[yellow]En-têtes à envoyer avec la requête (à fournir par vous) :[/yellow]")
         rprint("[dim]Votre clé et son empreinte MD5 (base64) sont calculées de votre côté "
                "et ne sont jamais envoyés à CETIC.[/dim]")
-    else:
+        typer.echo(_EXEMPLE_CLE)
+    if fixes or not a_fournir:
         rprint("[yellow]L'envoi doit reprendre ces en-têtes à l'identique, sinon le stockage le refuse.[/yellow]")

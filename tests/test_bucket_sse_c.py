@@ -98,7 +98,7 @@ def _presign(mock_api, **kw: Any) -> None:
 SSE_HEADERS = {
     "x-amz-server-side-encryption-customer-algorithm": "AES256",
     "x-amz-server-side-encryption-customer-key": PLACEHOLDER,
-    "x-amz-server-side-encryption-customer-key-MD5": PLACEHOLDER,
+    "x-amz-server-side-encryption-customer-key-md5": PLACEHOLDER,
 }
 
 
@@ -109,7 +109,7 @@ def test_presign_affiche_les_en_tetes(runner, mock_api) -> None:
     out = " ".join(r.output.split())
     assert "En-têtes à envoyer avec la requête" in out
     assert "AES256" in out
-    assert "customer-key-MD5" in out
+    assert "customer-key-md5" in out
     assert "<votre valeur>" in out
     assert PLACEHOLDER not in out
     assert "jamais envoyés à CETIC" in out
@@ -120,14 +120,13 @@ def test_presign_rendu_exact_des_en_tetes(runner, mock_api) -> None:
     _presign(mock_api, required_headers={
         "x-amz-server-side-encryption-customer-algorithm": "AES256",
         "x-amz-server-side-encryption-customer-key": "<autre formulation>",
-        "x-amz-server-side-encryption-customer-key-MD5": "<à fournir par le client>",
+        "x-amz-server-side-encryption-customer-key-md5": "<à fournir par le client>",
     })
     r = runner.invoke(app, ["bucket", "presign", BID, "k"])
-    lines = [ln.strip() for ln in r.output.splitlines()]
-    assert "x-amz-server-side-encryption-customer-algorithm: AES256" in lines
-    assert "x-amz-server-side-encryption-customer-key: <votre valeur>" in lines
-    assert "x-amz-server-side-encryption-customer-key-MD5: <votre valeur>" in lines
-    assert "autre formulation" not in r.output
+    out = " ".join(r.output.split())
+    assert "AES256" in out
+    assert out.count("<votre valeur>") == 2
+    assert "autre formulation" not in out
 
 
 def test_list_json_sans_cle_inventee(runner, mock_api, monkeypatch) -> None:
@@ -154,3 +153,52 @@ def test_presign_json_intact(runner, mock_api, monkeypatch) -> None:
     _presign(mock_api, required_headers=SSE_HEADERS)
     r = runner.invoke(app, ["bucket", "presign", BID, "k"])
     assert json.loads(r.output)["required_headers"] == SSE_HEADERS
+
+
+def test_create_valeur_invalide_422_lisible(runner, mock_api) -> None:
+    mock_api.post("/v1/buckets").mock(return_value=httpx.Response(
+        422, json={"detail": [{"loc": ["body", "encryption_mode"], "msg": "valeur inconnue"}]}))
+    r = runner.invoke(app, ["bucket", "create", "-n", "c", "-r", "RNN", "--encryption", "zzz"])
+    assert r.exit_code == 1
+    assert "valeur inconnue" in r.output
+    assert "Traceback" not in r.output
+
+
+def test_presign_password_sur_sse_c_409_lisible(runner, mock_api) -> None:
+    mock_api.post(f"/v1/buckets/{BID}/presign").mock(return_value=httpx.Response(
+        409, json={"detail": {"code": "lien_protege_interdit",
+                              "message": "Un lien protégé par mot de passe est impossible sur ce bucket."}}))
+    r = runner.invoke(app, ["bucket", "presign", BID, "k", "--password", "abcd"])
+    assert r.exit_code == 1
+    assert "impossible sur ce bucket" in " ".join(r.output.split())
+
+
+def test_presign_lecture_get_sse_c(runner, mock_api) -> None:
+    _presign(mock_api, method="GET", required_headers=SSE_HEADERS)
+    r = runner.invoke(app, ["bucket", "presign", BID, "k"])
+    assert r.exit_code == 0, r.output
+    out = " ".join(r.output.split())
+    assert "<votre valeur>" in out and "head -c 32 /dev/urandom" in r.output
+    assert "openssl dgst -md5 -binary" in r.output
+
+
+def test_presign_melange_fixes_et_sse_c(runner, mock_api) -> None:
+    _presign(mock_api, required_headers={"Content-Length": "2048", **SSE_HEADERS})
+    r = runner.invoke(app, ["bucket", "presign", BID, "k", "-m", "PUT", "--content-length", "2048"])
+    out = " ".join(r.output.split())
+    assert "à fournir par vous" in out
+    assert "à l'identique" in out
+
+
+def test_presign_pas_de_doublon_daffichage(runner, mock_api) -> None:
+    _presign(mock_api, required_headers=SSE_HEADERS)
+    r = runner.invoke(app, ["bucket", "presign", BID, "k"])
+    assert "".join(r.output.split()).count("x-amz-server-side-encryption-customer-key-md5") == 1
+
+
+def test_get_table_sans_redondance(runner, mock_api) -> None:
+    mock_api.get(f"/v1/buckets/{BID}").mock(return_value=httpx.Response(
+        200, json=_bucket(encryption_mode="sse_c", encryption={"client_key_required": True})))
+    r = runner.invoke(app, ["bucket", "get", BID])
+    assert "clé client" in r.output
+    assert "encryption_mode" not in r.output and "client_key_required" not in r.output
