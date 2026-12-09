@@ -792,24 +792,31 @@ def history(
         render_one(data if isinstance(data, dict) else {"items": data}, title="")
         return
     items = _items(data)
-    rows = [
-        {
+    rows = []
+    for ev in items:
+        # Notifications non envoyées regroupées par heure (cetic-cloud-platform
+        # #2227) : `occurrences` les compte, `last_received_at` date la
+        # dernière ; leur nombre d'alertes est un maximum par notification.
+        occurrences = int(ev.get("occurrences") or 1)
+        alertes = len(ev.get("alerts") or []) + int(ev.get("truncated_alerts") or 0)
+        rows.append({
             "received_at": ev.get("received_at"),
+            "last_received_at": ev.get("last_received_at") or "—",
             "kind": ev.get("kind"),
             "rule": ev.get("rule_name") or "—",
             "status": ev.get("status"),
             "severity": ev.get("severity"),
-            "alerts": len(ev.get("alerts") or []) + int(ev.get("truncated_alerts") or 0),
+            "alerts": f"≤ {alertes}" if occurrences > 1 else alertes,
+            "occurrences": f"×{occurrences}",
             "notification": ev.get("notification_status"),
             "deliveries": _fmt_deliveries(ev.get("deliveries")),
-        }
-        for ev in items
-    ]
+        })
     render_list(rows, title=f"Historique des alertes ({len(rows)})",
-                columns=[("received_at", "Reçu"), ("kind", "Type"), ("rule", "Règle"),
+                columns=[("received_at", "Reçu"), ("last_received_at", "Dernière"),
+                         ("kind", "Type"), ("rule", "Règle"),
                          ("status", "État"), ("severity", "Sévérité"),
-                         ("alerts", "Alertes"), ("notification", "Notification"),
-                         ("deliveries", "Envois")])
+                         ("alerts", "Alertes"), ("occurrences", "Notifications"),
+                         ("notification", "Notification"), ("deliveries", "Envois")])
     next_before = data.get("next_before") if isinstance(data, dict) else None
     if next_before:
         rprint(f"[dim]Suite : --before {escape(str(next_before))}[/dim]")

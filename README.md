@@ -464,6 +464,10 @@ cetic monitor alert history -w prod --rule "CPU des VM" --limit 20
   ou `30s`, `5m`, `1h`.
 - La requête est vérifiée par le ruler de façon asynchrone : une erreur de
   syntaxe apparaît dans `sync_status = error` et `sync_error`.
+- `alert history` : les notifications non envoyées (plafond atteint, règle
+  sans groupe) d'une même règle sont regroupées par heure. La colonne
+  **Notifications** les compte (`×N`), **Dernière** date la dernière, et
+  **Alertes** donne alors un maximum par notification (`≤ N`).
 - En modification, `--label` et `--action-group` **remplacent** la liste
   (`--clear-labels`, `--clear-action-groups` pour vider) ; les options de
   récepteur d'un groupe d'actions remplacent tous les récepteurs, URL comprises

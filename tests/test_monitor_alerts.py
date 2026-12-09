@@ -492,6 +492,25 @@ def test_history_filtres_et_page_suivante(runner, mock_api):
     assert "--before 2026-12-09T09:00:00Z" in result.stdout
 
 
+def test_history_notifications_regroupees(runner, mock_api, monkeypatch):
+    """Notifications non envoyées regroupées par heure (cetic-cloud-platform
+    #2227, revue n°4, nit 4) : ×N, date de la dernière, maximum d'alertes."""
+    monkeypatch.setenv("COLUMNS", "250")
+    regroupe = {**_EVENT, "id": "g1", "alerts": [], "truncated_alerts": 25,
+                "notification_status": "throttled", "deliveries": [], "occurrences": 42,
+                "last_received_at": "2026-12-09T10:59:00Z"}
+    seul = {k: v for k, v in _EVENT.items() if k not in ("occurrences", "last_received_at")}
+    mock_api.get(f"{BASE}/alert-events").mock(return_value=httpx.Response(
+        200, json={"items": [regroupe, seul], "next_before": None}))
+    result = runner.invoke(app, ["monitor", "alert", "history", "-w", WS_ID])
+    assert result.exit_code == 0, result.stdout
+    assert "Notifications" in result.stdout and "Dernière" in result.stdout
+    assert "×42" in result.stdout and "≤ 25" in result.stdout
+    assert "2026-12-09T10:59:00Z" in result.stdout
+    # Événement ordinaire (ou API antérieure sans le champ) : ×1, compte exact.
+    assert "×1" in result.stdout and "≤ 3" not in result.stdout
+
+
 def test_history_json_brut(runner, mock_api, monkeypatch):
     monkeypatch.setenv("CCP_OUTPUT", "json")
     payload = {"items": [_EVENT], "next_before": None}
