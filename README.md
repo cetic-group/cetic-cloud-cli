@@ -428,6 +428,56 @@ cetic email alias update info@exemple.com --to seul@ailleurs.com   # REMPLACE
 cetic email alias delete info@exemple.com --yes
 ```
 
+## Alertes CCP Monitor
+
+`cetic monitor alert` décrit les **règles d'alerte** d'un espace Monitor et les
+**groupes d'actions** à notifier ; CCP les synchronise vers les rulers et
+l'Alertmanager de la région (jamais exposés directement). `--workspace` (`-w`)
+accepte l'UUID ou le nom de l'espace, les règles et groupes d'actions aussi.
+
+```bash
+# Qui notifier : membres de l'organisation par e-mail, webhook signé, Slack, Teams
+cetic monitor alert action-group create -w prod --name astreinte \
+  --email ops@exemple.fr --webhook https://hooks.exemple.fr/ccp \
+  --slack https://hooks.slack.com/services/T…/B…/…
+# → affiche le secret de signature des webhooks UNE SEULE FOIS
+cetic monitor alert action-group test astreinte -w prod
+cetic monitor alert action-group rotate-secret astreinte -w prod
+
+# Quoi surveiller : un modèle prêt à l'emploi, ou une requête PromQL/LogQL
+cetic monitor alert templates -w prod
+cetic monitor alert rule create -w prod --name "CPU des VM" \
+  --from-template vm_cpu_high --threshold 0.8 --action-group astreinte
+cetic monitor alert rule create -w prod --name erreurs-api --signal logs \
+  --query 'sum(count_over_time({app="api"} |= "ERROR" [5m]))' \
+  --operator gt --threshold 10 --for 0 --severity critical \
+  --label equipe=api --action-group astreinte
+cetic monitor alert rule get "CPU des VM" -w prod       # sync_status, sync_error
+cetic monitor alert rule update "CPU des VM" -w prod --disabled
+
+# Ce qui s'est passé (90 jours), page suivante avec --before
+cetic monitor alert history -w prod --rule "CPU des VM" --limit 20
+```
+
+- `--operator` : `>` `>=` `<` `<=` `==` `!=` (entre guillemets) ou `gt` `ge` `lt`
+  `le` `eq` `ne` ; `--for` 0 à 24 h et `--interval` 1 min à 1 h, en secondes
+  ou `30s`, `5m`, `1h`.
+- La requête est vérifiée par le ruler de façon asynchrone : une erreur de
+  syntaxe apparaît dans `sync_status = error` et `sync_error`.
+- `alert history` : les notifications non envoyées (plafond atteint, règle
+  sans groupe) d'une même règle sont regroupées par heure. La colonne
+  **Notifications** les compte (`×N`), **Dernière** date la dernière, et
+  **Alertes** donne alors un maximum par notification (`≤ N`).
+- En modification, `--label` et `--action-group` **remplacent** la liste
+  (`--clear-labels`, `--clear-action-groups` pour vider) ; les options de
+  récepteur d'un groupe d'actions remplacent tous les récepteurs, URL comprises
+  (l'API ne rend jamais les URL, seulement `url_hint`). Le signal est immuable.
+- Plafonds : 100 règles et 20 groupes d'actions par espace, 10 récepteurs par
+  groupe, 5 groupes par règle, 60 notifications par heure et par espace (tests
+  compris).
+- Webhook signé : `X-CCP-Signature: v1=<hex>`, HMAC-SHA256 du secret sur
+  `"<X-CCP-Timestamp>.<corps brut>"` ; refuser un horodatage de plus de 5 min.
+
 ## IAM quickstart (depuis v0.8.0)
 
 CETIC Cloud expose un système IAM AWS-style en additif du RBAC owner/admin/member/viewer.

@@ -15,6 +15,7 @@ Utilisation :
   cetic registry login myreg
   cetic registry repos myreg --all
   cetic registry user add myreg --username ci
+  cetic monitor alert rule list --workspace prod
 
 Variables d'environnement :
   CCP_API_KEY    — clé API (Bearer token)
@@ -46,6 +47,7 @@ from cetic.commands import (
     key,
     lb,
     member,
+    monitor,
     org,
     quota,
     region,
@@ -112,6 +114,7 @@ app.add_typer(bastion.app, name="bastion")
 app.add_typer(vpn.app, name="vpn")
 app.add_typer(dns.app, name="dns")
 app.add_typer(email.app, name="email")
+app.add_typer(monitor.app, name="monitor")
 
 # Commandes de premier niveau (PAS sous une sous-app) : accès et transfert
 # sécurisés vers une cible privée via le bastion.
