@@ -254,11 +254,32 @@ def test_rule_update_rien(runner, mock_api):
     assert "Rien à modifier" in result.stderr
 
 
-def test_rule_update_options_exclusives(runner, mock_api):
+@pytest.mark.parametrize("args, option", [
+    (["--label", "a=b", "--clear-labels"], "--clear-labels"),
+    (["--action-group", AG_ID, "--clear-action-groups"], "--clear-action-groups"),
+])
+def test_rule_update_options_exclusives(runner, mock_api, args, option):
+    route = mock_api.patch(f"{BASE}/alert-rules/{RULE_ID}")
     result = runner.invoke(app, ["monitor", "alert", "rule", "update", RULE_ID, "-w", WS_ID,
-                                 "--label", "a=b", "--clear-labels"])
+                                 *args])
     assert result.exit_code == 2
-    assert "pas les deux" in result.stderr
+    assert "pas les deux" in result.stderr and option in result.stderr
+    assert not route.called
+
+
+def test_rule_create_depuis_modele_garde_un_for_seconds_nul(runner, mock_api):
+    """Revue #2269 n°3, NB2 : `for_seconds: 0` du modèle est copié (0 est une
+    valeur, pas une absence)."""
+    mock_api.get(f"{BASE}/alert-templates").mock(
+        return_value=httpx.Response(200, json=TEMPLATES))
+    route = mock_api.post(f"{BASE}/alert-rules").mock(
+        return_value=httpx.Response(201, json=_rule()))
+    result = runner.invoke(app, ["monitor", "alert", "rule", "create", "-w", WS_ID,
+                                 "--name", "erreurs", "--from-template", "app_error_logs"])
+    assert result.exit_code == 0, result.stdout
+    body = _body(route)
+    assert body["for_seconds"] == 0
+    assert body["threshold"] == 10 and body["template"] == "app_error_logs"
 
 
 def test_rule_delete(runner, mock_api):
