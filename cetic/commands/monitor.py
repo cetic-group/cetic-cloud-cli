@@ -1,4 +1,4 @@
-"""cetic monitor — CCP Monitor : alertes, groupes d'actions et adresses surveillées.
+"""cetic monitor — CCP Monitor : espaces, clés, alertes et adresses surveillées.
 
 Une **règle d'alerte** évalue une requête PromQL (signal `metrics`) ou LogQL
 (signal `logs`) d'un espace Monitor et la compare à un seuil. Quand la
@@ -9,6 +9,8 @@ une requête invalide donne `sync_status = error` et un `sync_error` lisible
 (`cetic monitor alert rule get`).
 
 Sous-commandes (`--workspace` accepte l'UUID ou le nom de l'espace) :
+    cetic monitor workspace create|list|get|delete
+    cetic monitor key create|list|rotate|revoke --workspace WS
     cetic monitor alert templates --workspace WS
     cetic monitor alert rule list|get|create|update|delete --workspace WS
     cetic monitor alert action-group list|get|create|update|delete --workspace WS
@@ -17,6 +19,8 @@ Sous-commandes (`--workspace` accepte l'UUID ou le nom de l'espace) :
     cetic monitor probe list|get|create|update|delete --workspace WS
 
 Exemples :
+    cetic monitor workspace create --name prod --region RNN
+    cetic monitor key create -w prod --name api --signals metrics,logs
     cetic monitor alert action-group create -w prod --name astreinte \\
         --email ops@exemple.fr --slack https://hooks.slack.com/services/T…/B…/…
     cetic monitor alert rule create -w prod --name "CPU des VM" \\
@@ -48,7 +52,8 @@ _err = Console(stderr=True)
 
 WORKSPACES_PATH = "/v1/monitor/workspaces"
 
-app = typer.Typer(help="CCP Monitor — alertes et adresses surveillées", no_args_is_help=True)
+app = typer.Typer(help="CCP Monitor — espaces, clés, alertes et adresses surveillées",
+                  no_args_is_help=True)
 alert_app = typer.Typer(
     help="Alertes d'un espace Monitor : règles, groupes d'actions, historique",
     no_args_is_help=True,
@@ -67,6 +72,12 @@ probe_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(probe_app, name="probe")
+workspace_app = typer.Typer(help="Espaces Monitor : où arrivent vos métriques, logs et traces",
+                            no_args_is_help=True)
+app.add_typer(workspace_app, name="workspace")
+key_app = typer.Typer(help="Clés d'un espace Monitor, pour envoyer ou lire des données",
+                      no_args_is_help=True)
+app.add_typer(key_app, name="key")
 
 
 # ---------------------------------------------------------------------------
@@ -1095,3 +1106,327 @@ def delete_probe(
     except client.APIError as e:
         raise _probe_bail(e) from e
     rprint(f"[green]✓[/green] Adresse supprimée : {escape(probe)}")
+
+
+# ---------------------------------------------------------------------------
+# Espaces (#2223)
+# ---------------------------------------------------------------------------
+
+
+def _resolve(items: list[dict[str, Any]], name: str, what: str) -> str:
+    """UUID de la seule ressource de `items` qui porte ce nom."""
+    matches = [it for it in items if it.get("name") == name]
+    if len(matches) != 1:
+        trop = " : plusieurs portent ce nom, utilisez l'UUID" if matches else " : nom introuvable"
+        rprint(f"[red]{what} '{escape(name)}'{trop}.[/red]")
+        raise typer.Exit(1)
+    return matches[0]["id"]
+
+
+def _workspace_path(id_or_name: str) -> str:
+    """Comme `_ws_path`, avec les messages de l'API (droits, connexion)."""
+    if looks_like_uuid(id_or_name):
+        return f"{WORKSPACES_PATH}/{id_or_name}"
+    try:
+        items = _items(client.get(WORKSPACES_PATH))
+    except client.APIError as e:
+        raise _probe_bail(e) from e
+    return f"{WORKSPACES_PATH}/{_resolve(items, id_or_name, 'Espace Monitor')}"
+
+
+def _confirm(question: str) -> None:
+    """Sur stderr : stdout ne porte que le JSON quand il est demandé."""
+    if not typer.confirm(question, err=True):
+        raise typer.Abort()
+
+
+def _escaped(value: Any) -> Any:
+    return escape(value) if isinstance(value, str) else value
+
+
+def _show_workspace(w: dict[str, Any]) -> None:
+    if _structured():
+        render_one(w, title="")
+        return
+    champs = {
+        "id": w.get("id"),
+        "nom": w.get("name"),
+        "description": w.get("description"),
+        "région": w.get("region"),
+        "statut": w.get("status"),
+        "erreur": w.get("error_message"),
+        "point d'envoi OTLP": w.get("otlp_endpoint"),
+        "rétention métriques (j)": w.get("metrics_retention_days"),
+        "rétention logs (j)": w.get("logs_retention_days"),
+        "rétention traces (j)": w.get("traces_retention_days"),
+        "créé le": w.get("created_at"),
+    }
+    if (plafond := w.get("daily_cap_cents")) is not None:
+        champs["plafond par jour"] = f"{plafond / 100:.2f} €"
+        champs["alerte du plafond (%)"] = w.get("daily_cap_alert_pct")
+    if not champs["erreur"]:
+        del champs["erreur"]
+    render_one({k: _escaped(v) for k, v in champs.items()},
+               title=f"Espace Monitor {escape(str(w.get('name')))}")
+    if w.get("daily_cap_reached"):
+        rprint("[yellow]Plafond du jour atteint : les données envoyées sont refusées jusqu'à "
+               "minuit UTC.[/yellow]")
+    if w.get("status") == "deleting":
+        rprint("[dim]Suppression en cours : elle prend plusieurs heures.[/dim]")
+
+
+@workspace_app.command(name="list")
+def list_workspaces() -> None:
+    """Liste les espaces Monitor de l'organisation."""
+    try:
+        items = _items(client.get(WORKSPACES_PATH))
+    except client.APIError as e:
+        raise _probe_bail(e) from e
+    if _structured():
+        render_list(items, title="", columns=[])
+        return
+    rows = [{k: _escaped(v) for k, v in w.items()} for w in items]
+    render_list(rows, title=f"Espaces Monitor ({len(rows)})",
+                columns=[("id", "ID"), ("name", "Nom"), ("region", "Région"),
+                         ("status", "Statut"), ("created_at", "Créé le")])
+
+
+@workspace_app.command(name="get")
+def get_workspace(workspace: str = typer.Argument(..., metavar="ID|NOM")) -> None:
+    """Détails d'un espace : statut, point d'envoi OTLP, rétentions, plafond."""
+    try:
+        w = client.get(_workspace_path(workspace))
+    except client.APIError as e:
+        raise _probe_bail(e) from e
+    _show_workspace(w)
+
+
+@workspace_app.command(name="create")
+def create_workspace(
+    name: str = typer.Option(..., "--name", "-n",
+                             help="1..100 caractères, unique dans l'organisation"),
+    region: str = typer.Option(..., "--region", "-r"),
+    description: str | None = _OPT_DESCRIPTION,
+    metrics_retention: int | None = typer.Option(
+        None, "--metrics-retention", help="Rétention des métriques, en jours (1..400, défaut 30)"),
+    logs_retention: int | None = typer.Option(
+        None, "--logs-retention", help="Rétention des logs, en jours (1..400, défaut 30)"),
+    traces_retention: int | None = typer.Option(
+        None, "--traces-retention", help="Rétention des traces, en jours (1..400, défaut 30)"),
+    daily_cap: float | None = typer.Option(
+        None, "--daily-cap",
+        help="Plafond de dépense par jour, en euros (défaut : aucun) ; une fois atteint, les "
+             "données envoyées sont refusées jusqu'à minuit UTC"),
+    daily_cap_alert: int | None = typer.Option(
+        None, "--daily-cap-alert", help="E-mail d'alerte à ce % du plafond (défaut 80)"),
+) -> None:
+    """Crée un espace Monitor. Les données envoyées sont payantes.
+
+    L'espace est prêt quand son statut passe à `active` : les clés se créent
+    ensuite (`cetic monitor key create`).
+    """
+    body: dict[str, Any] = {"name": name, "region": region}
+    if daily_cap is not None:
+        if not math.isfinite(daily_cap):
+            raise _fail("--daily-cap doit être un montant en euros.")
+        body["daily_cap_cents"] = round(daily_cap * 100)
+    for champ, valeur in (("description", description),
+                          ("metrics_retention_days", metrics_retention),
+                          ("logs_retention_days", logs_retention),
+                          ("traces_retention_days", traces_retention),
+                          ("daily_cap_alert_pct", daily_cap_alert)):
+        if valeur is not None:
+            body[champ] = valeur
+    try:
+        w = client.post(WORKSPACES_PATH, json=body)
+    except client.APIError as e:
+        raise _probe_bail(e) from e
+    if not _structured():
+        rprint(f"[green]✓[/green] Espace en cours de création : "
+               f"[bold]{escape(str(w.get('name')))}[/bold] ({w.get('id')})")
+    _show_workspace(w)
+    if not _structured() and w.get("status") != "active":
+        rprint(f"[dim]Suivre le statut : cetic monitor workspace get {w.get('id')}[/dim]")
+
+
+@workspace_app.command(name="delete")
+def delete_workspace(
+    workspace: str = typer.Argument(..., metavar="ID|NOM"),
+    yes: bool = typer.Option(False, "--yes", "-y"),
+) -> None:
+    """Supprime un espace et toutes ses données. La suppression prend plusieurs heures.
+
+    Ses clés sont révoquées et ses ressources déconnectées aussitôt.
+    """
+    chemin = _workspace_path(workspace)
+    if not yes:
+        _confirm(f"Supprimer l'espace Monitor {workspace} et toutes ses données ? "
+                 "Ses clés seront révoquées aussitôt.")
+    try:
+        res = client.delete(chemin) or {}
+    except client.APIError as e:
+        raise _probe_bail(e) from e
+    if _structured():
+        render_one(res, title="")
+        return
+    rprint(f"[green]✓[/green] Suppression lancée : {escape(workspace)}")
+    rprint("[dim]Elle prend plusieurs heures. D'ici là, l'espace reste listé au statut "
+           "deleting et son nom reste pris.[/dim]")
+
+
+# ---------------------------------------------------------------------------
+# Clés d'un espace (#2223, #2225)
+# ---------------------------------------------------------------------------
+
+KEY_SIGNALS = ("metrics", "logs", "traces")
+KEY_KINDS = ("ingest", "read")
+_KEY_KIND_LABELS = {"ingest": "ingestion", "read": "lecture"}
+_KEY_ARG = typer.Argument(..., metavar="ID|NOM")
+
+
+def _parse_key_signals(specs: list[str]) -> list[str]:
+    """`--signals metrics,logs`, répétable, sans doublon."""
+    valeurs = [v for spec in specs for v in spec.split(",")]
+    return list(dict.fromkeys(_parse_choice(v, "--signals", KEY_SIGNALS) for v in valeurs))
+
+
+def _key_path(ws_path: str, id_or_name: str) -> str:
+    """Le nom d'une clé n'est pas unique, et l'API liste aussi les clés
+    révoquées : le nom désigne d'abord une clé active."""
+    if looks_like_uuid(id_or_name):
+        return f"{ws_path}/keys/{id_or_name}"
+    try:
+        cles = _items(client.get(f"{ws_path}/keys"))
+    except client.APIError as e:
+        raise _probe_bail(e) from e
+    homonymes = [k for k in cles if k.get("name") == id_or_name]
+    actives = [k for k in homonymes if not k.get("revoked_at")]
+    return f"{ws_path}/keys/{_resolve(actives or homonymes, id_or_name, 'Clé')}"
+
+
+def _key_display(k: dict[str, Any]) -> dict[str, Any]:
+    """Clé lisible en table, jamais le jeton."""
+    kind = str(k.get("kind") or "ingest")
+    return {
+        "id": k.get("id"),
+        "nom": escape(str(k.get("name"))),
+        "type": escape(_KEY_KIND_LABELS.get(kind, kind)),
+        "signaux": ", ".join(k.get("signals") or []),
+        "préfixe": escape(str(k.get("prefix"))),
+        "gérée par": "CCP" if k.get("managed_by_ccp") else "vous",
+        "statut": f"révoquée le {k['revoked_at']}" if k.get("revoked_at") else "active",
+        "créée le": k.get("created_at"),
+        "renouvelée le": k.get("rotated_at"),
+        "dernier usage": k.get("last_used_at"),
+    }
+
+
+def _show_key(k: dict[str, Any]) -> None:
+    """Fiche d'une clé, puis son jeton s'il est rendu : UNE SEULE FOIS."""
+    token = k.get("token")
+    if _structured():
+        render_one(k, title="")
+        if token:
+            _err.print("[yellow]⚠ token n'est rendu qu'une seule fois : "
+                       "conservez-le maintenant.[/yellow]")
+        return
+    render_one(_key_display(k), title=f"Clé {escape(str(k.get('name')))}")
+    if token:
+        rprint("\n[bold yellow]Jeton de la clé (à copier maintenant — ne sera plus jamais "
+               "affiché) :[/bold yellow]")
+        # `print` nu : Rich replierait le jeton sur un terminal étroit.
+        print(token)
+        rprint("[dim]Perdu : `cetic monitor key rotate`.[/dim]")
+
+
+@key_app.command(name="list")
+def list_keys(
+    workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
+    kind: str | None = typer.Option(None, "--kind", "-k",
+                                    help="ingest (envoi) | read (lecture) ; défaut : toutes"),
+) -> None:
+    """Liste les clés de l'espace, les dernières révoquées comprises."""
+    params = {"kind": _parse_choice(kind, "--kind", KEY_KINDS)} if kind is not None else None
+    try:
+        items = _items(client.get(f"{_workspace_path(workspace)}/keys", params=params))
+    except client.APIError as e:
+        raise _probe_bail(e) from e
+    if _structured():
+        render_list(items, title="", columns=[])
+        return
+    rows = [_key_display(k) for k in items]
+    render_list(rows, title=f"Clés ({len(rows)})",
+                columns=[("id", "ID"), ("nom", "Nom"), ("type", "Type"), ("signaux", "Signaux"),
+                         ("préfixe", "Préfixe"), ("gérée par", "Gérée par"),
+                         ("statut", "Statut"), ("dernier usage", "Dernier usage")])
+
+
+@key_app.command(name="create")
+def create_key(
+    workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
+    name: str = typer.Option(..., "--name", "-n", help="1..100 caractères"),
+    signals: list[str] = typer.Option(
+        ..., "--signals", "-s", help="metrics, logs, traces : séparés par des virgules"),
+    kind: str = typer.Option(
+        "ingest", "--kind", "-k",
+        help="ingest (envoyer des données) | read (les lire, par exemple depuis Grafana)"),
+) -> None:
+    """Crée une clé sur un espace actif. Son jeton est affiché UNE SEULE FOIS.
+
+    Une clé de lecture demande le droit de lire chacun de ses signaux.
+    """
+    body = {"name": name, "signals": _parse_key_signals(signals),
+            "kind": _parse_choice(kind, "--kind", KEY_KINDS)}
+    try:
+        k = client.post(f"{_workspace_path(workspace)}/keys", json=body)
+    except client.APIError as e:
+        raise _probe_bail(e) from e
+    if not _structured():
+        rprint(f"[green]✓[/green] Clé créée : [bold]{escape(str(k.get('name')))}[/bold] "
+               f"({k.get('id')})")
+    _show_key(k)
+
+
+@key_app.command(name="rotate")
+def rotate_key(
+    key: str = _KEY_ARG,
+    workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
+    yes: bool = typer.Option(False, "--yes", "-y"),
+) -> None:
+    """Renouvelle une clé : nouveau jeton affiché UNE SEULE FOIS, l'ancien est refusé.
+
+    Pour la clé des logs gérée par CCP, aucun jeton n'est affiché : CCP le
+    met à jour lui-même dans vos machines.
+    """
+    chemin = _key_path(_workspace_path(workspace), key)
+    if not yes:
+        _confirm(f"Renouveler la clé {key} ? L'ancien jeton ne marchera plus.")
+    try:
+        k = client.post(f"{chemin}/rotate")
+    except client.APIError as e:
+        raise _probe_bail(e) from e
+    if not _structured():
+        rprint(f"[green]✓[/green] Clé renouvelée : [bold]{escape(str(k.get('name')))}[/bold]")
+    _show_key(k)
+    # Clé gérée par CCP : 202 sans `token`.
+    if not _structured() and not k.get("token"):
+        rprint("[dim]Clé gérée par CCP : rien à copier, CCP met à jour vos machines. Des logs "
+               "peuvent manquer le temps de cette mise à jour.[/dim]")
+
+
+@key_app.command(name="revoke")
+def revoke_key(
+    key: str = _KEY_ARG,
+    workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
+    yes: bool = typer.Option(False, "--yes", "-y"),
+) -> None:
+    """Révoque une clé, définitivement : son jeton est refusé en 30 secondes au plus."""
+    chemin = _key_path(_workspace_path(workspace), key)
+    if not yes:
+        _confirm(f"Révoquer la clé {key} ? Son jeton ne marchera plus.")
+    try:
+        client.delete(chemin)
+    except client.APIError as e:
+        raise _probe_bail(e) from e
+    if not _structured():  # 204 : aucun JSON à rendre
+        rprint(f"[green]✓[/green] Clé révoquée : {escape(key)}")

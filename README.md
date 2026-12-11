@@ -428,6 +428,39 @@ cetic email alias update info@exemple.com --to seul@ailleurs.com   # REMPLACE
 cetic email alias delete info@exemple.com --yes
 ```
 
+## Espaces et clés CCP Monitor
+
+Un **espace** Monitor reçoit vos métriques, logs et traces. Une **clé** permet
+d'y envoyer des données (`ingest`) ou de les lire (`read`).
+
+```bash
+cetic monitor workspace create --name prod --region RNN
+cetic monitor workspace get prod              # attendre le statut active
+# Clé d'envoi → affiche son jeton UNE SEULE FOIS
+cetic monitor key create -w prod --name api --signals metrics,logs
+# Clé de lecture, par exemple pour Grafana
+cetic monitor key create -w prod --name grafana --kind read --signals metrics,logs,traces
+cetic monitor key list -w prod
+cetic monitor key rotate api -w prod          # nouveau jeton, l'ancien ne marche plus
+cetic monitor key revoke api -w prod
+cetic monitor workspace delete prod
+```
+
+- Le jeton d'une clé n'est affiché qu'à la création et au renouvellement :
+  copiez-le aussitôt. S'il est perdu, renouvelez la clé.
+- Les données s'envoient à l'adresse « point d'envoi OTLP » de
+  `cetic monitor workspace get`, avec le jeton dans l'en-tête
+  `Authorization: Bearer <jeton>`.
+- Plafonds : 20 clés d'envoi et 20 clés de lecture actives par espace.
+- Une clé « gérée par CCP » sert aux ressources connectées ou à la console. La
+  plupart ne se renouvellent ni ne se révoquent. Celle des logs se renouvelle
+  sans jeton à copier : CCP met à jour vos machines.
+- Deux clés peuvent avoir le même nom : utilisez alors l'UUID.
+- `workspace create` accepte aussi `--logs-retention` (jours) ou `--daily-cap`
+  (dépense par jour, en euros) ; tout est dans `--help`.
+- La suppression d'un espace efface ses données et prend plusieurs heures
+  (statut `deleting`). Ses clés sont révoquées aussitôt.
+
 ## Alertes CCP Monitor
 
 `cetic monitor alert` décrit les **règles d'alerte** d'un espace Monitor et les
