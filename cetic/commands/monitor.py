@@ -1,4 +1,4 @@
-"""cetic monitor — CCP Monitor : alertes et groupes d'actions.
+"""cetic monitor — CCP Monitor : alertes, groupes d'actions et adresses surveillées.
 
 Une **règle d'alerte** évalue une requête PromQL (signal `metrics`) ou LogQL
 (signal `logs`) d'un espace Monitor et la compare à un seuil. Quand la
@@ -14,6 +14,7 @@ Sous-commandes (`--workspace` accepte l'UUID ou le nom de l'espace) :
     cetic monitor alert action-group list|get|create|update|delete --workspace WS
     cetic monitor alert action-group rotate-secret|test ID|NOM --workspace WS
     cetic monitor alert history --workspace WS [--rule ID|NOM] [--limit N] [--before ISO]
+    cetic monitor probe list|get|create|update|delete --workspace WS
 
 Exemples :
     cetic monitor alert action-group create -w prod --name astreinte \\
@@ -23,6 +24,8 @@ Exemples :
     cetic monitor alert rule create -w prod --name erreurs --signal logs \\
         --query 'sum(count_over_time({app="api"} |= "ERROR" [5m]))' \\
         --operator '>' --threshold 10 --for 0 --severity critical
+    cetic monitor probe create -w prod --name site --target https://www.exemple.fr
+    cetic monitor probe create -w prod --name base --kind tcp --target 10.0.1.12:5432 --vpc prod
 """
 
 from __future__ import annotations
@@ -45,7 +48,7 @@ _err = Console(stderr=True)
 
 WORKSPACES_PATH = "/v1/monitor/workspaces"
 
-app = typer.Typer(help="CCP Monitor — alertes et groupes d'actions", no_args_is_help=True)
+app = typer.Typer(help="CCP Monitor — alertes et adresses surveillées", no_args_is_help=True)
 alert_app = typer.Typer(
     help="Alertes d'un espace Monitor : règles, groupes d'actions, historique",
     no_args_is_help=True,
@@ -59,6 +62,11 @@ ag_app = typer.Typer(
 app.add_typer(alert_app, name="alert")
 alert_app.add_typer(rule_app, name="rule")
 alert_app.add_typer(ag_app, name="action-group")
+probe_app = typer.Typer(
+    help="Adresses surveillées d'un espace Monitor, publiques ou dans un VPC",
+    no_args_is_help=True,
+)
+app.add_typer(probe_app, name="probe")
 
 
 # ---------------------------------------------------------------------------
@@ -820,3 +828,260 @@ def history(
     next_before = data.get("next_before") if isinstance(data, dict) else None
     if next_before:
         rprint(f"[dim]Suite : --before {escape(str(next_before))}[/dim]")
+
+
+# ---------------------------------------------------------------------------
+# Adresses surveillées (#2224 publiques, #2291 privées)
+# ---------------------------------------------------------------------------
+
+PROBE_KINDS = ("http", "tcp")
+PROBE_SCOPES = ("public", "private")
+_PROBE_INTERVALS = (60, 300)
+
+_PROBE_ERRORS = {
+    "dns": "nom introuvable",
+    "timeout": "pas de réponse",
+    "connection": "connexion impossible",
+    "certificate": "certificat invalide",
+    "tls": "connexion sécurisée en échec",
+    "http_status": "le site répond par une erreur",
+    "invalid_response": "réponse HTTP invalide",
+    "outside_vpc": "adresse hors du VPC",
+    "no_private_dns": "plus de DNS privé dans le VPC",
+    "tester_unavailable": "test impossible",
+}
+
+
+def _probe_bail(e: client.APIError) -> typer.Exit:
+    """Message de l'API tel quel (refus, plafonds, droits)."""
+    if e.status_code == 401:
+        message = NON_AUTHENTIFIE
+    elif e.status_code >= 500 and e.body is None:
+        message = f"Erreur serveur ({e.status_code}). Réessayez plus tard."
+    else:
+        message = e.detail or f"Erreur HTTP {e.status_code}"
+    rprint(f"[red]Erreur : {escape(message)}[/red]")
+    return typer.Exit(1)
+
+
+def _probes(ws_path: str) -> list[dict[str, Any]]:
+    try:
+        return _items(client.get(f"{ws_path}/probes"))
+    except client.APIError as e:
+        raise _probe_bail(e) from e
+
+
+def _find_probe(ws_path: str, id_or_name: str) -> dict[str, Any]:
+    """L'API ne rend pas une adresse seule : on la cherche dans la liste."""
+    cle = "id" if looks_like_uuid(id_or_name) else "name"
+    voulu = id_or_name.lower() if cle == "id" else id_or_name
+    for p in _probes(ws_path):
+        if p.get(cle) == voulu:
+            return p
+    rprint(f"[red]Aucune adresse surveillée '{escape(id_or_name)}' dans cet espace.[/red]")
+    raise typer.Exit(1)
+
+
+def _probe_id(ws_path: str, id_or_name: str) -> str:
+    if looks_like_uuid(id_or_name):
+        return id_or_name
+    return _find_probe(ws_path, id_or_name)["id"]
+
+
+def _probe_state(p: dict[str, Any]) -> str:
+    if not p.get("enabled", True):
+        return "en pause"
+    erreur = p.get("last_error")
+    if erreur == "tester_unavailable":
+        return "inconnu"
+    if p.get("last_ok") is None:
+        return "en attente"
+    if p["last_ok"]:
+        return "en ligne"
+    return f"hors ligne ({_PROBE_ERRORS.get(erreur, erreur)})" if erreur else "hors ligne"
+
+
+def _probe_scope(p: dict[str, Any]) -> str:
+    return "privée" if p.get("scope") == "private" else "publique"
+
+
+def _parse_probe_interval(value: str) -> int:
+    secondes = _parse_duration(value, "--interval", 60, 300)
+    if secondes not in _PROBE_INTERVALS:
+        raise _fail(f"--interval invalide : {value!r} (attendu 1m ou 5m).")
+    return secondes
+
+
+def _show_probe(p: dict[str, Any], *, title: str) -> None:
+    if _structured():
+        render_one(p, title=title)
+        return
+    champs = {
+        "id": p.get("id"),
+        "name": escape(str(p.get("name"))),
+        "target": escape(str(p.get("target"))),
+        "kind": p.get("kind"),
+        "scope": _probe_scope(p),
+        "interval": _fmt_seconds(p.get("interval_seconds")),
+        "état": _probe_state(p),
+        "depuis": p.get("state_since"),
+        "dernier test": p.get("last_run_at"),
+        "durée (ms)": p.get("last_duration_ms"),
+        "code HTTP": p.get("last_status_code"),
+        "certificat jusqu'au": p.get("last_cert_expires_at"),
+    }
+    if p.get("scope") == "private":
+        champs |= {
+            "vpc_id": p.get("vpc_id"),
+            "tester_status": p.get("tester_status"),
+            "tester_ips": p.get("tester_ips") or [],
+        }
+    render_one(champs, title=escape(title))
+    if p.get("scope") != "private":
+        return
+    if p.get("tester_ips"):
+        rprint("[dim]Le test part de : " + ", ".join(p["tester_ips"])
+               + ". Autorisez ces adresses dans votre pare-feu.[/dim]")
+    elif p.get("tester_status") == "creating":
+        rprint("[dim]Testeur du VPC en cours de création : relancez `cetic monitor probe get` "
+               "pour lire ses adresses IP, à autoriser dans votre pare-feu.[/dim]")
+
+
+@probe_app.command(name="list")
+def list_probes(
+    workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
+) -> None:
+    """Liste les adresses surveillées de l'espace et leur état."""
+    items = _probes(_ws_path(workspace))
+    if _structured():
+        render_list(items, title="", columns=[])
+        return
+    rows = [
+        {
+            "id": p.get("id"),
+            "name": escape(str(p.get("name"))),
+            "target": escape(str(p.get("target"))),
+            "scope": _probe_scope(p),
+            "vpc": p.get("vpc_id"),
+            "interval": _fmt_seconds(p.get("interval_seconds")),
+            "state": _probe_state(p),
+            "since": p.get("state_since"),
+            "tester": ", ".join(p.get("tester_ips") or []) or p.get("tester_status"),
+        }
+        for p in items
+    ]
+    columns = [("id", "ID"), ("name", "Nom"), ("target", "Adresse"), ("scope", "Portée"),
+               ("interval", "Fréquence"), ("state", "État"), ("since", "Depuis")]
+    if any(p.get("scope") == "private" for p in items):
+        columns += [("vpc", "VPC"), ("tester", "Testeur")]
+    render_list(rows, title=f"Adresses surveillées ({len(rows)})", columns=columns)
+
+
+@probe_app.command(name="get")
+def get_probe(
+    probe: str = typer.Argument(..., metavar="ID|NOM"),
+    workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
+) -> None:
+    """Détails d'une adresse surveillée : dernier test, testeur du VPC."""
+    p = _find_probe(_ws_path(workspace), probe)
+    _show_probe(p, title=f"Adresse surveillée {p.get('name')}")
+
+
+@probe_app.command(name="create")
+def create_probe(
+    workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
+    name: str = typer.Option(..., "--name", "-n", help="1..100 caractères, unique dans l'espace"),
+    target: str = typer.Option(
+        ..., "--target", "-t", help="https://… ou http://… (kind http), hôte:port (kind tcp)"),
+    kind: str = typer.Option("http", "--kind", "-k", help="http | tcp ; immuable"),
+    interval: str | None = typer.Option(None, "--interval", help="1m (défaut) ou 5m"),
+    scope: str | None = typer.Option(
+        None, "--scope", help="public (défaut, depuis Internet) | private (depuis un VPC) ; immuable"),
+    vpc: str | None = typer.Option(
+        None, "--vpc", help="VPC d'où tester une adresse privée, UUID ou nom ; implique "
+                            "--scope private ; immuable"),
+) -> None:
+    """Surveille une adresse, publique ou privée.
+
+    Une adresse privée (`--vpc`) est testée depuis l'intérieur du VPC, par un
+    testeur payant créé avec sa première adresse. Droit de consulter le VPC
+    requis.
+    """
+    body: dict[str, Any] = {"name": name, "target": target,
+                            "kind": _parse_choice(kind, "--kind", PROBE_KINDS)}
+    if interval is not None:
+        body["interval_seconds"] = _parse_probe_interval(interval)
+    if scope is not None:
+        scope = _parse_choice(scope, "--scope", PROBE_SCOPES)
+    if scope == "private" and vpc is None:
+        raise _fail("--scope private demande un VPC : ajoutez --vpc.")
+    if scope == "public" and vpc is not None:
+        raise _fail("--vpc ne vaut que pour une adresse privée (--scope private).")
+    ws = _ws_path(workspace)
+    if vpc is not None:
+        body |= {"scope": "private", "vpc_id": resolve_id("/v1/vpcs", vpc)}
+    try:
+        p = client.post(f"{ws}/probes", json=body)
+    except client.APIError as e:
+        raise _probe_bail(e) from e
+    if not _structured():
+        rprint(f"[green]✓[/green] Adresse surveillée : "
+               f"[bold]{escape(str(p.get('name')))}[/bold] ({p.get('id')})")
+    _show_probe(p, title=f"Adresse surveillée {p.get('name')}")
+
+
+@probe_app.command(name="update")
+def update_probe(
+    probe: str = typer.Argument(..., metavar="ID|NOM"),
+    workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
+    name: str | None = typer.Option(None, "--name", "-n", help="Nouveau nom"),
+    target: str | None = typer.Option(None, "--target", "-t",
+                                      help="Nouvelle adresse (efface le dernier résultat)"),
+    interval: str | None = typer.Option(None, "--interval", help="1m ou 5m"),
+    enabled: bool | None = typer.Option(
+        None, "--enabled/--disabled",
+        help="Reprendre, ou mettre en pause (une adresse privée en pause reste facturée)"),
+) -> None:
+    """Modifie une adresse surveillée, la met en pause ou la reprend.
+
+    Le type, la portée et le VPC ne changent pas : supprimez puis recréez.
+    """
+    body: dict[str, Any] = {}
+    if name is not None:
+        body["name"] = name
+    if target is not None:
+        body["target"] = target
+    if interval is not None:
+        body["interval_seconds"] = _parse_probe_interval(interval)
+    if enabled is not None:
+        body["enabled"] = enabled
+    if not body:
+        raise _fail("Rien à modifier : précisez au moins une option.")
+    ws = _ws_path(workspace)
+    pid = _probe_id(ws, probe)
+    try:
+        p = client.patch(f"{ws}/probes/{pid}", json=body)
+    except client.APIError as e:
+        raise _probe_bail(e) from e
+    if not _structured():
+        rprint(f"[green]✓[/green] Adresse surveillée modifiée : "
+               f"[bold]{escape(str(p.get('name')))}[/bold]")
+    _show_probe(p, title=f"Adresse surveillée {p.get('name')}")
+
+
+@probe_app.command(name="delete")
+def delete_probe(
+    probe: str = typer.Argument(..., metavar="ID|NOM"),
+    workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
+    yes: bool = typer.Option(False, "--yes", "-y"),
+) -> None:
+    """Arrête de surveiller une adresse (les mesures déjà écrites restent)."""
+    ws = _ws_path(workspace)
+    pid = _probe_id(ws, probe)
+    if not yes and not typer.confirm(f"Ne plus surveiller {probe} ?"):
+        raise typer.Abort()
+    try:
+        client.delete(f"{ws}/probes/{pid}")
+    except client.APIError as e:
+        raise _probe_bail(e) from e
+    rprint(f"[green]✓[/green] Adresse supprimée : {escape(probe)}")

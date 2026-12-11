@@ -478,6 +478,37 @@ cetic monitor alert history -w prod --rule "CPU des VM" --limit 20
 - Webhook signé : `X-CCP-Signature: v1=<hex>`, HMAC-SHA256 du secret sur
   `"<X-CCP-Timestamp>.<corps brut>"` ; refuser un horodatage de plus de 5 min.
 
+## Adresses surveillées CCP Monitor
+
+`cetic monitor probe` surveille la disponibilité d'une adresse : site HTTP(S)
+ou port TCP, toutes les 1 ou 5 minutes. Une adresse **publique** est testée
+depuis Internet ; une adresse **privée** (`--vpc`) l'est depuis l'intérieur de
+votre VPC, sans l'exposer.
+
+```bash
+# Publique
+cetic monitor probe create -w prod --name site --target https://www.exemple.fr
+# Privée : un port, ou un nom du DNS privé du VPC
+cetic monitor probe create -w prod --name base --kind tcp --target 10.0.1.12:5432 --vpc prod
+cetic monitor probe create -w prod --name intranet --target http://intranet.corp.lan --vpc prod
+
+cetic monitor probe list -w prod
+cetic monitor probe get base -w prod          # état, tester_status, tester_ips
+cetic monitor probe update base -w prod --interval 5m --disabled
+cetic monitor probe delete base -w prod
+```
+
+- La première adresse privée d'un VPC y crée un **testeur**, payant, dans les
+  minutes qui suivent. Autorisez ses adresses (`tester_ips`) dans votre
+  pare-feu, sinon l'adresse reste hors ligne. Tarifs : console ou documentation.
+- `--vpc` accepte l'UUID ou le nom, dans la région de l'espace ; le droit de
+  consulter le VPC est requis.
+- Le type, la portée et le VPC ne se modifient pas : supprimez puis recréez.
+- État **inconnu** : le testeur n'a pas pu faire le test (ce n'est pas une
+  panne de l'adresse).
+- Plafonds : 20 adresses par espace, 60 adresses privées par VPC. Une adresse
+  privée en pause reste facturée.
+
 ## IAM quickstart (depuis v0.8.0)
 
 CETIC Cloud expose un système IAM AWS-style en additif du RBAC owner/admin/member/viewer.
