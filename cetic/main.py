@@ -36,6 +36,7 @@ from cetic.commands import (
     bastion,
     billing,
     bucket,
+    completion,
     config_cmd,
     container,
     db,
@@ -118,6 +119,7 @@ app.add_typer(monitor.app, name="monitor")
 
 # Commandes de premier niveau (PAS sous une sous-app) : accès et transfert
 # sécurisés vers une cible privée via le bastion.
+app.command(name="completion")(completion.completion)
 app.command(name="ssh")(ssh.ssh)
 app.command(name="scp")(ssh.scp)
 

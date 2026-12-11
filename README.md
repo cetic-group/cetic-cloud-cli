@@ -49,21 +49,24 @@ pip install git+https://github.com/cetic-group/cetic-cloud-cli.git
 
 ## Auto-complétion
 
-Complétion des commandes et options par la touche Tab (bash, zsh, fish, PowerShell) :
+Complétion des commandes et options par la touche Tab, instantanée :
 
 ```bash
-cetic --install-completion
-```
-
-Ouvrez ensuite un nouveau terminal. Pour l'installer à la main (bash) :
-
-```bash
-cetic --show-completion bash > ~/.cetic-complete.bash
+# bash
+cetic completion bash > ~/.cetic-complete.bash
 echo '[ -f ~/.cetic-complete.bash ] && source ~/.cetic-complete.bash' >> ~/.bashrc
 source ~/.bashrc
+
+# zsh
+cetic completion zsh > ~/.cetic-complete.zsh
+echo '[ -f ~/.cetic-complete.zsh ] && source ~/.cetic-complete.zsh' >> ~/.zshrc
+source ~/.zshrc
 ```
 
-Sous zsh : `cetic --show-completion zsh > ~/.cetic-complete.zsh`, à charger depuis `~/.zshrc` après `autoload -Uz compinit && compinit`. Après une mise à jour de la CLI, régénérez le fichier.
+Le script contient la liste des commandes de votre version : relancez
+`cetic completion …` après une mise à jour de la CLI. `cetic --install-completion`
+fonctionne aussi (et couvre fish et PowerShell), mais relance la CLI à chaque
+Tab : comptez plus d'une seconde par complétion.
 
 ## Configuration
 
