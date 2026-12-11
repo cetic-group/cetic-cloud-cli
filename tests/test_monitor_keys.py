@@ -7,6 +7,8 @@ from typing import Any
 
 import httpx
 import pytest
+import yaml
+from typer.testing import CliRunner
 
 from cetic.main import app
 
@@ -383,11 +385,11 @@ def test_json_toujours_valide(runner, mock_api, monkeypatch):
     ]:
         r = _monitor(runner, *args, input="y\n")
         assert r.exit_code == 0, r.output
-        # « y » : écho de la réponse par le runner ; la question, elle, est sur stderr.
-        assert json.loads(r.stdout.removeprefix(" y\n")) == attendu, args
+        assert r.stdout.startswith(("{", "[")), args  # la question est sur stderr
+        assert json.loads(r.stdout) == attendu, args
         assert ("une seule fois" in _stderr(r)) is (attendu == cle), args
     r = _monitor(runner, "key", "revoke", "api", *w, input="y\n")
-    assert r.exit_code == 0 and r.stdout.strip(" y\n") == ""
+    assert r.exit_code == 0 and r.stdout == ""
 
 
 @pytest.mark.parametrize("nom", ["[red]db[/red]", "[/x]"])
@@ -415,3 +417,29 @@ def test_nom_balise_rendu_tel_quel(runner, mock_api, nom):
         assert r.exit_code == 0, (args, r.output)
         assert r.output.count(nom) == fois, (args, r.output)
         assert (TOKEN in r.output) is (args[1] in ("create", "rotate") and args[0] == "key")
+
+
+@pytest.mark.parametrize(("reponse", "code"), [("y\n", 0), ("oui\n", 0), ("n\n", 1), ("\n", 1), ("", 1)])
+def test_yaml_valide_apres_confirmation(runner, mock_api, monkeypatch, reponse, code):
+    monkeypatch.setenv("CCP_OUTPUT", "yaml")
+    mock_api.get(KEYS).mock(return_value=_rep(200, [_key()]))
+    route = mock_api.post(f"{KEYS}/{KEY_ID}/rotate").mock(return_value=_rep(200, _key(token=TOKEN)))
+    mock_api.get(WORKSPACES).mock(return_value=_rep(200, [_ws()]))
+    r = _monitor(runner, "key", "rotate", "api", "-w", "prod", input=reponse)
+    assert r.exit_code == code and route.called is (code == 0)
+    if code:
+        assert r.stdout == ""
+    else:
+        assert yaml.safe_load(r.stdout) == _key(token=TOKEN)
+
+
+@pytest.mark.parametrize("args", [["key", "create", "-n", "api", "-s", "logs"], ["key", "rotate", "api", "-y"]])
+def test_jeton_affiche_meme_si_la_sortie_ne_sait_pas_ecrire_un_caractere(mock_api, args):
+    """Windows, sortie redirigée en cp1252 : « ✓ » ne doit pas perdre le jeton."""
+    mock_api.get(WORKSPACES).mock(return_value=_rep(200, [_ws()]))
+    mock_api.get(KEYS).mock(return_value=_rep(200, [_key()]))
+    mock_api.post(KEYS).mock(return_value=_rep(201, _key(token=TOKEN)))
+    mock_api.post(f"{KEYS}/{KEY_ID}/rotate").mock(return_value=_rep(200, _key(token=TOKEN)))
+    r = _monitor(CliRunner(charset="ascii"), *args, "-w", "prod")
+    assert r.exit_code == 0 and r.exception is None
+    assert TOKEN in r.stdout

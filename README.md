@@ -452,9 +452,9 @@ cetic monitor workspace delete prod
   `cetic monitor workspace get`, avec le jeton dans l'en-tête
   `Authorization: Bearer <jeton>`.
 - Plafonds : 20 clés d'envoi et 20 clés de lecture actives par espace.
-- Une clé « gérée par CCP » sert aux ressources connectées ou à la console. La
-  plupart ne se renouvellent ni ne se révoquent. Celle des logs se renouvelle
-  sans jeton à copier : CCP met à jour vos machines.
+- Une clé « gérée par CCP » sert aux ressources connectées ou à la console. Elle
+  ne se révoque pas. Seule celle des logs se renouvelle, sans jeton à copier :
+  CCP met à jour vos machines.
 - Deux clés peuvent avoir le même nom : utilisez alors l'UUID.
 - `workspace create` accepte aussi `--logs-retention` (jours) ou `--daily-cap`
   (dépense par jour, en euros) ; tout est dans `--help`.

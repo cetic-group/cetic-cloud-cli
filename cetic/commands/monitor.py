@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import math
 import re
+import sys
 from typing import Any
 
 import typer
@@ -1135,9 +1136,19 @@ def _workspace_path(id_or_name: str) -> str:
 
 
 def _confirm(question: str) -> None:
-    """Sur stderr : stdout ne porte que le JSON quand il est demandé."""
-    if not typer.confirm(question, err=True):
+    """Question sur stderr, rien sur stdout : `typer.confirm(err=True)` y écrit
+    une espace, qui rend le YAML illisible."""
+    typer.echo(f"{question} [y/N]: ", err=True, nl=False)
+    if sys.stdin.readline().strip().lower() not in ("y", "yes", "o", "oui"):
         raise typer.Abort()
+
+
+def _printable_stdout() -> None:
+    """Avant d'obtenir un jeton : un caractère que la sortie ne sait pas écrire
+    (« ✓ », Windows en cp1252) ferait planter l'affichage, et perdre le jeton."""
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if reconfigure is not None:
+        reconfigure(errors="replace")
 
 
 def _escaped(value: Any) -> Any:
@@ -1215,7 +1226,7 @@ def create_workspace(
         None, "--traces-retention", help="Rétention des traces, en jours (1..400, défaut 30)"),
     daily_cap: float | None = typer.Option(
         None, "--daily-cap",
-        help="Plafond de dépense par jour, en euros (défaut : aucun) ; une fois atteint, les "
+        help="Plafond de dépense par jour, de 1 à 100000 euros (défaut : aucun) ; une fois atteint, les "
              "données envoyées sont refusées jusqu'à minuit UTC"),
     daily_cap_alert: int | None = typer.Option(
         None, "--daily-cap-alert", help="E-mail d'alerte à ce % du plafond (défaut 80)"),
@@ -1377,6 +1388,7 @@ def create_key(
     """
     body = {"name": name, "signals": _parse_key_signals(signals),
             "kind": _parse_choice(kind, "--kind", KEY_KINDS)}
+    _printable_stdout()
     try:
         k = client.post(f"{_workspace_path(workspace)}/keys", json=body)
     except client.APIError as e:
@@ -1401,6 +1413,7 @@ def rotate_key(
     chemin = _key_path(_workspace_path(workspace), key)
     if not yes:
         _confirm(f"Renouveler la clé {key} ? L'ancien jeton ne marchera plus.")
+    _printable_stdout()
     try:
         k = client.post(f"{chemin}/rotate")
     except client.APIError as e:
