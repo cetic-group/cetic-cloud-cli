@@ -90,6 +90,7 @@ def test_message_de_l_api_tel_quel(runner, mock_api, code, detail, message):
     mock_api.post(BASE).mock(return_value=httpx.Response(code, json={"detail": detail}))
     r = _run(runner, "create", "-n", "x", "-t", "10.9.9.9:80", "-k", "tcp", "--vpc", VPC_ID)
     assert r.exit_code == 1
+    assert isinstance(r.exception, SystemExit)  # sortie voulue, pas un plantage
     assert f"Erreur : {message}" in " ".join(r.output.split())
 
 
@@ -172,6 +173,7 @@ def test_delete_refuse_par_l_api(runner, mock_api):
         return_value=httpx.Response(404, json={"detail": "Adresse surveillée introuvable."}))
     r = _run(runner, "delete", PROBE_ID, "-y")
     assert r.exit_code == 1
+    assert isinstance(r.exception, SystemExit)  # sortie voulue, pas un plantage
     assert "Adresse surveillée introuvable." in r.output
     assert "✓" not in r.output
 
@@ -246,6 +248,7 @@ def test_401_et_5xx(runner, mock_api, code, corps, attendu):
     mock_api.get(BASE).mock(return_value=httpx.Response(code, json=corps))
     r = _run(runner, "list")
     assert r.exit_code == 1 and attendu in r.output
+    assert isinstance(r.exception, SystemExit)  # sortie voulue, pas un plantage
     assert "trace interne" not in r.output
 
 
@@ -258,7 +261,7 @@ def test_phrase_du_testeur(runner, mock_api, statut, phrase):
         _privee(tester_status=statut, tester_ips=ips)]))
     r = _run(runner, "get", "base")
     assert phrase in " ".join(r.output.split())
-    assert ("Autorisez ces adresses" in r.output) is (statut == "active")
+    assert ("Autorisez ces adresses" in " ".join(r.output.split())) is (statut == "active")
 
 
 def test_nom_balise_rendu_tel_quel(runner, mock_api):
