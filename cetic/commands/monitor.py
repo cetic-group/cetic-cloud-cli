@@ -861,6 +861,9 @@ def _probe_bail(e: client.APIError) -> typer.Exit:
     else:
         message = e.detail or f"Erreur HTTP {e.status_code}"
     rprint(f"[red]Erreur : {escape(message)}[/red]")
+    # 402 (carte, plafond) : où agir. L'API rend l'URL à côté du message.
+    if url := (e.body or {}).get("action_url"):
+        rprint(f"[yellow]→ {escape(str(url))}[/yellow]")
     return typer.Exit(1)
 
 
@@ -939,7 +942,13 @@ def _show_probe(p: dict[str, Any], *, title: str) -> None:
     render_one(champs, title=escape(title))
     if p.get("scope") != "private":
         return
-    if p.get("tester_ips"):
+    if p.get("tester_status") == "error":
+        rprint("[yellow]Testeur du VPC en erreur : les adresses privées de ce VPC ne sont pas "
+               "testées. Si cela dure, contactez le support.[/yellow]")
+    elif p.get("tester_status") == "stopped":
+        rprint("[yellow]Testeur du VPC arrêté : les adresses privées de ce VPC ne sont pas "
+               "testées.[/yellow]")
+    elif p.get("tester_ips"):
         rprint("[dim]Le test part de : " + ", ".join(p["tester_ips"])
                + ". Autorisez ces adresses dans votre pare-feu.[/dim]")
     elif p.get("tester_status") == "creating":
@@ -1004,8 +1013,9 @@ def create_probe(
     """Surveille une adresse, publique ou privée.
 
     Une adresse privée (`--vpc`) est testée depuis l'intérieur du VPC, par un
-    testeur payant créé avec sa première adresse. Droit de consulter le VPC
-    requis.
+    testeur créé avec la première adresse. Chaque adresse privée est payante :
+    la première d'un VPC, testeur compris, puis chacune des suivantes. Droit
+    de consulter le VPC requis.
     """
     body: dict[str, Any] = {"name": name, "target": target,
                             "kind": _parse_choice(kind, "--kind", PROBE_KINDS)}

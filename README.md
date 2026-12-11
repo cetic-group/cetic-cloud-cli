@@ -498,8 +498,8 @@ cetic monitor probe update base -w prod --interval 5m --disabled
 cetic monitor probe delete base -w prod
 ```
 
-- La première adresse privée d'un VPC y crée un **testeur**, payant, dans les
-  minutes qui suivent. Autorisez ses adresses (`tester_ips`) dans votre
+- Chaque adresse privée est payante. La première d'un VPC y crée un
+  **testeur** dans les minutes qui suivent. Autorisez ses adresses (`tester_ips`) dans votre
   pare-feu, sinon l'adresse reste hors ligne. Tarifs : console ou documentation.
 - `--vpc` accepte l'UUID ou le nom, dans la région de l'espace ; le droit de
   consulter le VPC est requis.
