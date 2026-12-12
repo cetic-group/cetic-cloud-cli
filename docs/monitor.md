@@ -1,6 +1,6 @@
 # CCP Monitor
 
-Espaces, clés, alertes et adresses surveillées.
+Espaces, clés, ressources connectées, alertes et adresses surveillées.
 
 ## Espaces et clés CCP Monitor
 
@@ -38,6 +38,54 @@ cetic monitor workspace delete prod
 - La suppression d'un espace efface ses données et prend plusieurs heures
   (statut `deleting`). Ses clés sont révoquées aussitôt.
 
+## Ressources connectées CCP Monitor
+
+`cetic monitor source` connecte des ressources CCP à un espace : la plateforme
+collecte leurs métriques toutes les minutes, **sans agent**, avec une clé
+gérée par CCP. Une ressource se désigne par son nom ou son UUID (ou l'UUID de
+sa source) ; `--type` lève l'ambiguïté quand deux ressources de types
+différents portent le même nom (deux ressources du même type et du même nom se
+désignent par leur UUID). `--type` accepte la valeur du tableau ci-dessous, son
+raccourci ou le libellé affiché (`"Load balancer"`) ; un type valide sans
+ressource rend une liste vide.
+
+| Type (`--type`) | Ressource | Logs |
+|---|---|---|
+| `vm`, `vm_scale_set` (`vmss`) | VM, VM Scale Set | par agent (`source logs --enable`) |
+| `container`, `container_scale_set` (`css`) | Container, Container Scale Set | par agent (`source logs --enable`) |
+| `database` (`db`) | Base de données (DBaaS) | non |
+| `vpn_gateway` (`vpn`) | Passerelle VPN | événements des peers, inclus |
+| `registry` (`ccr`) | Registry | journal (push, pull, échecs d'accès), inclus |
+| `load_balancer` (`lb`) | Load balancer | pas encore |
+| `application_gateway` (`appgw`) | Application Gateway | pas encore |
+| `bastion` | Bastion | journal d'audit, inclus |
+
+```bash
+cetic monitor source list -w prod                   # ressources connectables et leur état
+cetic monitor source list -w prod --type lb --connected
+cetic monitor source connect -w prod web-1 vpn-paris registry-prod
+cetic monitor source connect -w prod front --type application_gateway
+cetic monitor source get bastion-prod -w prod       # dernière collecte, erreur éventuelle
+cetic monitor source logs web-1 -w prod --enable    # installe l'agent de logs (payant)
+cetic monitor source logs web-1 -w prod --disable
+cetic monitor source disconnect web-1 -w prod
+```
+
+- La liste vient de l'API : seules les familles que vous pouvez consulter y
+  figurent, plus les ressources déjà connectées à l'espace.
+- Une ressource se connecte à un espace **actif** de **sa région**, et à un
+  seul espace. Une ressource en création ou en erreur ne se connecte pas
+  encore : `source connect` le dit, sans rien connecter (tout ou rien, 50
+  ressources au plus par commande, 200 par espace).
+- `source logs --enable` est refusé sur un type sans agent de logs (base,
+  passerelle VPN, registry, load balancer, Application Gateway, bastion),
+  comme par l'API. Le journal d'une registry, d'une passerelle VPN ou d'un
+  bastion part avec la connexion.
+- ⚠️ Le journal d'audit d'un bastion contient des données personnelles
+  (e-mails, comptes, adresses source) : réservez la lecture de l'espace.
+- Déconnecter arrête la collecte (et coupe les logs) ; les données reçues
+  restent dans l'espace jusqu'à la fin de leur rétention.
+
 ## Alertes CCP Monitor
 
 `cetic monitor alert` décrit les **règles d'alerte** d'un espace Monitor et les
@@ -56,6 +104,7 @@ cetic monitor alert action-group rotate-secret astreinte -w prod
 
 # Quoi surveiller : un modèle prêt à l'emploi, ou une requête PromQL/LogQL
 cetic monitor alert templates -w prod
+cetic monitor alert templates -w prod --type load_balancer
 cetic monitor alert rule create -w prod --name "CPU des VM" \
   --from-template vm_cpu_high --threshold 0.8 --action-group astreinte
 cetic monitor alert rule create -w prod --name erreurs-api --signal logs \

@@ -1,4 +1,4 @@
-"""cetic monitor — CCP Monitor : espaces, clés, alertes et adresses surveillées.
+"""cetic monitor — CCP Monitor : espaces, clés, ressources connectées, alertes et adresses surveillées.
 
 Une **règle d'alerte** évalue une requête PromQL (signal `metrics`) ou LogQL
 (signal `logs`) d'un espace Monitor et la compare à un seuil. Quand la
@@ -17,6 +17,8 @@ Sous-commandes (`--workspace` accepte l'UUID ou le nom de l'espace) :
     cetic monitor alert action-group rotate-secret|test ID|NOM --workspace WS
     cetic monitor alert history --workspace WS [--rule ID|NOM] [--limit N] [--before ISO]
     cetic monitor probe list|get|create|update|delete --workspace WS
+    cetic monitor source list|get|connect|disconnect --workspace WS
+    cetic monitor source logs NOM --enable|--disable --workspace WS
 
 Exemples :
     cetic monitor workspace create --name prod --region RNN
@@ -30,6 +32,8 @@ Exemples :
         --operator '>' --threshold 10 --for 0 --severity critical
     cetic monitor probe create -w prod --name site --target https://www.exemple.fr
     cetic monitor probe create -w prod --name base --kind tcp --target 10.0.1.12:5432 --vpc prod
+    cetic monitor source connect -w prod web-1 vpn-paris registry-prod
+    cetic monitor source logs web-1 -w prod --enable
 """
 
 from __future__ import annotations
@@ -53,7 +57,7 @@ _err = Console(stderr=True)
 
 WORKSPACES_PATH = "/v1/monitor/workspaces"
 
-app = typer.Typer(help="CCP Monitor — espaces, clés, alertes et adresses surveillées",
+app = typer.Typer(help="CCP Monitor — espaces, clés, ressources connectées, alertes et adresses surveillées",
                   no_args_is_help=True)
 alert_app = typer.Typer(
     help="Alertes d'un espace Monitor : règles, groupes d'actions, historique",
@@ -253,16 +257,28 @@ def _fetch_templates(ws_path: str) -> list[dict[str, Any]]:
 @alert_app.command(name="templates")
 def list_templates(
     workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
+    type_: str | None = typer.Option(
+        None, "--type", "-t",
+        help="Seulement les modèles de ce type de ressource (ex. vm, database, bastion, "
+             "load_balancer)"),
 ) -> None:
     """Modèles de règles prêts à l'emploi (`rule create --from-template ID`)."""
     items = _fetch_templates(_ws_path(workspace))
+    if (voulu := _norm_type(type_)) is not None:
+        connus = {str(t.get("resource_type")) for t in items}
+        if voulu not in connus | set(_TYPE_LABELS):
+            # Type inconnu (faute de frappe) : refusé. Un type connu sans
+            # modèle rend une liste vide (code 0), pas une erreur.
+            raise _fail(f"--type inconnu : {type_!r} (types des modèles : "
+                        f"{', '.join(sorted(connus))}).")
+        items = [t for t in items if t.get("resource_type") == voulu]
     if _structured():
         render_list(items, title="", columns=[])
         return
     rows = [
         {
             "id": t.get("id"),
-            "resource_type": t.get("resource_type"),
+            "resource_type": _type_label(t.get("resource_type")),
             "signal": t.get("signal"),
             "condition": f"({t.get('query')}) {t.get('operator')} {t.get('threshold')}",
             "for": _fmt_seconds(t.get("for_seconds")),
@@ -1485,3 +1501,408 @@ def delete_key(
         raise _probe_bail(e) from e
     if not _structured():  # 204 : aucun JSON à rendre
         rprint(f"[green]✓[/green] Clé supprimée : {escape(key)}")
+
+
+# ---------------------------------------------------------------------------
+# Ressources connectées (#2223, #2226, #2307 à #2310)
+# ---------------------------------------------------------------------------
+
+source_app = typer.Typer(
+    help="Ressources CCP connectées à un espace : métriques collectées sans agent",
+    no_args_is_help=True,
+)
+app.add_typer(source_app, name="source")
+
+#: Libellés des types de ressource, ceux de la console. Affichage seul : les
+#: types connectables sont ceux que rend l'API (`GET …/sources`), un type
+#: inconnu de cette table s'affiche tel quel. `ccks_cluster`, `probe` et
+#: `application` ne sont pas des sources : ils servent aux modèles d'alerte.
+_TYPE_LABELS = {
+    "vm": "VM",
+    "vm_scale_set": "VM Scale Set",
+    "container": "Container",
+    "container_scale_set": "Container Scale Set",
+    "database": "Base de données",
+    "vpn_gateway": "Passerelle VPN",
+    "registry": "Registry",
+    "load_balancer": "Load balancer",
+    "application_gateway": "Application Gateway",
+    "bastion": "Bastion",
+    "ccks_cluster": "Cluster CCKS",
+    "probe": "Adresse surveillée",
+    "application": "Application",
+}
+#: Raccourcis acceptés par `--type`.
+_TYPE_ALIASES = {
+    "vmss": "vm_scale_set", "css": "container_scale_set", "db": "database",
+    "vpn": "vpn_gateway", "ccr": "registry", "lb": "load_balancer",
+    "appgw": "application_gateway", "ccks": "ccks_cluster",
+}
+#: Pourquoi une ressource n'a pas de logs par agent (`logs_available` faux) :
+#: la console dit la même chose. Un type absent de la table et refusé par
+#: l'API est une plateforme où les logs par agent ne sont pas encore ouverts.
+_LOGS_SANS_AGENT = {
+    "database": "Aucun agent de logs n'est installé dans une base de données.",
+    "vpn_gateway": ("Pas d'agent : les connexions, déconnexions et changements de peers "
+                    "partent dans les logs de l'espace dès la connexion."),
+    "registry": ("Le journal de la registry (push, pull, échecs d'accès, nettoyages) est "
+                 "inclus dès la connexion, sans agent."),
+    "load_balancer": "Les logs ne sont pas encore proposés pour les load balancers.",
+    "application_gateway": "Les logs ne sont pas encore proposés pour les Application Gateways.",
+    "bastion": ("Le journal d'audit du bastion est exporté avec ses métriques : aucun agent "
+                "de logs n'est nécessaire."),
+}
+#: Types dont le journal part avec la connexion (colonne Logs : « inclus »).
+_LOGS_INCLUS = ("vpn_gateway", "registry", "bastion")
+
+_SOURCE_STATUS = {"activating": "activation…", "active": "connectée", "error": "erreur"}
+_LOGS_STATUS = {"off": "coupés", "installing": "installation…", "active": "actifs",
+                "error": "erreur", "removing": "retrait…"}
+_REASONS = {
+    "other_region": "autre région ({region}) que l'espace",
+    "not_running": "en création ou en erreur",
+    "connected_elsewhere": "connectée à un autre espace Monitor de l'organisation",
+}
+_STALE = {
+    "workspace_inactive": "espace inactif : collecte suspendue",
+    "no_recent_collection": "en attente : aucune collecte depuis 5 min",
+}
+SOURCES_PAR_REQUETE_MAX = 50
+_SOURCE_ARG_HELP = "Nom ou UUID de la ressource (ou UUID de sa source)"
+_SOURCES_ARG = typer.Argument(..., metavar="NOM|ID...", help=_SOURCE_ARG_HELP)
+
+
+def _type_label(type_: Any) -> str:
+    return _TYPE_LABELS.get(str(type_), str(type_))
+
+
+#: Libellé affiché (« Load balancer », « Passerelle VPN ») → valeur de l'API :
+#: `--type` accepte aussi ce que montrent les tableaux.
+_TYPE_PAR_LIBELLE = {libelle.lower(): type_ for type_, libelle in _TYPE_LABELS.items()}
+
+
+def _norm_type(value: str | None) -> str | None:
+    """`--type` : valeur de l'API (`load_balancer`), tiret accepté, raccourci,
+    ou libellé affiché par les tableaux (`"Load balancer"`)."""
+    if value is None:
+        return None
+    brut = " ".join(value.strip().lower().split())
+    if brut in _TYPE_PAR_LIBELLE:
+        return _TYPE_PAR_LIBELLE[brut]
+    v = brut.replace("-", "_").replace(" ", "_")
+    return _TYPE_ALIASES.get(v, v)
+
+
+def _erreur(message: str) -> typer.Exit:
+    """Refus de la CLI, sur stderr : stdout reste réservé à la sortie
+    (`-o json` reste lisible par un script). Code 1."""
+    _err.print(f"[red]{message}[/red]")
+    return typer.Exit(1)
+
+
+def _candidates(ws_path: str) -> list[dict[str, Any]]:
+    try:
+        return _items(client.get(f"{ws_path}/sources"))
+    except client.APIError as e:
+        raise _probe_bail(e) from e
+
+
+#: Types connectables connus de cette version (`SourceType` de l'API).
+_SOURCE_TYPES = ("vm", "vm_scale_set", "container", "container_scale_set", "database",
+                 "vpn_gateway", "registry", "load_balancer", "application_gateway", "bastion")
+
+
+def _filter_type(cands: list[dict[str, Any]], type_: str | None) -> list[dict[str, Any]]:
+    """Filtre par type. Un type connu (de cette version ou rendu par l'API)
+    sans ressource rend une liste vide ; un type inconnu (faute de frappe)
+    est refusé (code 2) avec la liste des types valides."""
+    if type_ is None:
+        return cands
+    connus = set(_SOURCE_TYPES) | {str(c.get("type")) for c in cands}
+    if type_ not in connus:
+        raise _fail(f"--type inconnu : {type_!r} (types : {', '.join(sorted(connus))}).")
+    return [c for c in cands if c.get("type") == type_]
+
+
+def _find_candidate(cands: list[dict[str, Any]], ref: str, type_: str | None) -> dict[str, Any]:
+    """Ressource désignée par son UUID, l'UUID de sa source ou son nom ; un nom
+    porté par deux ressources (une VM et un container…) exige `--type`."""
+    pool = _filter_type(cands, type_)
+    if looks_like_uuid(ref):
+        voulu = ref.lower()
+        trouves = [c for c in pool if str(c.get("id")).lower() == voulu
+                   or str((c.get("source") or {}).get("id")).lower() == voulu]
+    else:
+        trouves = [c for c in pool if c.get("name") == ref]
+    if len(trouves) == 1:
+        return trouves[0]
+    if not trouves:
+        de_type = f" de type {type_}" if type_ else ""
+        raise _erreur(f"Aucune ressource connectable '{escape(ref)}'{escape(de_type)} dans cet "
+                      "espace (`cetic monitor source list`).")
+    types = sorted({str(c.get("type")) for c in trouves})
+    if len(types) > 1:
+        raise _erreur(f"Plusieurs ressources s'appellent '{escape(ref)}' "
+                      f"({escape(', '.join(types))}) : précisez --type ou donnez l'UUID.")
+    # Même type, même nom : --type n'y change rien, seul l'UUID désigne.
+    ids = ", ".join(str(c.get("id")) for c in trouves)
+    raise _erreur(f"Plusieurs ressources {escape(_type_label(types[0]))} s'appellent "
+                  f"'{escape(ref)}' : donnez l'UUID ({escape(ids)}).")
+
+
+def _reason(c: dict[str, Any]) -> str:
+    raison = c.get("reason")
+    modele = _REASONS.get(str(raison))
+    if modele is None:
+        return str(raison) if raison else "non éligible"
+    return modele.format(region=c.get("region"))
+
+
+def _logs_cell(c: dict[str, Any]) -> str:
+    s = c.get("source")
+    if s is None:
+        return "—"
+    if c.get("type") in _LOGS_INCLUS:
+        return "inclus"
+    logs = s.get("logs") or {}
+    if not s.get("logs_enabled") and logs.get("status") in (None, "off"):
+        return "coupés" if c.get("logs_available") else "—"
+    statut = str(logs.get("status") or "installing")
+    texte = _LOGS_STATUS.get(statut, statut)
+    total = logs.get("machines_total")
+    if c.get("type") in ("vm_scale_set", "container_scale_set") and total:
+        texte += f" ({logs.get('machines_active', 0)}/{total})"
+    if statut == "error" and logs.get("error_code"):
+        texte += f" : {logs['error_code']}"
+    return texte
+
+
+def _supervision(c: dict[str, Any]) -> str:
+    s = c.get("source")
+    if s is None:
+        return "connectable" if c.get("eligible") else f"non connectable : {_reason(c)}"
+    statut = str(s.get("status"))
+    texte = _SOURCE_STATUS.get(statut, statut)
+    if s.get("stale") and s.get("stale_reason"):
+        texte += f" ({_STALE.get(str(s['stale_reason']), s['stale_reason'])})"
+    return texte
+
+
+def _candidate_row(c: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "type": _type_label(c.get("type")),
+        "nom": escape(str(c.get("name"))),
+        "id": c.get("id"),
+        "région": c.get("region"),
+        "instances": c.get("instance_count"),
+        "supervision": escape(_supervision(c)),
+        "logs": escape(_logs_cell(c)),
+        "source": (c.get("source") or {}).get("id"),
+    }
+
+
+@source_app.command(name="list")
+def list_sources(
+    workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
+    type_: str | None = typer.Option(
+        None, "--type", "-t",
+        help="vm, vm_scale_set, container, container_scale_set, database, vpn_gateway, "
+             "registry, load_balancer, application_gateway, bastion (ou vmss, css, db, vpn, "
+             "lb, appgw)"),
+    connected: bool = typer.Option(False, "--connected", help="Seulement les ressources "
+                                   "connectées à l'espace"),
+) -> None:
+    """Ressources de l'organisation connectables à l'espace, et leur état.
+
+    Seules les familles que vous pouvez consulter sont listées, plus celles
+    déjà connectées à l'espace.
+    """
+    cands = _filter_type(_candidates(_workspace_path(workspace)), _norm_type(type_))
+    if connected:
+        cands = [c for c in cands if c.get("source") is not None]
+    if _structured():
+        render_list(cands, title="", columns=[])
+        return
+    rows = [_candidate_row(c) for c in cands]
+    columns = [("type", "Type"), ("nom", "Nom"), ("id", "ID"), ("région", "Région")]
+    if any(c.get("instance_count") is not None for c in cands):
+        columns.append(("instances", "Instances"))
+    columns += [("supervision", "Supervision"), ("logs", "Logs")]
+    titre = "Ressources connectées" if connected else "Ressources connectables"
+    render_list(rows, title=f"{titre} ({len(rows)})", columns=columns)
+
+
+@source_app.command(name="get")
+def get_source(
+    resource: str = typer.Argument(..., metavar="NOM|ID", help=_SOURCE_ARG_HELP),
+    workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
+    type_: str | None = typer.Option(None, "--type", "-t", help="Type, si le nom est ambigu"),
+) -> None:
+    """État d'une ressource : éligibilité, collecte, logs."""
+    c = _find_candidate(_candidates(_workspace_path(workspace)), resource, _norm_type(type_))
+    if _structured():
+        render_one(c, title="")
+        return
+    s = c.get("source") or {}
+    logs = s.get("logs") or {}
+    champs: dict[str, Any] = {
+        "type": _type_label(c.get("type")),
+        "nom": c.get("name"),
+        "id": c.get("id"),
+        "région": c.get("region"),
+        "plan": c.get("plan"),
+        "instances": c.get("instance_count"),
+        "statut de la ressource": c.get("status"),
+        "supervision": _supervision(c),
+        "échantillons par minute (estimés)": c.get("estimated_samples_per_min"),
+    }
+    if s:
+        champs |= {
+            "source": s.get("id"),
+            "connectée le": s.get("created_at"),
+            "dernière collecte": s.get("last_collected_at"),
+            "erreur de collecte": (f"{s.get('error_code')} : {s.get('error_message')}"
+                                   if s.get("error_code") else s.get("error_message")),
+            "logs": _logs_cell(c),
+            "erreur des logs": logs.get("error_message"),
+        }
+    render_one({k: _escaped(v) for k, v in champs.items() if v is not None},
+               title=f"{_type_label(c.get('type'))} {escape(str(c.get('name')))}")
+    if not c.get("logs_available") and c.get("type") in _LOGS_SANS_AGENT:
+        rprint(f"[dim]{escape(_LOGS_SANS_AGENT[str(c['type'])])}[/dim]")
+
+
+@source_app.command(name="connect")
+def connect_sources(
+    resources: list[str] = _SOURCES_ARG,
+    workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
+    type_: str | None = typer.Option(
+        None, "--type", "-t",
+        help="Type, si un nom est ambigu (s'applique à toutes les ressources nommées)"),
+) -> None:
+    """Connecte 1 à 50 ressources à un espace actif, tout ou rien.
+
+    La collecte des métriques démarre dans la minute, sans agent. Les
+    ressources doivent être dans la région de l'espace et n'alimenter aucun
+    autre espace. Les données envoyées sont payantes (ingestion).
+    """
+    ws_path = _workspace_path(workspace)
+    cands = _candidates(ws_path)
+    voulus: dict[tuple[str, str], dict[str, Any]] = {}
+    for ref in resources:
+        c = _find_candidate(cands, ref, _norm_type(type_))
+        voulus[(str(c.get("type")), str(c.get("id")))] = c
+    deja = [c for c in voulus.values() if c.get("source") is not None]
+    a_connecter = [c for c in voulus.values() if c.get("source") is None]
+    refusees = [c for c in a_connecter if not c.get("eligible")]
+    if refusees:
+        for c in refusees:
+            _err.print(f"[red]{escape(_type_label(c.get('type')))} '{escape(str(c.get('name')))}' "
+                       f"non connectable : {escape(_reason(c))}.[/red]")
+        raise typer.Exit(1)
+    if len(a_connecter) > SOURCES_PAR_REQUETE_MAX:
+        raise _fail(f"Au plus {SOURCES_PAR_REQUETE_MAX} ressources par commande "
+                    f"({len(a_connecter)} demandées).")
+    if not _structured():
+        for c in deja:
+            rprint(f"[yellow]Déjà connectée à l'espace : {escape(_type_label(c.get('type')))} "
+                   f"'{escape(str(c.get('name')))}'[/yellow]")
+    if not a_connecter:
+        if _structured():
+            render_list([], title="", columns=[])
+        return
+    body = {"resources": [{"type": c.get("type"), "id": c.get("id")} for c in a_connecter]}
+    try:
+        creees = _items(client.post(f"{ws_path}/sources", json=body))
+    except client.APIError as e:
+        raise _probe_bail(e) from e
+    if _structured():
+        render_list(creees, title="", columns=[])
+        return
+    for c in a_connecter:
+        rprint(f"[green]✓[/green] Connectée : {escape(_type_label(c.get('type')))} "
+               f"[bold]{escape(str(c.get('name')))}[/bold]")
+    rprint("[dim]Collecte au plus tard dans la minute (statut activation…, puis connectée) : "
+           "cetic monitor source list --connected[/dim]")
+    if any(c.get("logs_available") for c in a_connecter):
+        rprint("[dim]Logs par agent (VM, containers) : cetic monitor source logs NOM --enable[/dim]")
+
+
+@source_app.command(name="disconnect")
+def disconnect_source(
+    resource: str = typer.Argument(..., metavar="NOM|ID", help=_SOURCE_ARG_HELP),
+    workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
+    type_: str | None = typer.Option(None, "--type", "-t", help="Type, si le nom est ambigu"),
+    yes: bool = typer.Option(False, "--yes", "-y"),
+) -> None:
+    """Déconnecte une ressource : la collecte s'arrête, les données reçues restent
+    dans l'espace jusqu'à la fin de leur rétention. Coupe aussi ses logs."""
+    ws_path = _workspace_path(workspace)
+    c = _find_candidate(_candidates(ws_path), resource, _norm_type(type_))
+    s = c.get("source")
+    libelle = f"{_type_label(c.get('type'))} '{c.get('name')}'"
+    if s is None:
+        raise _erreur(f"{escape(libelle)} n'est pas connectée à cet espace.")
+    if not yes:
+        suite = " Ses logs par agent seront coupés et l'agent retiré." if s.get("logs_enabled") else ""
+        _confirm(f"Déconnecter {libelle} de l'espace ?{suite}")
+    try:
+        client.delete(f"{ws_path}/sources/{s.get('id')}")
+    except client.APIError as e:
+        raise _probe_bail(e) from e
+    if not _structured():  # 204 : aucun JSON à rendre
+        rprint(f"[green]✓[/green] Déconnectée : {escape(libelle)}")
+
+
+@source_app.command(name="logs")
+def source_logs(
+    resource: str = typer.Argument(..., metavar="NOM|ID", help=_SOURCE_ARG_HELP),
+    enable: bool = typer.Option(..., "--enable/--disable",
+                                help="Installer l'agent de logs, ou le retirer"),
+    workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
+    type_: str | None = typer.Option(None, "--type", "-t", help="Type, si le nom est ambigu"),
+    yes: bool = typer.Option(False, "--yes", "-y"),
+) -> None:
+    """Active ou coupe les logs par agent d'une ressource connectée.
+
+    Réservé aux VM, containers et leurs scale sets : CCP installe un agent
+    dans chaque machine (Linux avec systemd). Les logs ingérés sont payants.
+    Les métriques continuent dans tous les cas.
+    """
+    ws_path = _workspace_path(workspace)
+    c = _find_candidate(_candidates(ws_path), resource, _norm_type(type_))
+    s = c.get("source")
+    libelle = f"{_type_label(c.get('type'))} '{c.get('name')}'"
+    if s is None:
+        raise _erreur(f"{escape(libelle)} n'est pas connectée à cet espace : "
+                      "`cetic monitor source connect` d'abord.")
+    if enable and not c.get("logs_available"):
+        # Même refus que l'API (409 `monitor_logs_non_disponibles` ou
+        # `monitor_logs_indisponible`), sans l'appeler.
+        motif = _LOGS_SANS_AGENT.get(str(c.get("type")),
+                                     "Les logs par agent ne sont pas encore disponibles.")
+        raise _erreur(f"Logs par agent non proposés pour {escape(libelle)}. {escape(motif)}")
+    if not enable and not s.get("logs_enabled"):
+        if _structured():
+            render_one(s, title="")
+        else:
+            rprint(f"[yellow]Logs déjà coupés : {escape(libelle)}[/yellow]")
+        return
+    if enable and not yes and not s.get("logs_enabled"):
+        estimation = c.get("estimated_logs_gb_per_month")
+        prix = c.get("logs_price_cents_per_gb")
+        cout = ""
+        if estimation and prix is not None:
+            cout = (f" Estimation : {estimation:g} Go/mois, soit environ "
+                    f"{estimation * prix / 100:.2f} € par mois.")
+        _confirm(f"Installer l'agent de logs dans {libelle} ?{cout}")
+    try:
+        r = client.put(f"{ws_path}/sources/{s.get('id')}/logs", json={"enabled": enable})
+    except client.APIError as e:
+        raise _probe_bail(e) from e
+    if _structured():
+        render_one(r, title="")
+        return
+    etat = _logs_cell({**c, "source": r})
+    rprint(f"[green]✓[/green] Logs {'activés' if enable else 'coupés'} : {escape(libelle)} "
+           f"({escape(etat)})")

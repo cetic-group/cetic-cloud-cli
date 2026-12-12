@@ -96,7 +96,7 @@ Generate an API key in the CETIC Cloud console under **Settings → API Keys**, 
 - [Messagerie hébergée](docs/messagerie.md)
 - [Planificateur marche/arrêt](docs/planificateur.md)
 - [Nettoyage planifié des images d'une registry](docs/registry.md)
-- [CCP Monitor](docs/monitor.md) : espaces, clés, alertes, adresses surveillées
+- [CCP Monitor](docs/monitor.md) : espaces, clés, ressources connectées (VM, containers, bases, VPN, registries, load balancers, Application Gateways, bastions), alertes, adresses surveillées
 
 ## Development
 
