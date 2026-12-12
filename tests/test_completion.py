@@ -79,9 +79,12 @@ def test_bash_trop_ancien_ignore_sans_erreur(tmp_path, version, charge):
     # BASH_VERSINFO est en lecture seule : on simule la version par un tableau.
     f.write_text(script(Shell.bash, _arbre()).replace("BASH_VERSINFO", "FAUX_VERSINFO"))
     r = subprocess.run(
-        ["bash", "-c", f'FAUX_VERSINFO=({version}); source {f}; echo "rc=$?"; complete -p cetic'],
+        ["bash", "-ic", f'FAUX_VERSINFO=({version}); source {f}; echo "rc=$?"; complete -p cetic'],
         capture_output=True, text=True, check=False)
     assert "rc=0" in r.stdout
     assert ("_cetic_completion" in r.stdout) is charge, r
     assert ("bash ≥ 4.2 requis" in r.stderr) is not charge
-    assert "invalid option" not in r.stderr
+    # Non interactif (ssh hôte commande) : silencieux.
+    muet = subprocess.run(["bash", "-c", f"FAUX_VERSINFO=({version}); source {f}"],
+                          capture_output=True, text=True, check=False)
+    assert muet.returncode == 0 and "4.2" not in muet.stderr

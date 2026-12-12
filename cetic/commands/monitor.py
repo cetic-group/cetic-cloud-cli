@@ -1443,18 +1443,25 @@ def revoke_key(
     """Révoque une clé, définitivement : son jeton est refusé en 30 secondes au plus."""
     ws_path = _workspace_path(workspace)
     key_id, trouvee = _key_lookup(ws_path, key)
+    if trouvee is None:  # UUID donné : la liste dit si elle est déjà révoquée
+        try:
+            trouvee = next((k for k in _items(client.get(f"{ws_path}/keys"))
+                            if k.get("id") == key_id), None)
+        except client.APIError:
+            trouvee = None  # sans droit de lister : l'API décide, sans rien affirmer de plus
+    if trouvee and trouvee.get("revoked_at"):  # révocation idempotente : rien à faire
+        if not _structured():
+            rprint(f"[yellow]⚠ Clé déjà révoquée le {escape(str(trouvee['revoked_at']))} : "
+                   f"{escape(key)}[/yellow]")
+        return
     if not yes:
         _confirm(f"Révoquer la clé {key} ? Son jeton ne marchera plus.")
     try:
         client.delete(f"{ws_path}/keys/{key_id}")
     except client.APIError as e:
         raise _probe_bail(e) from e
-    if _structured():  # 204 : aucun JSON à rendre
-        return
-    if trouvee and trouvee.get("revoked_at"):  # révocation idempotente : rien n'a changé
-        rprint(f"[yellow]⚠ Clé déjà révoquée le {trouvee['revoked_at']} : {escape(key)}[/yellow]")
-        return
-    rprint(f"[green]✓[/green] Clé révoquée : {escape(key)}")
+    if not _structured():  # 204 : aucun JSON à rendre
+        rprint(f"[green]✓[/green] Clé révoquée : {escape(key)}")
 
 
 @key_app.command(name="delete")

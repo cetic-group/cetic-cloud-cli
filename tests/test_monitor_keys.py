@@ -298,13 +298,22 @@ def test_key_revoke(runner, mock_api):
     assert r.exit_code == 0 and route.called and "Clé révoquée : api" in r.output
 
 
-def test_key_revoke_deja_revoquee(runner, mock_api):
-    """Révocation idempotente : rien n'a changé, le CLI ne dit pas « ✓ »."""
+@pytest.mark.parametrize("ref", ["api", KEY_ID])
+def test_key_revoke_deja_revoquee(runner, mock_api, ref):
+    """Déjà révoquée (par nom ou par UUID) : rien à faire, ni confirmation, ni « ✓ »."""
     mock_api.get(KEYS).mock(return_value=_rep(200, [_key(**_REVOQUEE)]))
-    mock_api.delete(f"{KEYS}/{KEY_ID}").mock(return_value=_rep(204))
-    r = _run(runner, "revoke", "api", "-y")
+    route = mock_api.delete(f"{KEYS}/{KEY_ID}").mock(return_value=_rep(204))
+    r = _run(runner, "revoke", ref)  # sans -y : aucune question attendue
     assert r.exit_code == 0, r.output
     assert "déjà révoquée le 2026-12-11T08:00:00Z" in _plat(r) and "✓" not in r.output
+    assert not route.called
+
+
+def test_key_revoke_uuid_sans_droit_de_lister(runner, mock_api):
+    mock_api.get(KEYS).mock(return_value=_rep(403, {"detail": "Action refusée."}))
+    route = mock_api.delete(f"{KEYS}/{KEY_ID}").mock(return_value=_rep(204))
+    r = _run(runner, "revoke", KEY_ID, "-y")
+    assert r.exit_code == 0 and route.called and "Clé révoquée" in r.output
 
 
 @pytest.mark.parametrize(("cles", "ref", "visee"), [
@@ -346,6 +355,7 @@ def test_key_delete_confirmation(runner, mock_api, reponse, fait):
 def test_cle_geree_refusee_par_l_api(runner, mock_api, action):
     """Le CLI n'anticipe pas : l'API décide, son message est affiché."""
     rep = _rep(409, {"detail": {"code": "monitor_cle_geree", "message": "Gérée par CCP."}})
+    mock_api.get(KEYS).mock(return_value=_rep(200, [_key(managed_by_ccp=True)]))
     routes = [mock_api.post(f"{KEYS}/{KEY_ID}/rotate").mock(return_value=rep),
               mock_api.delete(f"{KEYS}/{KEY_ID}").mock(return_value=rep)]
     r = _run(runner, action, KEY_ID, "-y")
@@ -359,8 +369,9 @@ def test_cle_geree_refusee_par_l_api(runner, mock_api, action):
 def test_cle_confirmation(runner, mock_api, action, reponse, fait):
     mock_api.post(f"{KEYS}/{KEY_ID}/rotate").mock(return_value=_rep(200, _key(token=TOKEN)))
     mock_api.delete(f"{KEYS}/{KEY_ID}").mock(return_value=_rep(204))
+    mock_api.get(KEYS).mock(return_value=_rep(200, [_key()]))
     r = _run(runner, action, KEY_ID, input=reponse)
-    assert bool(mock_api.calls) is fait
+    assert any(c.request.method != "GET" for c in mock_api.calls) is fait
     if fait:
         assert r.exit_code == 0, r.output
     else:
@@ -372,7 +383,7 @@ def test_cle_confirmation(runner, mock_api, action, reponse, fait):
     ([_key(), _key(id=KEY2_ID)], None, "utilisez l'UUID"),
     # La clé active l'emporte sur l'ancienne, révoquée, du même nom.
     ([_key(**_REVOQUEE), _key(id=KEY2_ID)], KEY2_ID, None),
-    # Seule une révoquée : l'API décide.
+    # Seule une révoquée : l'API décide (rotate) ; revoke n'a rien à faire.
     ([_key(**_REVOQUEE)], KEY_ID, None),
 ])
 @pytest.mark.parametrize("action", ["rotate", "revoke"])
@@ -383,6 +394,9 @@ def test_cle_par_nom(runner, mock_api, action, cles, visee, message):
         mock_api.delete(f"{KEYS}/{i}").mock(return_value=_rep(204))
     r = _run(runner, action, "api", "-y")
     ecrits = [c.request.url.path for c in mock_api.calls if c.request.method != "GET"]
+    if action == "revoke" and cles and all(k.get("revoked_at") for k in cles):
+        assert r.exit_code == 0 and not ecrits and "déjà révoquée" in _plat(r), r.output
+        return
     if visee is None:
         _echec(r)
         assert message in _plat(r) and not ecrits
