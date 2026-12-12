@@ -62,9 +62,26 @@ def test_bash_complete_sans_lancer_cetic(tmp_path, mots, attendu, absent):
     f.write_text(script(Shell.bash, _arbre()))
     tableau = " ".join(f"'{m}'" for m in mots)
     sortie = subprocess.run(
-        ["bash", "-c", f'source {f}; COMP_WORDS=({tableau}); COMP_CWORD={len(mots) - 1}; '
-                       'cetic() { echo APPEL; }; _cetic_completion; printf "%s\\n" "${COMPREPLY[@]}"'],
+        ["bash", "-c", (f'source {f}; COMP_WORDS=({tableau}); COMP_CWORD={len(mots) - 1}; '
+                        'cetic() { echo APPEL; }; _cetic_completion; printf "%s\\n" "${COMPREPLY[@]}"')],
         capture_output=True, text=True, check=True).stdout.split()
     assert "APPEL" not in sortie
     assert attendu <= set(sortie), sortie
     assert absent.isdisjoint(sortie), sortie
+
+
+@pytest.mark.skipif(not shutil.which("bash"), reason="bash absent")
+@pytest.mark.parametrize(("version", "charge"), [("3 2", False), ("4 1", False), ("4 2", True), ("5 2", True)])
+def test_bash_trop_ancien_ignore_sans_erreur(tmp_path, version, charge):
+    """macOS livre bash 3.2, sans tableau associatif : le script s'arrête
+    proprement au lieu d'échouer à chaque ouverture de shell."""
+    f = tmp_path / "c.bash"
+    # BASH_VERSINFO est en lecture seule : on simule la version par un tableau.
+    f.write_text(script(Shell.bash, _arbre()).replace("BASH_VERSINFO", "FAUX_VERSINFO"))
+    r = subprocess.run(
+        ["bash", "-c", f'FAUX_VERSINFO=({version}); source {f}; echo "rc=$?"; complete -p cetic'],
+        capture_output=True, text=True, check=False)
+    assert "rc=0" in r.stdout
+    assert ("_cetic_completion" in r.stdout) is charge, r
+    assert ("bash ≥ 4.2 requis" in r.stderr) is not charge
+    assert "invalid option" not in r.stderr

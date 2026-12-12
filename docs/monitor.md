@@ -17,6 +17,7 @@ cetic monitor key create -w prod --name grafana --kind read --signals metrics,lo
 cetic monitor key list -w prod
 cetic monitor key rotate api -w prod          # nouveau jeton, l'ancien ne marche plus
 cetic monitor key revoke api -w prod
+cetic monitor key delete api -w prod          # retire une clé révoquée de la liste
 cetic monitor workspace delete prod
 ```
 
@@ -30,6 +31,8 @@ cetic monitor workspace delete prod
   ne se révoque pas. Seule celle des logs se renouvelle, sans jeton à copier :
   CCP met à jour vos machines.
 - Deux clés peuvent avoir le même nom : utilisez alors l'UUID.
+- Une clé révoquée reste listée 30 jours (20 au plus par espace).
+  `key delete` la retire aussitôt ; une clé active est refusée.
 - `workspace create` accepte aussi `--logs-retention` (jours) ou `--daily-cap`
   (dépense par jour, en euros) ; tout est dans `--help`.
 - La suppression d'un espace efface ses données et prend plusieurs heures

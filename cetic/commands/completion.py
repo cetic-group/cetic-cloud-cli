@@ -80,7 +80,13 @@ def script(shell: Shell, arbre: dict[str, list[str]]) -> str:
     # Noms de commandes et options : lettres, chiffres, tirets. Rien à échapper.
     lignes = "\n".join(f'  ["{k}"]="{" ".join(v)}"' for k, v in arbre.items())
     if shell is Shell.bash:
-        return f"{entete}declare -gA _CETIC_ARBRE=(\n{lignes}\n)\n{_BASH}"
+        # Tableau associatif : bash ≥ 4.2 (macOS livre encore bash 3.2). Plus
+        # ancien : le script s'arrête sans erreur, au lieu d'en afficher une à
+        # chaque ouverture de shell.
+        garde = ('if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 2) '
+                 ')); then\n  echo "cetic : complétion bash ignorée, bash ≥ 4.2 requis '
+                 '(installé : $BASH_VERSION)." >&2\n  return 0 2>/dev/null || exit 0\nfi\n')
+        return f"{entete}{garde}declare -gA _CETIC_ARBRE=(\n{lignes}\n)\n{_BASH}"
     return f"{entete}typeset -gA _CETIC_ARBRE\n_CETIC_ARBRE=(\n{lignes}\n)\n{_ZSH}"
 
 
@@ -90,7 +96,7 @@ def completion(
 ) -> None:
     """Script de complétion (Tab) instantanée, à charger depuis le profil du shell.
 
-    bash : cetic completion bash > ~/.cetic-complete.bash, puis
+    bash (4.2 ou plus) : cetic completion bash > ~/.cetic-complete.bash, puis
     « source ~/.cetic-complete.bash » dans ~/.bashrc.
     zsh : cetic completion zsh > ~/.cetic-complete.zsh, puis
     « source ~/.cetic-complete.zsh » dans ~/.zshrc.

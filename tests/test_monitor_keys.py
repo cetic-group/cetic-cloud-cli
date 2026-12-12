@@ -19,6 +19,7 @@ WORKSPACES = "/v1/monitor/workspaces"
 WS = f"{WORKSPACES}/{WS_ID}"
 KEYS = f"{WS}/keys"
 TOKEN = "ccp_mon_" + "x" * 43
+_REVOQUEE = {"revoked_at": "2026-12-11T08:00:00Z"}
 
 
 def _ws(**kw: Any) -> dict[str, Any]:
@@ -297,6 +298,50 @@ def test_key_revoke(runner, mock_api):
     assert r.exit_code == 0 and route.called and "Clé révoquée : api" in r.output
 
 
+def test_key_revoke_deja_revoquee(runner, mock_api):
+    """Révocation idempotente : rien n'a changé, le CLI ne dit pas « ✓ »."""
+    mock_api.get(KEYS).mock(return_value=_rep(200, [_key(**_REVOQUEE)]))
+    mock_api.delete(f"{KEYS}/{KEY_ID}").mock(return_value=_rep(204))
+    r = _run(runner, "revoke", "api", "-y")
+    assert r.exit_code == 0, r.output
+    assert "déjà révoquée le 2026-12-11T08:00:00Z" in _plat(r) and "✓" not in r.output
+
+
+@pytest.mark.parametrize(("cles", "ref", "visee"), [
+    # Par nom : la révoquée l'emporte sur l'active du même nom.
+    ([_key(id=KEY2_ID), _key(**_REVOQUEE)], "api", KEY_ID),
+    ([], KEY2_ID, KEY2_ID),
+])
+def test_key_delete(runner, mock_api, cles, ref, visee):
+    mock_api.get(KEYS).mock(return_value=_rep(200, cles))
+    routes = {i: mock_api.delete(f"{KEYS}/revoked/{i}").mock(return_value=_rep(204))
+              for i in (KEY_ID, KEY2_ID)}
+    r = _run(runner, "delete", ref, "-y")
+    assert r.exit_code == 0, r.output
+    assert [i for i, x in routes.items() if x.called] == [visee]
+    assert f"Clé supprimée : {ref}" in r.output
+    assert not any(c.request.method == "DELETE" and "/revoked/" not in c.request.url.path
+                   for c in mock_api.calls)  # jamais la route de révocation
+
+
+def test_key_delete_active_refusee_par_l_api(runner, mock_api):
+    rep = _rep(409, {"detail": {"code": "monitor_cle_non_revoquee",
+                                "message": "Révoquez la clé avant de la supprimer."}})
+    route = mock_api.delete(f"{KEYS}/revoked/{KEY_ID}").mock(return_value=rep)
+    r = _run(runner, "delete", KEY_ID, "-y")
+    _echec(r)
+    assert route.called and "Révoquez la clé avant de la supprimer." in _plat(r)
+
+
+@pytest.mark.parametrize(("reponse", "fait"), [("y\n", True), ("n\n", False)])
+def test_key_delete_confirmation(runner, mock_api, reponse, fait):
+    route = mock_api.delete(f"{KEYS}/revoked/{KEY_ID}").mock(return_value=_rep(204))
+    r = _run(runner, "delete", KEY_ID, input=reponse)
+    assert route.called is fait
+    if not fait:
+        _echec(r)
+
+
 @pytest.mark.parametrize("action", ["rotate", "revoke"])
 def test_cle_geree_refusee_par_l_api(runner, mock_api, action):
     """Le CLI n'anticipe pas : l'API décide, son message est affiché."""
@@ -320,9 +365,6 @@ def test_cle_confirmation(runner, mock_api, action, reponse, fait):
         assert r.exit_code == 0, r.output
     else:
         _echec(r)
-
-
-_REVOQUEE = {"revoked_at": "2026-12-11T08:00:00Z"}
 
 
 @pytest.mark.parametrize(("cles", "visee", "message"), [

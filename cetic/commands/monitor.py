@@ -1216,7 +1216,7 @@ def get_workspace(workspace: str = typer.Argument(..., metavar="ID|NOM")) -> Non
 def create_workspace(
     name: str = typer.Option(..., "--name", "-n",
                              help="1..100 caractères, unique dans l'organisation"),
-    region: str = typer.Option(..., "--region", "-r"),
+    region: str = typer.Option(..., "--region", "-r", help="Région de l'espace, ex. RNN"),
     description: str | None = _OPT_DESCRIPTION,
     metrics_retention: int | None = typer.Option(
         None, "--metrics-retention", help="Rétention des métriques, en jours (1..400, défaut 30)"),
@@ -1301,18 +1301,25 @@ def _parse_key_signals(specs: list[str]) -> list[str]:
     return list(dict.fromkeys(_parse_choice(v, "--signals", KEY_SIGNALS) for v in valeurs))
 
 
-def _key_path(ws_path: str, id_or_name: str) -> str:
+def _key_lookup(ws_path: str, id_or_name: str, *, revoked: bool = False
+                ) -> tuple[str, dict[str, Any] | None]:
     """Le nom d'une clé n'est pas unique, et l'API liste aussi les clés
-    révoquées : le nom désigne d'abord une clé active."""
+    révoquées : le nom désigne d'abord une clé active (une révoquée avec
+    `revoked=True`). Rend l'ID et la clé trouvée (None si un UUID est donné)."""
     if looks_like_uuid(id_or_name):
-        return f"{ws_path}/keys/{id_or_name}"
+        return id_or_name, None
     try:
         cles = _items(client.get(f"{ws_path}/keys"))
     except client.APIError as e:
         raise _probe_bail(e) from e
     homonymes = [k for k in cles if k.get("name") == id_or_name]
-    actives = [k for k in homonymes if not k.get("revoked_at")]
-    return f"{ws_path}/keys/{_resolve(actives or homonymes, id_or_name, 'Clé')}"
+    preferees = [k for k in homonymes if bool(k.get("revoked_at")) is revoked]
+    key_id = _resolve(preferees or homonymes, id_or_name, "Clé")
+    return key_id, next((k for k in homonymes if k.get("id") == key_id), None)
+
+
+def _key_path(ws_path: str, id_or_name: str) -> str:
+    return f"{ws_path}/keys/{_key_lookup(ws_path, id_or_name)[0]}"
 
 
 def _key_display(k: dict[str, Any]) -> dict[str, Any]:
@@ -1434,12 +1441,40 @@ def revoke_key(
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
     """Révoque une clé, définitivement : son jeton est refusé en 30 secondes au plus."""
-    chemin = _key_path(_workspace_path(workspace), key)
+    ws_path = _workspace_path(workspace)
+    key_id, trouvee = _key_lookup(ws_path, key)
     if not yes:
         _confirm(f"Révoquer la clé {key} ? Son jeton ne marchera plus.")
     try:
-        client.delete(chemin)
+        client.delete(f"{ws_path}/keys/{key_id}")
+    except client.APIError as e:
+        raise _probe_bail(e) from e
+    if _structured():  # 204 : aucun JSON à rendre
+        return
+    if trouvee and trouvee.get("revoked_at"):  # révocation idempotente : rien n'a changé
+        rprint(f"[yellow]⚠ Clé déjà révoquée le {trouvee['revoked_at']} : {escape(key)}[/yellow]")
+        return
+    rprint(f"[green]✓[/green] Clé révoquée : {escape(key)}")
+
+
+@key_app.command(name="delete")
+def delete_key(
+    key: str = _KEY_ARG,
+    workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
+    yes: bool = typer.Option(False, "--yes", "-y"),
+) -> None:
+    """Supprime définitivement une clé RÉVOQUÉE, qui disparaît de la liste.
+
+    Une clé active est refusée : révoquez-la d'abord (`cetic monitor key revoke`).
+    Sans cette commande, une clé révoquée est retirée au bout de 30 jours.
+    """
+    ws_path = _workspace_path(workspace)
+    key_id, _ = _key_lookup(ws_path, key, revoked=True)
+    if not yes:
+        _confirm(f"Supprimer définitivement la clé révoquée {key} ?")
+    try:
+        client.delete(f"{ws_path}/keys/revoked/{key_id}")
     except client.APIError as e:
         raise _probe_bail(e) from e
     if not _structured():  # 204 : aucun JSON à rendre
-        rprint(f"[green]✓[/green] Clé révoquée : {escape(key)}")
+        rprint(f"[green]✓[/green] Clé supprimée : {escape(key)}")

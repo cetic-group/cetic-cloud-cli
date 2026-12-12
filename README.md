@@ -49,7 +49,9 @@ pip install git+https://github.com/cetic-group/cetic-cloud-cli.git
 
 ## Auto-complétion
 
-Complétion des commandes et options par la touche Tab, instantanée :
+Complétion des commandes et options par la touche Tab, instantanée (bash 4.2 ou
+plus ; sur macOS, le bash livré est trop ancien : installez-en un récent ou
+utilisez zsh) :
 
 ```bash
 # bash
