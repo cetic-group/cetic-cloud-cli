@@ -143,5 +143,5 @@ git tag -a v1.6.0 -m "…" && git push origin v1.6.0
 
 - [Documentation](https://docs.cloud.cetic-group.com)
 - [Console](https://console.cloud.cetic-group.com)
-- [Terraform Provider](https://github.com/cetic-group/terraform-provider-cetic-cloud-platform)
+- [Terraform Provider](https://github.com/cetic-group/terraform-provider-ccp)
 - [Issues](https://github.com/cetic-group/cetic-cloud-cli/issues)
