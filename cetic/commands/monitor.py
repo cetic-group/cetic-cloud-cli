@@ -265,10 +265,13 @@ def list_templates(
     """Modèles de règles prêts à l'emploi (`rule create --from-template ID`)."""
     items = _fetch_templates(_ws_path(workspace))
     if (voulu := _norm_type(type_)) is not None:
-        connus = sorted({str(t.get("resource_type")) for t in items})
+        connus = {str(t.get("resource_type")) for t in items}
+        if voulu not in connus | set(_TYPE_LABELS):
+            # Type inconnu (faute de frappe) : refusé. Un type connu sans
+            # modèle rend une liste vide (code 0), pas une erreur.
+            raise _fail(f"--type inconnu : {type_!r} (types des modèles : "
+                        f"{', '.join(sorted(connus))}).")
         items = [t for t in items if t.get("resource_type") == voulu]
-        if not items:
-            raise _fail(f"--type inconnu : {type_!r} (types des modèles : {', '.join(connus)}).")
     if _structured():
         render_list(items, title="", columns=[])
         return
@@ -1573,12 +1576,28 @@ def _type_label(type_: Any) -> str:
     return _TYPE_LABELS.get(str(type_), str(type_))
 
 
+#: Libellé affiché (« Load balancer », « Passerelle VPN ») → valeur de l'API :
+#: `--type` accepte aussi ce que montrent les tableaux.
+_TYPE_PAR_LIBELLE = {libelle.lower(): type_ for type_, libelle in _TYPE_LABELS.items()}
+
+
 def _norm_type(value: str | None) -> str | None:
-    """`--type` : valeur de l'API (`load_balancer`), tiret accepté, ou raccourci."""
+    """`--type` : valeur de l'API (`load_balancer`), tiret accepté, raccourci,
+    ou libellé affiché par les tableaux (`"Load balancer"`)."""
     if value is None:
         return None
-    v = value.strip().lower().replace("-", "_")
+    brut = " ".join(value.strip().lower().split())
+    if brut in _TYPE_PAR_LIBELLE:
+        return _TYPE_PAR_LIBELLE[brut]
+    v = brut.replace("-", "_").replace(" ", "_")
     return _TYPE_ALIASES.get(v, v)
+
+
+def _erreur(message: str) -> typer.Exit:
+    """Refus de la CLI, sur stderr : stdout reste réservé à la sortie
+    (`-o json` reste lisible par un script). Code 1."""
+    _err.print(f"[red]{message}[/red]")
+    return typer.Exit(1)
 
 
 def _candidates(ws_path: str) -> list[dict[str, Any]]:
@@ -1588,19 +1607,21 @@ def _candidates(ws_path: str) -> list[dict[str, Any]]:
         raise _probe_bail(e) from e
 
 
+#: Types connectables connus de cette version (`SourceType` de l'API).
+_SOURCE_TYPES = ("vm", "vm_scale_set", "container", "container_scale_set", "database",
+                 "vpn_gateway", "registry", "load_balancer", "application_gateway", "bastion")
+
+
 def _filter_type(cands: list[dict[str, Any]], type_: str | None) -> list[dict[str, Any]]:
-    """Filtre par type. Les types valides sont ceux que rend l'API : un type
-    absent de la réponse est refusé avec la liste de ceux qu'elle connaît."""
+    """Filtre par type. Un type connu (de cette version ou rendu par l'API)
+    sans ressource rend une liste vide ; un type inconnu (faute de frappe)
+    est refusé (code 2) avec la liste des types valides."""
     if type_ is None:
         return cands
-    retenus = [c for c in cands if c.get("type") == type_]
-    if not retenus:
-        connus = sorted({str(c.get("type")) for c in cands})
-        rprint(f"[red]Aucune ressource de type '{escape(type_)}' visible dans cet espace"
-               + (f" (types présents : {escape(', '.join(connus))})" if connus else "")
-               + ".[/red]")
-        raise typer.Exit(1)
-    return retenus
+    connus = set(_SOURCE_TYPES) | {str(c.get("type")) for c in cands}
+    if type_ not in connus:
+        raise _fail(f"--type inconnu : {type_!r} (types : {', '.join(sorted(connus))}).")
+    return [c for c in cands if c.get("type") == type_]
 
 
 def _find_candidate(cands: list[dict[str, Any]], ref: str, type_: str | None) -> dict[str, Any]:
@@ -1616,13 +1637,17 @@ def _find_candidate(cands: list[dict[str, Any]], ref: str, type_: str | None) ->
     if len(trouves) == 1:
         return trouves[0]
     if not trouves:
-        rprint(f"[red]Aucune ressource connectable '{escape(ref)}' dans cet espace "
-               "(`cetic monitor source list`).[/red]")
-    else:
-        types = ", ".join(sorted({str(c.get("type")) for c in trouves}))
-        rprint(f"[red]Plusieurs ressources s'appellent '{escape(ref)}' ({escape(types)}) : "
-               "précisez --type ou donnez l'UUID.[/red]")
-    raise typer.Exit(1)
+        de_type = f" de type {type_}" if type_ else ""
+        raise _erreur(f"Aucune ressource connectable '{escape(ref)}'{escape(de_type)} dans cet "
+                      "espace (`cetic monitor source list`).")
+    types = sorted({str(c.get("type")) for c in trouves})
+    if len(types) > 1:
+        raise _erreur(f"Plusieurs ressources s'appellent '{escape(ref)}' "
+                      f"({escape(', '.join(types))}) : précisez --type ou donnez l'UUID.")
+    # Même type, même nom : --type n'y change rien, seul l'UUID désigne.
+    ids = ", ".join(str(c.get("id")) for c in trouves)
+    raise _erreur(f"Plusieurs ressources {escape(_type_label(types[0]))} s'appellent "
+                  f"'{escape(ref)}' : donnez l'UUID ({escape(ids)}).")
 
 
 def _reason(c: dict[str, Any]) -> str:
@@ -1751,7 +1776,9 @@ def get_source(
 def connect_sources(
     resources: list[str] = _SOURCES_ARG,
     workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
-    type_: str | None = typer.Option(None, "--type", "-t", help="Type, si un nom est ambigu"),
+    type_: str | None = typer.Option(
+        None, "--type", "-t",
+        help="Type, si un nom est ambigu (s'applique à toutes les ressources nommées)"),
 ) -> None:
     """Connecte 1 à 50 ressources à un espace actif, tout ou rien.
 
@@ -1770,8 +1797,8 @@ def connect_sources(
     refusees = [c for c in a_connecter if not c.get("eligible")]
     if refusees:
         for c in refusees:
-            rprint(f"[red]{escape(_type_label(c.get('type')))} '{escape(str(c.get('name')))}' "
-                   f"non connectable : {escape(_reason(c))}.[/red]")
+            _err.print(f"[red]{escape(_type_label(c.get('type')))} '{escape(str(c.get('name')))}' "
+                       f"non connectable : {escape(_reason(c))}.[/red]")
         raise typer.Exit(1)
     if len(a_connecter) > SOURCES_PAR_REQUETE_MAX:
         raise _fail(f"Au plus {SOURCES_PAR_REQUETE_MAX} ressources par commande "
@@ -1815,8 +1842,7 @@ def disconnect_source(
     s = c.get("source")
     libelle = f"{_type_label(c.get('type'))} '{c.get('name')}'"
     if s is None:
-        rprint(f"[red]{escape(libelle)} n'est pas connectée à cet espace.[/red]")
-        raise typer.Exit(1)
+        raise _erreur(f"{escape(libelle)} n'est pas connectée à cet espace.")
     if not yes:
         suite = " Ses logs par agent seront coupés et l'agent retiré." if s.get("logs_enabled") else ""
         _confirm(f"Déconnecter {libelle} de l'espace ?{suite}")
@@ -1848,16 +1874,14 @@ def source_logs(
     s = c.get("source")
     libelle = f"{_type_label(c.get('type'))} '{c.get('name')}'"
     if s is None:
-        rprint(f"[red]{escape(libelle)} n'est pas connectée à cet espace : "
-               "`cetic monitor source connect` d'abord.[/red]")
-        raise typer.Exit(1)
+        raise _erreur(f"{escape(libelle)} n'est pas connectée à cet espace : "
+                      "`cetic monitor source connect` d'abord.")
     if enable and not c.get("logs_available"):
         # Même refus que l'API (409 `monitor_logs_non_disponibles` ou
         # `monitor_logs_indisponible`), sans l'appeler.
         motif = _LOGS_SANS_AGENT.get(str(c.get("type")),
                                      "Les logs par agent ne sont pas encore disponibles.")
-        rprint(f"[red]Logs par agent non proposés pour {escape(libelle)}. {escape(motif)}[/red]")
-        raise typer.Exit(1)
+        raise _erreur(f"Logs par agent non proposés pour {escape(libelle)}. {escape(motif)}")
     if not enable and not s.get("logs_enabled"):
         if _structured():
             render_one(s, title="")

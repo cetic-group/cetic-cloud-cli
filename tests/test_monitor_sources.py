@@ -117,12 +117,44 @@ def test_list_filtre_type(runner, mock_api, monkeypatch, option, attendu):
     assert [c["type"] for c in json.loads(r.output)] == [attendu]
 
 
-def test_list_type_absent_liste_les_types_rendus_par_l_api(runner, mock_api):
+def test_list_type_inconnu_refuse_sur_stderr(runner, mock_api, monkeypatch):
+    monkeypatch.setenv("CCP_OUTPUT", "json")
     mock_api.get(SOURCES).mock(return_value=httpx.Response(
-        200, json=[_cand("vm", "a"), _cand("bastion", "b")]))
+        200, json=[_cand("vm", "a"), _cand("bastion", "b"), _cand("nouveau_type", "n")]))
     r = _src(runner, "list", "--type", "nat_gateway")
-    assert r.exit_code == 1
-    assert "bastion, vm" in _plat(r)
+    assert r.exit_code == 2
+    assert r.stdout == ""  # rien sur stdout : `-o json` reste lisible
+    assert "--type inconnu" in " ".join(r.stderr.split())
+    assert "nouveau_type" in r.stderr  # type rendu par l'API, inconnu de la CLI
+
+
+@pytest.mark.parametrize("type_", ["bastion", "lb"])
+def test_list_type_connu_sans_ressource_rend_une_liste_vide(runner, mock_api, monkeypatch, type_):
+    """Un type valide sans ressource n'est pas une erreur : `[]`, code 0."""
+    monkeypatch.setenv("CCP_OUTPUT", "json")
+    mock_api.get(SOURCES).mock(return_value=httpx.Response(200, json=[_cand("vm", "a")]))
+    r = _src(runner, "list", "--type", type_)
+    assert r.exit_code == 0, r.output
+    assert json.loads(r.stdout) == []
+
+
+def test_list_type_rendu_par_l_api_inconnu_de_la_cli(runner, mock_api, monkeypatch):
+    """Un type ajouté côté API après cette version reste filtrable."""
+    monkeypatch.setenv("CCP_OUTPUT", "json")
+    cands = [_cand("vm", "a"), _cand("nouveau_type", "n")]
+    mock_api.get(SOURCES).mock(return_value=httpx.Response(200, json=cands))
+    r = _src(runner, "list", "--type", "nouveau_type")
+    assert r.exit_code == 0, r.output
+    assert [c["name"] for c in json.loads(r.stdout)] == ["n"]
+
+
+def test_list_type_par_libelle(runner, mock_api, monkeypatch):
+    monkeypatch.setenv("CCP_OUTPUT", "json")
+    cands = [_cand(t, f"r-{t}") for t in LIBELLES]
+    mock_api.get(SOURCES).mock(return_value=httpx.Response(200, json=cands))
+    r = _src(runner, "list", "--type", "Passerelle VPN")
+    assert r.exit_code == 0, r.output
+    assert [c["type"] for c in json.loads(r.stdout)] == ["vpn_gateway"]
 
 
 def test_list_raisons_et_etats(runner, mock_api):
@@ -142,7 +174,8 @@ def test_list_raisons_et_etats(runner, mock_api):
     assert "en création ou en erreur" in sortie
     assert "connectée à un autre espace" in sortie
     assert "aucune collecte depuis 5 min" in sortie
-    assert "erreur" in sortie
+    ligne = next(line for line in r.output.splitlines() if "cassé" in line)
+    assert "erreur" in ligne and "connectée" not in ligne
 
 
 def test_list_refus_403_dit_par_l_api(runner, mock_api):
@@ -181,6 +214,42 @@ def test_connect_plusieurs_par_nom_et_uuid_tout_ou_rien(runner, mock_api):
         {"type": "vm", "id": a["id"]}, {"type": "registry", "id": b["id"]},
         {"type": "bastion", "id": c["id"]}]
     assert "source logs NOM --enable" in r.output  # la VM peut avoir des logs
+
+
+def test_connect_ref_inconnue_tout_ou_rien(runner, mock_api, monkeypatch):
+    """Une seule référence introuvable : rien n'est connecté, rien sur stdout."""
+    monkeypatch.setenv("CCP_OUTPUT", "json")
+    mock_api.get(SOURCES).mock(return_value=httpx.Response(
+        200, json=[_cand("vm", "web"), _cand("registry", "ccr")]))
+    post = mock_api.post(SOURCES).mock(return_value=httpx.Response(201, json=[]))
+    r = _src(runner, "connect", "web", "absente", "ccr")
+    assert r.exit_code == 1
+    assert not post.called
+    assert r.stdout == ""
+    assert "Aucune ressource connectable 'absente'" in " ".join(r.stderr.split())
+
+
+def test_connect_json_rend_les_sources_creees(runner, mock_api, monkeypatch):
+    monkeypatch.setenv("CCP_OUTPUT", "json")
+    c = _cand("bastion", "bas")
+    mock_api.get(SOURCES).mock(return_value=httpx.Response(200, json=[c]))
+    creee = _source("bastion", status="activating", resource_id=c["id"])
+    mock_api.post(SOURCES).mock(return_value=httpx.Response(201, json=[creee]))
+    r = _src(runner, "connect", "bas")
+    assert r.exit_code == 0, r.output
+    assert json.loads(r.stdout) == [creee]
+
+
+def test_connect_meme_nom_meme_type_exige_l_uuid(runner, mock_api):
+    a, b = _cand("vm", "web"), _cand("vm", "web")
+    mock_api.get(SOURCES).mock(return_value=httpx.Response(200, json=[a, b]))
+    post = mock_api.post(SOURCES).mock(return_value=httpx.Response(201, json=[]))
+    r = _src(runner, "connect", "web", "--type", "vm")
+    assert r.exit_code == 1
+    sortie = _plat(r)
+    assert "donnez l'UUID" in sortie and a["id"] in sortie and b["id"] in sortie
+    assert "précisez --type" not in sortie
+    assert not post.called
 
 
 def test_connect_nom_ambigu_exige_type(runner, mock_api):
@@ -314,6 +383,37 @@ def test_logs_enable_machine(runner, mock_api):
     assert "installation… (0/2)" in _plat(r)
 
 
+def test_logs_enable_confirmation_refusee(runner, mock_api):
+    s = _source("vm")
+    mock_api.get(SOURCES).mock(return_value=httpx.Response(200, json=[_cand("vm", "web", source=s)]))
+    put = mock_api.put(f"{SOURCES}/{s['id']}/logs").mock(return_value=httpx.Response(200, json=s))
+    r = _src(runner, "logs", "web", "--enable", input="n\n")
+    assert r.exit_code != 0
+    assert not put.called
+
+
+def test_logs_enable_deja_actifs_sans_confirmation(runner, mock_api):
+    """Réactiver relance les machines en échec (API idempotente) : pas de
+    nouvelle question, l'agent est déjà payé."""
+    s = _source("vm", logs_enabled=True,
+                logs={"status": "error", "machines_active": 0, "machines_total": 1})
+    mock_api.get(SOURCES).mock(return_value=httpx.Response(200, json=[_cand("vm", "web", source=s)]))
+    put = mock_api.put(f"{SOURCES}/{s['id']}/logs").mock(return_value=httpx.Response(200, json=s))
+    r = _src(runner, "logs", "web", "--enable")
+    assert r.exit_code == 0, r.output
+    assert _body(put) == {"enabled": True}
+
+
+def test_logs_refus_json_rien_sur_stdout(runner, mock_api, monkeypatch):
+    monkeypatch.setenv("CCP_OUTPUT", "json")
+    s = _source("database")
+    mock_api.get(SOURCES).mock(return_value=httpx.Response(200, json=[_cand("database", "db", source=s)]))
+    r = _src(runner, "logs", "db", "--enable", "--yes")
+    assert r.exit_code == 1
+    assert r.stdout == ""
+    assert "Logs par agent non proposés" in r.stderr
+
+
 def test_logs_disable(runner, mock_api):
     s = _source("container", logs_enabled=True,
                 logs={"status": "active", "machines_active": 1, "machines_total": 1})
@@ -384,3 +484,12 @@ def test_templates_libelles_et_filtre(runner, mock_api):
     assert "lb_members" in r.output and "vm_down" not in r.output
     r = _monitor(runner, "alert", "templates", "-w", WS_ID, "--type", "nat_gateway")
     assert r.exit_code == 2
+    assert "--type inconnu" in r.stderr
+    # Type connu sans modèle dans la réponse : liste vide, pas une erreur.
+    r = _monitor(runner, "alert", "templates", "-w", WS_ID, "--type", "registry")
+    assert r.exit_code == 0, r.output
+    assert "vm_down" not in r.output and "lb_members" not in r.output
+    # Le libellé affiché par le tableau est accepté.
+    r = _monitor(runner, "alert", "templates", "-w", WS_ID, "--type", "Load balancer")
+    assert r.exit_code == 0, r.output
+    assert "lb_members" in r.output and "vm_down" not in r.output

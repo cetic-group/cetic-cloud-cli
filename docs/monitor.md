@@ -43,8 +43,11 @@ cetic monitor workspace delete prod
 `cetic monitor source` connecte des ressources CCP à un espace : la plateforme
 collecte leurs métriques toutes les minutes, **sans agent**, avec une clé
 gérée par CCP. Une ressource se désigne par son nom ou son UUID (ou l'UUID de
-sa source) ; `--type` lève l'ambiguïté quand deux ressources portent le même
-nom.
+sa source) ; `--type` lève l'ambiguïté quand deux ressources de types
+différents portent le même nom (deux ressources du même type et du même nom se
+désignent par leur UUID). `--type` accepte la valeur du tableau ci-dessous, son
+raccourci ou le libellé affiché (`"Load balancer"`) ; un type valide sans
+ressource rend une liste vide.
 
 | Type (`--type`) | Ressource | Logs |
 |---|---|---|
