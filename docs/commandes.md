@@ -156,6 +156,9 @@ cetic scp 10.0.1.42:/var/log/app ./logs -r   # download récursif
 cetic volume list
 cetic bucket list
 cetic bucket create --name backups --region RNN
+cetic bucket update <bucket-uuid> --allowed-type 'image/*' --allowed-type application/pdf   # types permis dans les URL signées d'envoi
+cetic bucket update <bucket-uuid> --max-upload-size 10MiB           # taille maximale de ces envois (KiB, MiB, GiB, TiB ou octets)
+cetic bucket update <bucket-uuid> --any-type --any-size             # retire les limites
 # Versionnage — on suspend, on ne désactive jamais (S3 ne revient pas à « jamais versionné »)
 cetic bucket versioning show <bucket-uuid>                       # état, durée de conservation, synchronisation
 cetic bucket versioning enable <bucket-uuid> --noncurrent-days 90   # active ou reprend (sans -d : durée en place, sinon 30 j)

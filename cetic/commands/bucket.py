@@ -1,5 +1,7 @@
 """cetic bucket — stockage objet S3 CETIC Cloud."""
 
+import re
+
 import typer
 from rich import print as rprint
 
@@ -178,22 +180,95 @@ def revoke(
     rprint("[green]✓[/green] Clé révoquée.")
 
 
+# Bornes de l'API : 1 octet à 5 Tio.
+_MAX_UPLOAD_BYTES = 5 * 1024**4
+_SIZE_UNITS = {"": 1, "b": 1, "kib": 1024, "mib": 1024**2, "gib": 1024**3, "tib": 1024**4}
+
+
+def _parse_size(value: str) -> int:
+    """« 10485760 » ou « 10MiB » → octets. Lève `ValueError` sinon."""
+    m = re.fullmatch(r"([0-9]+)\s*([a-z]*)", value.strip().lower())
+    if not m or m[2] not in _SIZE_UNITS:
+        raise ValueError
+    size = int(m[1]) * _SIZE_UNITS[m[2]]
+    if not 1 <= size <= _MAX_UPLOAD_BYTES:
+        raise ValueError
+    return size
+
+
 @app.command()
 def update(
     bucket_id: str = typer.Argument(..., help="UUID du bucket"),
     public: bool | None = typer.Option(
         None, "--public/--private", help="Rendre le bucket public ou privé"),
+    allowed_types: list[str] | None = typer.Option(
+        None, "--allowed-type",
+        help="Type de fichier permis dans les URL signées d'envoi (ex. application/pdf, "
+             "'image/*'). Répétable ; remplace la liste en place."),
+    any_type: bool = typer.Option(False, "--any-type", help="Retire la limite de types"),
+    max_upload_size: str | None = typer.Option(
+        None, "--max-upload-size",
+        help="Taille maximale d'un envoi par URL signée : octets, ou nombre entier suivi de "
+             "KiB, MiB, GiB ou TiB (ex. 10MiB)"),
+    any_size: bool = typer.Option(False, "--any-size", help="Retire la limite de taille"),
 ) -> None:
-    """Modifie la visibilité (publique/privée) d'un bucket."""
-    if public is None:
-        rprint("[yellow]Précisez [bold]--public[/bold] ou [bold]--private[/bold].[/yellow]")
+    """Modifie la visibilité d'un bucket et les limites de ses URL signées d'envoi.
+
+    Les limites valent pour les nouvelles URL signées (PUT). Elles ne changent ni les
+    URL déjà créées, ni les droits des clés d'accès."""
+    if allowed_types and any_type:
+        rprint("[red]--allowed-type et --any-type s'excluent.[/red]")
+        raise typer.Exit(1)
+    if max_upload_size is not None and any_size:
+        rprint("[red]--max-upload-size et --any-size s'excluent.[/red]")
+        raise typer.Exit(1)
+
+    limits: dict = {}
+    if allowed_types:
+        types = [t.strip() for v in allowed_types for t in v.split(",") if t.strip()]
+        if not types:
+            # Une liste vide retirerait la limite : cela se demande avec --any-type.
+            rprint("[red]--allowed-type est vide. Pour retirer la limite : --any-type.[/red]")
+            raise typer.Exit(1)
+        limits["allowed_content_types"] = types
+    elif any_type:
+        limits["allowed_content_types"] = None
+    if max_upload_size is not None:
+        try:
+            limits["max_upload_bytes"] = _parse_size(max_upload_size)
+        except ValueError:
+            rprint("[red]--max-upload-size : nombre entier d'octets, ou suivi de KiB, MiB, GiB "
+                   "ou TiB, de 1 octet à 5 TiB (ex. 10MiB).[/red]")
+            raise typer.Exit(1)
+    elif any_size:
+        limits["max_upload_bytes"] = None
+
+    body: dict = dict(limits)
+    if public is not None:
+        body["is_public"] = public
+    if not body:
+        rprint("[yellow]Précisez [bold]--public[/bold] ou [bold]--private[/bold], "
+               "ou une limite d'envoi (voir --help).[/yellow]")
         raise typer.Exit(0)
     try:
-        client.patch(f"/v1/buckets/{bucket_id}", json={"is_public": public})
+        b = client.patch(f"/v1/buckets/{bucket_id}", json=body)
     except client.APIError as e:
         rprint(f"[red]Erreur : {e.detail}[/red]")
         raise typer.Exit(1)
-    rprint(f"[green]✓[/green] Bucket désormais [bold]{'public' if public else 'privé'}[/bold].")
+    if public is not None:
+        rprint(f"[green]✓[/green] Bucket désormais [bold]{'public' if public else 'privé'}[/bold].")
+    # Une API qui ne connaît pas ces champs les ignore et répond 200 : on
+    # n'annonce que ce qu'elle rend.
+    if any(field not in (b or {}) for field in limits):
+        rprint("[red]L'API n'a pas enregistré les limites d'envoi : elle ne les prend pas "
+               "encore en charge.[/red]")
+        raise typer.Exit(1)
+    if "allowed_content_types" in limits:
+        kept = b["allowed_content_types"]
+        rprint(f"[green]✓[/green] Types permis : {', '.join(kept) if kept else 'tous'}")
+    if "max_upload_bytes" in limits:
+        size = b["max_upload_bytes"]
+        rprint(f"[green]✓[/green] Taille maximale : {f'{size} octets' if size else 'sans limite'}")
 
 
 @app.command()
