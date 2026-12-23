@@ -352,12 +352,12 @@ def _fmt_period(s: dict[str, Any]) -> str:
     machine = _machine_output()
     if s.get("ended_at"):
         if end:
-            return ("terminé ({end})" if machine else tr("ended ({end})")).format(end=end)  # noqa: i18n
-        return "terminé" if machine else tr("ended")  # noqa: i18n
+            return ("terminé ({end})" if machine else tr("ended ({end})")).format(end=end)  # i18n: keep
+        return "terminé" if machine else tr("ended")  # i18n: keep
     if start and end:
         return f"{start} → {end}"
     if start:
-        return ("à partir du {start}" if machine else tr("from {start}")).format(  # noqa: i18n
+        return ("à partir du {start}" if machine else tr("from {start}")).format(  # i18n: keep
                 start=start)
     if end:
         return ("jusqu'au {end}" if machine else tr("until {end}")).format(end=end)

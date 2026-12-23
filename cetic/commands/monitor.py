@@ -1610,10 +1610,10 @@ _TYPE_PAR_LIBELLE = {libelle.lower(): type_ for type_, libelle in _TYPE_LABELS.i
 # Libellés français acceptés quelle que soit la langue : les scripts écrits
 # quand la CLI était en français continuent de marcher.
 _TYPE_PAR_LIBELLE |= {
-    "base de données": "database",  # noqa: i18n
+    "base de données": "database",  # i18n: keep
     "passerelle vpn": "vpn_gateway",
     "cluster ccks": "ccks_cluster",
-    "adresse surveillée": "probe",  # noqa: i18n
+    "adresse surveillée": "probe",  # i18n: keep
     "database": "database",
     "vpn gateway": "vpn_gateway",
     "ccks cluster": "ccks_cluster",

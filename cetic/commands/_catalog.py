@@ -61,7 +61,7 @@ def render_compute_plans(
             "min_disk_gb": plan.get("min_disk_gb") if plan.get("min_disk_gb") is not None else "-",
             "prix_mois": plan.get("price_eur_month") if plan.get("price_eur_month") is not None else "-",
             # Clé JSON historique, conservée telle quelle.
-            "défaut": "✓" if plan.get("is_default") else "",  # noqa: i18n
+            "défaut": "✓" if plan.get("is_default") else "",  # i18n: keep
         }
         if appliance and "appliance_pricing" in plan:
             # Les montants sont les totaux du mode retenu, calculés par le
@@ -94,7 +94,7 @@ def render_compute_plans(
             columns += [("cache_prix_mois", tr("Cache option €/month"))]
     else:
         columns += [("prix_mois", tr("€/month"))]
-    columns += [("défaut", tr("Default"))]  # noqa: i18n
+    columns += [("défaut", tr("Default"))]  # i18n: keep
     render_list(rows, title=f"{title} ({len(rows)})", columns=columns)
 
 
@@ -108,13 +108,13 @@ def render_lxc_templates() -> None:
         raise typer.Exit(1)
     rows = [
         {"key": t["key"], "display_name": t.get("display_name", ""),
-         "défaut": "✓" if t.get("is_default") else ""}  # noqa: i18n
+         "défaut": "✓" if t.get("is_default") else ""}  # i18n: keep
         for t in data
     ]
     render_list(
         rows,
         title=tr("Container templates (CT) ({count})").format(count=len(rows)),
-        columns=[("key", tr("Key")), ("display_name", tr("Name")), ("défaut", tr("Default"))],  # noqa: i18n
+        columns=[("key", tr("Key")), ("display_name", tr("Name")), ("défaut", tr("Default"))],  # i18n: keep
     )
 
 
@@ -127,13 +127,13 @@ def render_qemu_templates() -> None:
         raise typer.Exit(1)
     rows = [
         {"key": t["key"], "display_name": t.get("display_name", ""),
-         "défaut": "✓" if t.get("is_default") else ""}  # noqa: i18n
+         "défaut": "✓" if t.get("is_default") else ""}  # i18n: keep
         for t in data
     ]
     render_list(
         rows,
         title=tr("Virtual machine templates ({count})").format(count=len(rows)),
-        columns=[("key", tr("Key")), ("display_name", tr("Name")), ("défaut", tr("Default"))],  # noqa: i18n
+        columns=[("key", tr("Key")), ("display_name", tr("Name")), ("défaut", tr("Default"))],  # i18n: keep
     )
 
 

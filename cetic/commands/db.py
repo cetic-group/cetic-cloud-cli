@@ -205,7 +205,7 @@ def _bind_engine(typer_app: typer.Typer, engine: str) -> None:
             rprint("[red]" + tr("Error: {message}").format(message=e.detail) + "[/red]")
             raise typer.Exit(1)
         # Clé `défaut` conservée telle quelle : elle sort dans `-o json`.
-        default_key = "défaut"  # noqa: i18n
+        default_key = "défaut"  # i18n: keep
         rows = [{"version": v["version"], "label": v.get("label", ""),
                  default_key: "✓" if v.get("is_default") else ""}
                 for v in data]

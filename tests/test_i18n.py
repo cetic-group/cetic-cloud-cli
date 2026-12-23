@@ -70,7 +70,7 @@ def _string_literals(path: Path, *, honor_noqa: bool = True) -> list[tuple[int, 
     """(ligne, texte) de chaque littéral de chaîne, docstrings exclues.
 
     Les morceaux constants d'une f-string sont inclus. Une ligne qui porte
-    ``# noqa: i18n`` est exclue (valeur technique, texte de l'API…)."""
+    ``# i18n: keep`` est exclue (valeur technique, texte de l'API…)."""
     src = path.read_text(encoding="utf-8")
     lines = src.splitlines()
     tree = ast.parse(src)
@@ -79,7 +79,7 @@ def _string_literals(path: Path, *, honor_noqa: bool = True) -> list[tuple[int, 
     for node in ast.walk(tree):
         if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docs:
             line = lines[node.lineno - 1] if node.lineno <= len(lines) else ""
-            if honor_noqa and "noqa: i18n" in line:
+            if honor_noqa and "i18n: keep" in line:
                 continue
             out.append((node.lineno, node.value))
     return out

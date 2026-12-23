@@ -19,6 +19,7 @@ from __future__ import annotations
 import functools
 import os
 
+SOURCE_LANG = "en"  # langue des msgids
 DEFAULT_LANG = "en"
 SUPPORTED_LANGS = ("en", "fr")
 
@@ -61,7 +62,7 @@ def tr(message: str) -> str:
     use ``str.format`` names, e.g. ``tr("Cluster {name} deleted.").format(name=n)``.
     A message missing from the catalog is shown in English."""
     lang = language()
-    if lang == DEFAULT_LANG:
+    if lang == SOURCE_LANG:
         return message
     return _catalog(lang).get(message, message)
 

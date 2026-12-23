@@ -29,15 +29,15 @@ def _missing() -> str:
 # des scripts les lisent.
 _LEGACY_EGRESS = {
     "snat": "Sortie internet",
-    "isolated": "Réseau isolé",  # noqa: i18n
-    "shared": "Partagée",  # noqa: i18n
-    "shared_ip": "Partagée (IP {ip} : {status})",  # noqa: i18n
-    "dedicated_pending": "Dédiée : IP en attente d'attribution",  # noqa: i18n
-    "dedicated": "Dédiée {ip} ({status})",  # noqa: i18n
+    "isolated": "Réseau isolé",  # i18n: keep
+    "shared": "Partagée",  # i18n: keep
+    "shared_ip": "Partagée (IP {ip} : {status})",  # i18n: keep
+    "dedicated_pending": "Dédiée : IP en attente d'attribution",  # i18n: keep
+    "dedicated": "Dédiée {ip} ({status})",  # i18n: keep
     "unknown": "statut inconnu",
 }
 _LEGACY_IP_STATUS = {
-    "allocated": "réservée, pas encore en service",  # noqa: i18n
+    "allocated": "réservée, pas encore en service",  # i18n: keep
     "attaching": "mise en service",
     "attached": "en service",
     "detaching": "retour au pool en cours",

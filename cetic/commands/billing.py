@@ -52,7 +52,7 @@ def _unit_price(hourly_price_cents: float, *, legacy: bool) -> str:
     if "." not in text:
         text = f"{value:.2f}"
     if legacy:
-        return f"{text} € / unité"  # noqa: i18n
+        return f"{text} € / unité"  # i18n: keep
     return tr("{price} € / unit").format(price=text)
 
 
@@ -319,7 +319,7 @@ def commit_list() -> None:
             "remise": f"-{c['discount_pct']}%",
             "debut": c["start_at"][:10],
             "fin": c["end_at"][:10],
-            "etat": (_shown(tr("Canceled"), "Annulé") if c.get("canceled_at")  # noqa: i18n
+            "etat": (_shown(tr("Canceled"), "Annulé") if c.get("canceled_at")  # i18n: keep
                      else _shown(tr("Active"), "Actif")),
         }
         for c in items
