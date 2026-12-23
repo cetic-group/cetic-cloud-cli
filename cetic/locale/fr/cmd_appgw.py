@@ -71,8 +71,6 @@ MESSAGES: dict[str, str] = {
         "Adresse",
     "State":
         "État",
-    "Last check":
-        "Dernier check",
     "Renewed on":
         "Renouvelé le",
     "Expires on":
@@ -131,8 +129,36 @@ MESSAGES: dict[str, str] = {
         "Détachement IP demandé.",
     "Application Gateway health":
         "Santé Application Gateway",
-    "Backend health ({count})":
-        "Santé backends ({count})",
+    "Healthy (UP)":
+        "Sain (UP)",
+    "Down (DOWN)":
+        "En panne (DOWN)",
+    "In maintenance":
+        "En maintenance",
+    "Not monitored":
+        "Non surveillé",
+    "State unavailable":
+        "État indisponible",
+    "({observed}/{total} replicas)":
+        "({observed}/{total} répliques)",
+    "Measure available{suffix}.":
+        "Mesure disponible{suffix}.",
+    "Partial measure{suffix}: members that were not observed stay undetermined.":
+        "Mesure partielle{suffix} : les membres non observés restent indéterminés.",
+    "Measure unavailable{suffix}: no member is reported healthy without an observation.":
+        "Mesure indisponible{suffix} : aucun membre n’est annoncé sain sans observation.",
+    "Primary":
+        "Primaire",
+    "Secondary":
+        "Secondaire",
+    "No member state measured.":
+        "Aucun état de membre mesuré.",
+    "Member health ({count} observations)":
+        "Santé des membres ({count} observations)",
+    "Replica":
+        "Réplique",
+    "Instance":
+        "Instance",
     "Hostname to serve (e.g. api.example.com)":
         "Hostname à servir (ex: api.example.com)",
     "Certificate: http01 or dns01 (Let's Encrypt), or custom (your certificate, with --cert-file and --key-file). Without this option, no certificate is issued.":
@@ -421,22 +447,8 @@ MESSAGES: dict[str, str] = {
         "Attache une IP publique flottante à la gateway.",
     "Detach the public IP from the gateway (it becomes internal only again).":
         "Détache l'IP publique de la gateway (elle redevient interne uniquement).",
-    (
-        "Show the UP/DOWN state of the backends per target group.\n"
-        "\n"
-        "Colored indicators:\n"
-        "  [green]UP[/green]    backend reachable + health check OK\n"
-        "  [red]DOWN[/red]      backend unreachable or check failed\n"
-        "  [yellow]TRANSIENT[/yellow] health check in progress (going up/down)"
-    ):
-        (
-        "Affiche l'état UP/DOWN des backends par target group.\n"
-        "\n"
-        "Indicateurs colorés :\n"
-        "  [green]UP[/green]    backend joignable + health check OK\n"
-        "  [red]DOWN[/red]      backend injoignable ou check KO\n"
-        "  [yellow]TRANSIENT[/yellow] en cours de healthcheck (montée/descente)"
-    ),
+    "Show the actually observed health of the members, per replica.":
+        "Affiche la santé réellement observée des membres par réplique.",
     (
         "Add a listener (hostname + optional Let's Encrypt certificate).\n"
         "\n"

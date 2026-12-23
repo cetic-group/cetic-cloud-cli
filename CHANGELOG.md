@@ -16,3 +16,11 @@
 - No em dash is displayed anymore, in either language.
 - README and docs are in English only; the French-named docs are renamed
   (`commands.md`, `email.md`, `scheduler.md`, `networking.md`).
+
+### Fixed
+
+- `cetic appgw health` reads the real API contract (`state`, `replicas`,
+  `backends`): it shows the measure state and the observed replicas, then one
+  row per member and replica. A member is shown healthy only on an explicit
+  `UP`; `no_check`, `unknown` and a missing measure are never shown healthy.
+  `--output json` and `yaml` return the API response unchanged.

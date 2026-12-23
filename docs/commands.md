@@ -211,7 +211,7 @@ cetic appgw tg create web-edge --name api-pool
 cetic appgw tg member add web-edge --tg-id <tg-uuid> --container <ct-uuid> --port 8080
 cetic appgw route create web-edge --listener-id <lst-uuid> --target-group-id <tg-uuid> \
   --path /api --rate-limit 100 --waf-preset strict
-cetic appgw health web-edge                                  # UP/DOWN per backend
+cetic appgw health web-edge                                  # observed member health per replica
 
 # Networks: egress mode (since v1.6.0)
 cetic vpc vnet list <VPC>             # egress column: internet egress or isolated network
