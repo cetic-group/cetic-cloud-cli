@@ -837,19 +837,54 @@ def _dns_credentials_from_file(path: Path) -> dict[str, str]:
     return payload
 
 
-def _validation_api_error(e: client.APIError) -> typer.Exit:
-    """Évite de reproduire un détail API qui pourrait contenir un secret DNS."""
-    message = {
-        403: tr("Access denied to change the certificate validation."),
-        404: tr("Gateway or domain not found."),
-        409: tr(
-            "Conflict: a validation is already in progress, or the certificate "
-            "or the gateway changed. Read the listener again."
-        ),
-    }.get(
-        e.status_code,
-        tr("The validation request failed. Check the listener configuration."),
-    )
+def _validation_conflict(
+    gid: str, listener_id: str, sent_revision: str | None, *, retry: bool,
+) -> str:
+    """Cause d'un 409, lue dans l'état structuré relu (jamais dans le texte).
+
+    L'API ne renvoie ni code ni champ structuré pour ces 409 : la CLI relit
+    la passerelle et le domaine, et retombe sur un message générique."""
+    generic = tr(
+        "Conflict: the gateway or the domain changed. Read the listener again.")
+    try:
+        gateway = client.get(f"{APPGW_PATH}/{gid}")
+        listeners = client.get(f"{APPGW_PATH}/{gid}/listeners")
+    except client.APIError:
+        return generic
+    listener = next((item for item in listeners or []
+                     if isinstance(item, dict) and item.get("id") == listener_id), None)
+    if not isinstance(gateway, dict) or listener is None:
+        return generic
+    if gateway.get("status") != "active":
+        return tr("The gateway is not active. Wait until it is active, then retry.")
+    if listener.get("acme_status") != "issued" or not listener.get("cert_path"):
+        return tr("No certificate is in service on this domain.")
+    if sent_revision is not None and listener.get("certificate_revision") != sent_revision:
+        return tr("The certificate revision changed. Read the listener again.")
+    pending = listener.get("pending_validation")
+    if not retry and isinstance(pending, dict) and pending.get("status") in {
+        "pending", "issuing", "ready",
+    }:
+        return tr("A validation is already in progress on this domain.")
+    return generic
+
+
+def _validation_api_error(
+    e: client.APIError, gid: str, listener_id: str, sent_revision: str | None,
+    *, retry: bool = False,
+) -> typer.Exit:
+    """Messages fixes : un détail API pourrait contenir un secret DNS."""
+    if e.status_code == 409:
+        message = _validation_conflict(gid, listener_id, sent_revision, retry=retry)
+    else:
+        message = {
+            400: tr("The API rejected the request: check the challenge type and DNS provider."),
+            403: tr("Access denied to change the certificate validation."),
+            404: tr("Gateway or domain not found."),
+        }.get(
+            e.status_code,
+            tr("The validation request failed. Check the listener configuration."),
+        )
     rprint("[red]" + tr("Error: {message}").format(message=message) + "[/red]")
     return typer.Exit(1)
 
@@ -975,7 +1010,7 @@ def listener_validation_change(
             f"{APPGW_PATH}/{gid}/listeners/{listener_id}/validation-change", json=body,
         )
     except client.APIError as e:
-        raise _validation_api_error(e) from e
+        raise _validation_api_error(e, gid, listener_id, revision) from e
     previous = before.get("pending_validation")
     _show_validation_result(
         result, before, acme_challenge, dns_provider,
@@ -1003,7 +1038,9 @@ def listener_validation_retry(
             f"?expected_request_id={pending['id']}",
         )
     except client.APIError as e:
-        raise _validation_api_error(e) from e
+        raise _validation_api_error(
+            e, gid, listener_id, before.get("certificate_revision"), retry=True,
+        ) from e
     _show_validation_result(
         result, before, pending["acme_challenge"],
         pending.get("acme_dns_provider"), pending["id"],

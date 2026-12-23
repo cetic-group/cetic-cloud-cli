@@ -847,8 +847,18 @@ MESSAGES: dict[str, str] = {
         "Accès refusé pour changer la validation du certificat.",
     "Gateway or domain not found.":
         "Passerelle ou domaine introuvable.",
-    "Conflict: a validation is already in progress, or the certificate or the gateway changed. Read the listener again.":
-        "Conflit : une validation est déjà en cours, ou le certificat ou la passerelle a changé. Relisez le listener.",
+    "Conflict: the gateway or the domain changed. Read the listener again.":
+        "Conflit : la passerelle ou le domaine a changé. Relisez le listener.",
+    "The gateway is not active. Wait until it is active, then retry.":
+        "La passerelle n’est pas active. Attendez qu’elle le soit, puis réessayez.",
+    "No certificate is in service on this domain.":
+        "Aucun certificat n’est en service sur ce domaine.",
+    "The certificate revision changed. Read the listener again.":
+        "La révision du certificat a changé. Relisez le listener.",
+    "A validation is already in progress on this domain.":
+        "Une validation est déjà en cours sur ce domaine.",
+    "The API rejected the request: check the challenge type and DNS provider.":
+        "L’API a refusé la demande : vérifiez le type de challenge et le fournisseur DNS.",
     "The validation request failed. Check the listener configuration.":
         "La demande de validation a échoué. Vérifiez la configuration du listener.",
     "Error: incomplete validation response. Read the listener again.":

@@ -15,6 +15,7 @@ import json
 from typing import Any
 
 import httpx
+import pytest
 
 from cetic.main import app
 
@@ -1724,6 +1725,9 @@ def test_listener_validation_change_409_does_not_echo_secret(
     mock_api.get(f"/v1/app-gateways/{GW_ID}/listeners").mock(
         return_value=httpx.Response(200, json=[_validation_listener_payload()])
     )
+    mock_api.get(f"/v1/app-gateways/{GW_ID}").mock(
+        return_value=httpx.Response(200, json=_gw_payload())
+    )
     mock_api.post(f"/v1/app-gateways/{GW_ID}/listeners/{LISTENER_ID}/validation-change").mock(
         return_value=httpx.Response(409, json={"detail": f"conflict {secret}"})
     )
@@ -1811,28 +1815,100 @@ def test_listener_validation_change_already_promoted_json_is_language_free(
     assert json.loads(result.stdout)["validation"] == "completed"
 
 
-def test_listener_validation_change_409_in_progress_french(runner, mock_api, monkeypatch):
+@pytest.mark.parametrize(
+    ("gateway", "after", "expected", "expected_fr"),
+    [
+        ({"status": "active"},
+         {"pending_validation": {"id": "other", "status": "issuing",
+                                 "acme_challenge": "http01", "acme_dns_provider": None}},
+         "A validation is already in progress on this domain.",
+         "Une validation est déjà en cours sur ce domaine."),
+        ({"status": "active"}, {"certificate_revision": "c" * 64},
+         "The certificate revision changed.",
+         "La révision du certificat a changé."),
+        ({"status": "active"}, {"acme_status": "failed"},
+         "No certificate is in service on this domain.",
+         "Aucun certificat n’est en service sur ce domaine."),
+        ({"status": "error"}, {},
+         "The gateway is not active.",
+         "La passerelle n’est pas active."),
+        ({"status": "active"}, {},
+         "Conflict: the gateway or the domain changed.",
+         "Conflit : la passerelle ou le domaine a changé."),
+    ],
+    ids=["in-progress", "revision-changed", "no-certificate", "gateway-not-active", "generic"],
+)
+def test_listener_validation_change_409_cause_from_structured_state(
+    runner, mock_api, monkeypatch, gateway, after, expected, expected_fr,
+):
+    """La cause vient de l'état relu, jamais du texte (français) de l'API."""
     from cetic import i18n
 
-    mock_api.get(f"/v1/app-gateways/{GW_ID}/listeners").mock(
-        return_value=httpx.Response(200, json=[_validation_listener_payload()])
+    mock_api.get(f"/v1/app-gateways/{GW_ID}").mock(
+        return_value=httpx.Response(200, json=_gw_payload(**gateway))
     )
+    mock_api.get(f"/v1/app-gateways/{GW_ID}/listeners").mock(side_effect=[
+        httpx.Response(200, json=[_validation_listener_payload()]),
+        httpx.Response(200, json=[_validation_listener_payload(**after)]),
+        httpx.Response(200, json=[_validation_listener_payload()]),
+        httpx.Response(200, json=[_validation_listener_payload(**after)]),
+    ])
     mock_api.post(f"/v1/app-gateways/{GW_ID}/listeners/{LISTENER_ID}/validation-change").mock(
-        return_value=httpx.Response(
-            409, json={"detail": "Une validation de remplacement est déjà en cours."})
+        return_value=httpx.Response(409, json={"detail": "texte libre sans valeur"})
     )
+    args = ["appgw", "listener", "validation-change", GW_ID,
+            "--listener-id", LISTENER_ID, "--acme-challenge", "http01"]
+    result = runner.invoke(app, args)
+    assert result.exit_code == 1
+    assert expected in result.stdout
+    assert "texte libre" not in result.stdout
     monkeypatch.setenv("CCP_LANG", "fr")
     i18n.reset()
     try:
-        result = runner.invoke(app, [
-            "appgw", "listener", "validation-change", GW_ID,
-            "--listener-id", LISTENER_ID, "--acme-challenge", "http01",
-        ])
+        result = runner.invoke(app, args)
     finally:
         monkeypatch.setenv("CCP_LANG", "en")
         i18n.reset()
     assert result.exit_code == 1
-    assert "une validation est déjà en cours" in result.stdout
+    assert expected_fr in result.stdout
+
+
+def test_listener_validation_change_409_generic_when_reread_fails(runner, mock_api):
+    mock_api.get(f"/v1/app-gateways/{GW_ID}").mock(
+        return_value=httpx.Response(503, json={"detail": "unavailable"})
+    )
+    mock_api.get(f"/v1/app-gateways/{GW_ID}/listeners").mock(
+        return_value=httpx.Response(200, json=[_validation_listener_payload()])
+    )
+    mock_api.post(f"/v1/app-gateways/{GW_ID}/listeners/{LISTENER_ID}/validation-change").mock(
+        return_value=httpx.Response(409, json={"detail": "x"})
+    )
+    result = runner.invoke(app, [
+        "appgw", "listener", "validation-change", GW_ID,
+        "--listener-id", LISTENER_ID, "--acme-challenge", "http01",
+    ])
+    assert result.exit_code == 1
+    assert "Conflict: the gateway or the domain changed." in result.stdout
+
+
+def test_listener_validation_change_400_fixed_message(runner, mock_api, tmp_path):
+    secret = "private-token-789"
+    path = tmp_path / "dns.json"
+    path.write_text(json.dumps({"api_token": secret}))
+    mock_api.get(f"/v1/app-gateways/{GW_ID}/listeners").mock(
+        return_value=httpx.Response(200, json=[_validation_listener_payload()])
+    )
+    mock_api.post(f"/v1/app-gateways/{GW_ID}/listeners/{LISTENER_ID}/validation-change").mock(
+        return_value=httpx.Response(400, json={"detail": f"bad {secret}"})
+    )
+    result = runner.invoke(app, [
+        "appgw", "listener", "validation-change", GW_ID,
+        "--listener-id", LISTENER_ID, "--acme-challenge", "dns01",
+        "--dns-provider", "nope", "--dns-credentials-file", str(path),
+    ])
+    assert result.exit_code == 1
+    assert "The API rejected the request: check the challenge type and DNS provider." in result.stdout
+    assert secret not in result.stdout
 
 
 def test_listener_validation_retry_requires_pending_request(runner, mock_api):
