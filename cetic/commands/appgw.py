@@ -1048,7 +1048,12 @@ def tg_update(
         except client.APIError as e:
             raise _bail(e) from e
         current = next((g for g in groups or [] if g.get("id") == tg_id), None)
-        if current is not None and current.get("kind") == "bucket":
+        if current is None:
+            rprint("[red]" + tr(
+                "Error: no target group {id} on this gateway. Give its full UUID."
+            ).format(id=tg_id) + "[/red]")
+            raise typer.Exit(1)
+        if current.get("kind") == "bucket":
             rprint("[red]" + tr(
                 "Error: a bucket target group has no health check, --hc-enabled is refused."
             ) + "[/red]")

@@ -797,4 +797,6 @@ MESSAGES: dict[str, str] = {
         "L’API n’a pas confirmé l’état du health check demandé. Vérifiez le target group {id} avant de poursuivre.",
     "Error: a bucket target group has no health check, --hc-enabled is refused.":
         "Erreur : un target group bucket n’a pas de health check, --hc-enabled est refusé.",
+    "Error: no target group {id} on this gateway. Give its full UUID.":
+        "Erreur : aucun target group {id} sur cette gateway. Fournissez son UUID complet.",
 }

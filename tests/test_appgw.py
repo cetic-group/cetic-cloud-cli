@@ -1314,6 +1314,23 @@ def test_tg_update_refuses_hc_enabled_on_bucket_target_group(runner, mock_api):
     assert not patch.called
 
 
+def test_tg_update_hc_enabled_unknown_target_group_sends_nothing(runner, mock_api):
+    mock_api.get(f"/v1/app-gateways/{GW_ID}/target-groups").mock(
+        return_value=httpx.Response(200, json=[{
+            "id": "22" * 16, "name": "other", "kind": "upstream", "hc_enabled": True,
+        }])
+    )
+    patch = mock_api.patch(f"/v1/app-gateways/{GW_ID}/target-groups/{TG_ID}").mock(
+        return_value=httpx.Response(200, json={"id": TG_ID, "hc_enabled": True})
+    )
+    result = runner.invoke(
+        app, ["appgw", "tg", "update", GW_ID, "--tg-id", TG_ID, "--hc-enabled"]
+    )
+    assert result.exit_code == 1
+    assert "no target group" in result.stdout
+    assert not patch.called
+
+
 def test_tg_update_enables_health_check_on_upstream(runner, mock_api):
     captured: dict[str, Any] = {}
 
