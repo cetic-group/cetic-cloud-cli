@@ -44,6 +44,24 @@ allow/deny, WAF, CORS, basic auth), all in a single product.
    mTLS is active: the CLI prints a warning. The CLI fails if the API response does not
    confirm the requested state.
 
+   A new ACME method or DNS provider can be requested without removing the
+   certificate in service:
+
+   ```bash
+   cetic appgw listener validation-change web-edge \
+     --listener-id <listener-uuid> --acme-challenge dns01 \
+     --dns-provider ovh --dns-credentials-file ./dns-credentials.json
+   cetic appgw listener get web-edge --listener-id <listener-uuid>
+   cetic appgw listener validation-retry web-edge --listener-id <listener-uuid>
+   ```
+
+   The DNS file holds a JSON object of provider-specific keys and values. The
+   secrets appear neither on the command line nor in the output. The CLI reads
+   the current certificate revision before sending the request: a missing or
+   stale revision blocks the change, and a validation already in progress is
+   refused (409). If the new validation fails, the certificate and the active
+   configuration stay in service. `validation-retry` resumes the pending request.
+
 3. **Create a target group + add backends** (containers, VMs, or IPs):
 
    ```bash

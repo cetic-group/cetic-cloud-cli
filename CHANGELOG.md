@@ -30,6 +30,11 @@
   active. In json/yaml, `configuration`
   is `enabled`, `disabled`, `disabled_mtls`, `unset` or `unsupported`, in
   every language.
+- `cetic appgw listener validation-change` requests a new ACME validation
+  (`http01`, or `dns01` with `--dns-provider` and `--dns-credentials-file`)
+  without removing the certificate in service, with the current
+  `expected_certificate_revision`. `cetic appgw listener validation-retry`
+  resumes the pending request. DNS secrets are never printed.
 
 ### Fixed
 
