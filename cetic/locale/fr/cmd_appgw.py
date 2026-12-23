@@ -157,6 +157,8 @@ MESSAGES: dict[str, str] = {
         "Santé des membres ({count} observations)",
     "Replica":
         "Réplique",
+    "Instance":
+        "Instance",
     "Hostname to serve (e.g. api.example.com)":
         "Hostname à servir (ex: api.example.com)",
     "Certificate: http01 or dns01 (Let's Encrypt), or custom (your certificate, with --cert-file and --key-file). Without this option, no certificate is issued.":

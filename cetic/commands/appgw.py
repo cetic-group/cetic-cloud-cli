@@ -515,7 +515,7 @@ def health(
         columns=[
             ("target_group", "Target group"),
             ("member_id", "Member"),
-            ("instance", "Instance"),
+            ("instance", tr("Instance")),
             ("replica", tr("Replica")),
             ("status", tr("State")),
         ],
