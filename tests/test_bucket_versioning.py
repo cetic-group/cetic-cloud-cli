@@ -49,10 +49,10 @@ def _capture(mock_api, reponse: dict[str, Any]) -> list[dict[str, Any]]:
 # ── show ────────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize(("status", "sync", "attendu"), [
-    ("Enabled", "applied", "Activé"),
-    ("Suspended", "applied", "Suspendu"),
-    (None, "none", "Non activé"),
-    ("Enabled", "pending", "En attente"),
+    ("Enabled", "applied", "Enabled"),
+    ("Suspended", "applied", "Suspended"),
+    (None, "none", "Not enabled"),
+    ("Enabled", "pending", "Pending"),
 ])
 def test_show(runner, mock_api, status, sync, attendu) -> None:
     _etat(mock_api, _cfg(status, 90, sync))
@@ -65,8 +65,8 @@ def test_show_non_gere_annonce_la_duree_posee(runner, mock_api) -> None:
     _etat(mock_api, _cfg("Enabled", None, "unmanaged", "stockage injoignable"))
     r = runner.invoke(app, ["bucket", "versioning", "show", BID])
     assert r.exit_code == 0, r.output
-    assert "hors de la plateforme" in _texte(r)
-    assert "30 jours par défaut" in _texte(r) and "efface" in _texte(r)
+    assert "outside the platform" in _texte(r)
+    assert "30 days by default" in _texte(r) and "erases" in _texte(r)
     assert "stockage injoignable" in _texte(r)
 
 
@@ -123,7 +123,7 @@ def test_enable_sans_duree_n_envoie_que_le_statut(runner, mock_api) -> None:
     r = runner.invoke(app, ["bucket", "versioning", "enable", BID])
     assert r.exit_code == 0, r.output
     assert corps == [{"status": "Enabled"}]
-    assert "activé" in r.output
+    assert "enabled" in r.output
 
 
 def test_enable_avec_duree(runner, mock_api) -> None:
@@ -160,7 +160,7 @@ def test_enable_duree_raccourcie_demande_confirmation(runner, mock_api) -> None:
     r = runner.invoke(app, ["bucket", "versioning", "enable", BID, "-d", "7"], input="n\n")
     assert r.exit_code != 0
     assert corps == []
-    assert "365" in _texte(r) and "7 jours" in _texte(r)
+    assert "365" in _texte(r) and "7 days" in _texte(r)
 
 
 def test_enable_duree_raccourcie_yes(runner, mock_api) -> None:
@@ -192,10 +192,10 @@ def test_reprendre_un_bucket_gere_sans_confirmation(runner, mock_api) -> None:
 # la prise en charge pose une durée qui efface les plus anciennes.
 
 @pytest.mark.parametrize(("commande", "pose"), [
-    (["enable"], "30 jours"),
-    (["enable", "-d", "90"], "90 jours"),
-    (["suspend"], "30 jours"),
-    (["retention", "-d", "400"], "400 jours"),
+    (["enable"], "30 days"),
+    (["enable", "-d", "90"], "90 days"),
+    (["suspend"], "30 days"),
+    (["retention", "-d", "400"], "400 days"),
 ])
 def test_prise_en_charge_hors_plateforme_confirmee(runner, mock_api, commande, pose) -> None:
     _etat(mock_api, _cfg("Enabled", None, "unmanaged"))
@@ -203,7 +203,7 @@ def test_prise_en_charge_hors_plateforme_confirmee(runner, mock_api, commande, p
     r = runner.invoke(app, ["bucket", "versioning", commande[0], BID, *commande[1:]], input="n\n")
     assert r.exit_code != 0
     assert corps == [], "rien ne doit partir sans confirmation"
-    assert "hors de la plateforme" in _texte(r) and pose in _texte(r)
+    assert "outside the platform" in _texte(r) and pose in _texte(r)
 
 
 @pytest.mark.parametrize("commande", [["enable"], ["suspend"], ["retention", "-d", "400"]])
@@ -231,7 +231,7 @@ def test_suspend_n_envoie_jamais_de_duree(runner, mock_api) -> None:
     r = runner.invoke(app, ["bucket", "versioning", "suspend", BID])
     assert r.exit_code == 0, r.output
     assert corps == [{"status": "Suspended"}]
-    assert "suspendu" in r.output
+    assert "suspended" in r.output
 
 
 def test_suspend_bucket_jamais_versionne(runner, mock_api) -> None:
@@ -252,7 +252,7 @@ def test_retention_garde_l_etat(runner, mock_api, status) -> None:
     r = runner.invoke(app, ["bucket", "versioning", "retention", BID, "--days", "60"])
     assert r.exit_code == 0, r.output
     assert corps == [{"status": status, "noncurrent_version_expiration_days": 60}]
-    assert "60 jours" in r.output
+    assert "60 days" in r.output
 
 
 def test_retention_bucket_jamais_versionne(runner, mock_api) -> None:
@@ -297,8 +297,8 @@ def test_502_enregistre_la_plateforme_reessaie(runner, mock_api) -> None:
         502, json={"detail": "Versionnage enregistré mais non appliqué (stockage injoignable)."}))
     r = runner.invoke(app, ["bucket", "versioning", "enable", BID])
     assert r.exit_code == 1
-    assert "réessaie d'elle-même" in _texte(r)
-    assert "pas confirmé" not in _texte(r)
+    assert "retries on its own" in _texte(r)
+    assert "not confirmed" not in _texte(r)
 
 
 @pytest.mark.parametrize("relu", [
@@ -317,8 +317,8 @@ def test_502_non_confirme_sans_affirmer_le_resultat(runner, mock_api, relu) -> N
         502, json={"detail": "Erreur stockage objet : délai dépassé"}))
     r = runner.invoke(app, ["bucket", "versioning", "enable", BID])
     assert r.exit_code == 1
-    assert "pas confirmé" in _texte(r) and "versioning show" in _texte(r)
-    assert "réessaie d'elle-même" not in _texte(r)
+    assert "not confirmed" in _texte(r) and "versioning show" in _texte(r)
+    assert "retries on its own" not in _texte(r)
     assert "Rien n'a été enregistré" not in _texte(r)
 
 
@@ -326,4 +326,4 @@ def test_pas_de_commande_disable(runner) -> None:
     r = runner.invoke(app, ["bucket", "versioning", "disable", BID])
     assert r.exit_code != 0
     aide = runner.invoke(app, ["bucket", "versioning", "--help"]).output.lower()
-    assert "disable" not in aide and "désactiv" not in aide.replace("jamais désactiver", "")
+    assert "disable" not in aide.replace("never disable", "")

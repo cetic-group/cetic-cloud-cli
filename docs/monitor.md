@@ -1,171 +1,172 @@
 # CCP Monitor
 
-Espaces, clés, ressources connectées, alertes et adresses surveillées.
+Workspaces, keys, connected resources, alerts and monitored addresses.
 
-## Espaces et clés CCP Monitor
+## CCP Monitor workspaces and keys
 
-Un **espace** Monitor reçoit vos métriques, logs et traces. Une **clé** permet
-d'y envoyer des données (`ingest`) ou de les lire (`read`).
+A Monitor **workspace** receives your metrics, logs and traces. A **key** lets
+you send data to it (`ingest`) or read it (`read`).
 
 ```bash
 cetic monitor workspace create --name prod --region RNN
-cetic monitor workspace get prod              # attendre le statut active
-# Clé d'envoi → affiche son jeton UNE SEULE FOIS
+cetic monitor workspace get prod              # wait for the active status
+# Ingest key: shows its token ONLY ONCE
 cetic monitor key create -w prod --name api --signals metrics,logs
-# Clé de lecture, par exemple pour Grafana
+# Read key, for example for Grafana
 cetic monitor key create -w prod --name grafana --kind read --signals metrics,logs,traces
 cetic monitor key list -w prod
-cetic monitor key rotate api -w prod          # nouveau jeton, l'ancien ne marche plus
+cetic monitor key rotate api -w prod          # new token, the old one stops working
 cetic monitor key revoke api -w prod
-cetic monitor key delete api -w prod          # retire une clé révoquée de la liste
+cetic monitor key delete api -w prod          # removes a revoked key from the list
 cetic monitor workspace delete prod
 ```
 
-- Le jeton d'une clé n'est affiché qu'à la création et au renouvellement :
-  copiez-le aussitôt. S'il est perdu, renouvelez la clé.
-- Les données s'envoient à l'adresse « point d'envoi OTLP » de
-  `cetic monitor workspace get`, avec le jeton dans l'en-tête
-  `Authorization: Bearer <jeton>`.
-- Plafonds : 20 clés d'envoi et 20 clés de lecture actives par espace.
-- Une clé « gérée par CCP » sert aux ressources connectées ou à la console. Elle
-  ne se révoque pas. Seule celle des logs se renouvelle, sans jeton à copier :
-  CCP met à jour vos machines.
-- Deux clés peuvent avoir le même nom : utilisez alors l'UUID.
-- Une clé révoquée reste listée 30 jours (20 au plus par espace).
-  `key delete` la retire aussitôt ; une clé active est refusée.
-- `workspace create` accepte aussi `--logs-retention` (jours) ou `--daily-cap`
-  (dépense par jour, en euros) ; tout est dans `--help`.
-- La suppression d'un espace efface ses données et prend plusieurs heures
-  (statut `deleting`). Ses clés sont révoquées aussitôt.
+- The token of a key is only shown at creation and rotation: copy it right
+  away. If it is lost, rotate the key.
+- Data is sent to the OTLP ingest endpoint shown by
+  `cetic monitor workspace get`, with the token in the
+  `Authorization: Bearer <token>` header.
+- Limits: 20 active ingest keys and 20 active read keys per workspace.
+- A key "managed by CCP" serves connected resources or the console. It cannot
+  be revoked. Only the logs one can be rotated, with no token to copy: CCP
+  updates your machines.
+- Two keys may share a name: use the UUID then.
+- A revoked key stays listed for 30 days (at most 20 per workspace).
+  `key delete` removes it at once; an active key is refused.
+- `workspace create` also accepts `--logs-retention` (days) or `--daily-cap`
+  (spending per day, in euros); everything is in `--help`.
+- Deleting a workspace erases its data and takes several hours (status
+  `deleting`). Its keys are revoked at once.
 
-## Ressources connectées CCP Monitor
+## CCP Monitor connected resources
 
-`cetic monitor source` connecte des ressources CCP à un espace : la plateforme
-collecte leurs métriques toutes les minutes, **sans agent**, avec une clé
-gérée par CCP. Une ressource se désigne par son nom ou son UUID (ou l'UUID de
-sa source) ; `--type` lève l'ambiguïté quand deux ressources de types
-différents portent le même nom (deux ressources du même type et du même nom se
-désignent par leur UUID). `--type` accepte la valeur du tableau ci-dessous, son
-raccourci ou le libellé affiché (`"Load balancer"`) ; un type valide sans
-ressource rend une liste vide.
+`cetic monitor source` connects CCP resources to a workspace: the platform
+collects their metrics every minute, **without an agent**, with a key managed
+by CCP. A resource is designated by its name or its UUID (or the UUID of its
+source); `--type` resolves the ambiguity when two resources of different types
+share a name (two resources of the same type and name are designated by their
+UUID). `--type` accepts the value of the table below, its shortcut or the
+displayed label (`"Load balancer"`); a valid type without resources returns an
+empty list.
 
-| Type (`--type`) | Ressource | Logs |
+| Type (`--type`) | Resource | Logs |
 |---|---|---|
-| `vm`, `vm_scale_set` (`vmss`) | VM, VM Scale Set | par agent (`source logs --enable`) |
-| `container`, `container_scale_set` (`css`) | Container, Container Scale Set | par agent (`source logs --enable`) |
-| `database` (`db`) | Base de données (DBaaS) | non |
-| `vpn_gateway` (`vpn`) | Passerelle VPN | événements des peers, inclus |
-| `registry` (`ccr`) | Registry | journal (push, pull, échecs d'accès), inclus |
-| `load_balancer` (`lb`) | Load balancer | pas encore |
-| `application_gateway` (`appgw`) | Application Gateway | pas encore |
-| `bastion` | Bastion | journal d'audit, inclus |
+| `vm`, `vm_scale_set` (`vmss`) | VM, VM Scale Set | through an agent (`source logs --enable`) |
+| `container`, `container_scale_set` (`css`) | Container, Container Scale Set | through an agent (`source logs --enable`) |
+| `database` (`db`) | Database (DBaaS) | no |
+| `vpn_gateway` (`vpn`) | VPN gateway | peer events, included |
+| `registry` (`ccr`) | Registry | log (push, pull, access failures), included |
+| `load_balancer` (`lb`) | Load balancer | not yet |
+| `application_gateway` (`appgw`) | Application Gateway | not yet |
+| `bastion` | Bastion | audit log, included |
 
 ```bash
-cetic monitor source list -w prod                   # ressources connectables et leur état
+cetic monitor source list -w prod                   # connectable resources and their state
 cetic monitor source list -w prod --type lb --connected
 cetic monitor source connect -w prod web-1 vpn-paris registry-prod
 cetic monitor source connect -w prod front --type application_gateway
-cetic monitor source get bastion-prod -w prod       # dernière collecte, erreur éventuelle
-cetic monitor source logs web-1 -w prod --enable    # installe l'agent de logs (payant)
+cetic monitor source get bastion-prod -w prod       # last collection, possible error
+cetic monitor source logs web-1 -w prod --enable    # installs the logs agent (paid)
 cetic monitor source logs web-1 -w prod --disable
 cetic monitor source disconnect web-1 -w prod
 ```
 
-- La liste vient de l'API : seules les familles que vous pouvez consulter y
-  figurent, plus les ressources déjà connectées à l'espace.
-- Une ressource se connecte à un espace **actif** de **sa région**, et à un
-  seul espace. Une ressource en création ou en erreur ne se connecte pas
-  encore : `source connect` le dit, sans rien connecter (tout ou rien, 50
-  ressources au plus par commande, 200 par espace).
-- `source logs --enable` est refusé sur un type sans agent de logs (base,
-  passerelle VPN, registry, load balancer, Application Gateway, bastion),
-  comme par l'API. Le journal d'une registry, d'une passerelle VPN ou d'un
-  bastion part avec la connexion.
-- ⚠️ Le journal d'audit d'un bastion contient des données personnelles
-  (e-mails, comptes, adresses source) : réservez la lecture de l'espace.
-- Déconnecter arrête la collecte (et coupe les logs) ; les données reçues
-  restent dans l'espace jusqu'à la fin de leur rétention.
+- The list comes from the API: only the families you can read show up, plus
+  the resources already connected to the workspace.
+- A resource connects to an **active** workspace of **its region**, and to a
+  single workspace. A resource being created or in error cannot connect yet:
+  `source connect` says so, without connecting anything (all or nothing, at
+  most 50 resources per command, 200 per workspace).
+- `source logs --enable` is refused on a type without a logs agent (database,
+  VPN gateway, registry, load balancer, Application Gateway, bastion), as the
+  API does. The log of a registry, a VPN gateway or a bastion comes with the
+  connection.
+- Warning: the audit log of a bastion holds personal data (emails, accounts,
+  source addresses): restrict read access to the workspace.
+- Disconnecting stops the collection (and cuts the logs); the data received
+  stays in the workspace until the end of its retention.
 
-## Alertes CCP Monitor
+## CCP Monitor alerts
 
-`cetic monitor alert` décrit les **règles d'alerte** d'un espace Monitor et les
-**groupes d'actions** à notifier ; CCP les synchronise vers les rulers et
-l'Alertmanager de la région (jamais exposés directement). `--workspace` (`-w`)
-accepte l'UUID ou le nom de l'espace, les règles et groupes d'actions aussi.
+`cetic monitor alert` describes the **alert rules** of a Monitor workspace and
+the **action groups** to notify; CCP synchronises them to the rulers and the
+Alertmanager of the region (never exposed directly). `--workspace` (`-w`)
+accepts the UUID or the name of the workspace, and so do rules and action
+groups.
 
 ```bash
-# Qui notifier : membres de l'organisation par e-mail, webhook signé, Slack, Teams
-cetic monitor alert action-group create -w prod --name astreinte \
-  --email ops@exemple.fr --webhook https://hooks.exemple.fr/ccp \
+# Who to notify: organization members by email, signed webhook, Slack, Teams
+cetic monitor alert action-group create -w prod --name on-call \
+  --email ops@example.com --webhook https://hooks.example.com/ccp \
   --slack https://hooks.slack.com/services/T…/B…/…
-# → affiche le secret de signature des webhooks UNE SEULE FOIS
-cetic monitor alert action-group test astreinte -w prod
-cetic monitor alert action-group rotate-secret astreinte -w prod
+# -> shows the webhook signing secret ONLY ONCE
+cetic monitor alert action-group test on-call -w prod
+cetic monitor alert action-group rotate-secret on-call -w prod
 
-# Quoi surveiller : un modèle prêt à l'emploi, ou une requête PromQL/LogQL
+# What to watch: a ready-made template, or a PromQL/LogQL query
 cetic monitor alert templates -w prod
 cetic monitor alert templates -w prod --type load_balancer
-cetic monitor alert rule create -w prod --name "CPU des VM" \
-  --from-template vm_cpu_high --threshold 0.8 --action-group astreinte
-cetic monitor alert rule create -w prod --name erreurs-api --signal logs \
+cetic monitor alert rule create -w prod --name "VM CPU" \
+  --from-template vm_cpu_high --threshold 0.8 --action-group on-call
+cetic monitor alert rule create -w prod --name api-errors --signal logs \
   --query 'sum(count_over_time({app="api"} |= "ERROR" [5m]))' \
   --operator gt --threshold 10 --for 0 --severity critical \
-  --label equipe=api --action-group astreinte
-cetic monitor alert rule get "CPU des VM" -w prod       # sync_status, sync_error
-cetic monitor alert rule update "CPU des VM" -w prod --disabled
+  --label team=api --action-group on-call
+cetic monitor alert rule get "VM CPU" -w prod           # sync_status, sync_error
+cetic monitor alert rule update "VM CPU" -w prod --disabled
 
-# Ce qui s'est passé (90 jours), page suivante avec --before
-cetic monitor alert history -w prod --rule "CPU des VM" --limit 20
+# What happened (90 days), next page with --before
+cetic monitor alert history -w prod --rule "VM CPU" --limit 20
 ```
 
-- `--operator` : `>` `>=` `<` `<=` `==` `!=` (entre guillemets) ou `gt` `ge` `lt`
-  `le` `eq` `ne` ; `--for` 0 à 24 h et `--interval` 1 min à 1 h, en secondes
-  ou `30s`, `5m`, `1h`.
-- La requête est vérifiée par le ruler de façon asynchrone : une erreur de
-  syntaxe apparaît dans `sync_status = error` et `sync_error`.
-- `alert history` : les notifications non envoyées (plafond atteint, règle
-  sans groupe) d'une même règle sont regroupées par heure. La colonne
-  **Notifications** les compte (`×N`), **Dernière** date la dernière, et
-  **Alertes** donne alors un maximum par notification (`≤ N`).
-- En modification, `--label` et `--action-group` **remplacent** la liste
-  (`--clear-labels`, `--clear-action-groups` pour vider) ; les options de
-  récepteur d'un groupe d'actions remplacent tous les récepteurs, URL comprises
-  (l'API ne rend jamais les URL, seulement `url_hint`). Le signal est immuable.
-- Plafonds : 100 règles et 20 groupes d'actions par espace, 10 récepteurs par
-  groupe, 5 groupes par règle, 60 notifications par heure et par espace (tests
-  compris).
-- Webhook signé : `X-CCP-Signature: v1=<hex>`, HMAC-SHA256 du secret sur
-  `"<X-CCP-Timestamp>.<corps brut>"` ; refuser un horodatage de plus de 5 min.
+- `--operator`: `>` `>=` `<` `<=` `==` `!=` (quoted) or `gt` `ge` `lt` `le`
+  `eq` `ne`; `--for` 0 to 24 h and `--interval` 1 min to 1 h, in seconds or
+  `30s`, `5m`, `1h`.
+- The query is checked by the ruler asynchronously: a syntax error shows up in
+  `sync_status = error` and `sync_error`.
+- `alert history`: the notifications not sent (limit reached, rule without a
+  group) of one rule are grouped per hour. The notifications column counts
+  them (`×N`), the last column dates the last one, and the alerts column then
+  gives a maximum per notification (`≤ N`).
+- On update, `--label` and `--action-group` **replace** the list
+  (`--clear-labels`, `--clear-action-groups` to empty it); the receiver options
+  of an action group replace all the receivers, URLs included (the API never
+  returns the URLs, only `url_hint`). The signal cannot be changed.
+- Limits: 100 rules and 20 action groups per workspace, 10 receivers per group,
+  5 groups per rule, 60 notifications per hour and per workspace (tests
+  included).
+- Signed webhook: `X-CCP-Signature: v1=<hex>`, HMAC-SHA256 of the secret over
+  `"<X-CCP-Timestamp>.<raw body>"`; refuse a timestamp older than 5 minutes.
 
-## Adresses surveillées CCP Monitor
+## CCP Monitor monitored addresses
 
-`cetic monitor probe` surveille la disponibilité d'une adresse : site HTTP(S)
-ou port TCP, toutes les 1 ou 5 minutes. Une adresse **publique** est testée
-depuis Internet ; une adresse **privée** (`--vpc`) l'est depuis l'intérieur de
-votre VPC, sans l'exposer.
+`cetic monitor probe` monitors the availability of an address: HTTP(S) site or
+TCP port, every 1 or 5 minutes. A **public** address is tested from the
+Internet; a **private** address (`--vpc`) is tested from inside your VPC,
+without exposing it.
 
 ```bash
-# Publique
-cetic monitor probe create -w prod --name site --target https://www.exemple.fr
-# Privée : un port, ou un nom du DNS privé du VPC
+# Public
+cetic monitor probe create -w prod --name site --target https://www.example.com
+# Private: a port, or a name of the VPC private DNS
 cetic monitor probe create -w prod --name base --kind tcp --target 10.0.1.12:5432 --vpc prod
 cetic monitor probe create -w prod --name intranet --target http://intranet.corp.lan --vpc prod
 
 cetic monitor probe list -w prod
-cetic monitor probe get base -w prod          # état, tester_status, tester_ips
+cetic monitor probe get base -w prod          # state, tester_status, tester_ips
 cetic monitor probe update base -w prod --interval 5m --disabled
 cetic monitor probe delete base -w prod
 ```
 
-- Chaque adresse privée est payante. La première d'un VPC y crée un
-  **testeur** dans les minutes qui suivent. Autorisez ses adresses (`tester_ips`) dans votre
-  pare-feu, sinon l'adresse reste hors ligne. Tarifs : console ou documentation.
-- `--vpc` accepte l'UUID ou le nom, dans la région de l'espace ; le droit de
-  consulter le VPC est requis.
-- Le type, la portée et le VPC ne se modifient pas : supprimez puis recréez.
-- État **inconnu** : le testeur n'a pas pu faire le test (ce n'est pas une
-  panne de l'adresse).
-- Plafonds : 20 adresses par espace, 60 adresses privées par VPC. Une adresse
-  privée en pause reste facturée.
+- Each private address is paid. The first one of a VPC creates a **tester**
+  there within minutes. Allow its addresses (`tester_ips`) in your firewall,
+  otherwise the address stays offline. Prices: console or documentation.
+- `--vpc` accepts the UUID or the name, in the region of the workspace; the
+  right to read the VPC is required.
+- Type, scope and VPC cannot be changed: delete and create again.
+- **Unknown** state: the tester could not run the test (this is not an outage
+  of the address).
+- Limits: 20 addresses per workspace, 60 private addresses per VPC. A paused
+  private address is still billed.
 
-[← Retour au README](../README.md)
+[Back to the README](../README.md)

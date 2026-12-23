@@ -40,6 +40,7 @@ from rich import print as rprint
 from cetic import client
 from cetic.commands._render import render_list, render_one
 from cetic._auth_hint import NON_AUTHENTIFIE
+from cetic.i18n import tr
 
 
 VPN_PATH = "/v1/vpn/gateways"
@@ -48,11 +49,11 @@ VPN_PATH = "/v1/vpn/gateways"
 LOCAL_KEY_PLACEHOLDER = "__INJECT_LOCAL_PRIVATE_KEY__"
 
 
-app = typer.Typer(help="VPN CETIC Cloud (accès privé chiffré)")
-gateway_app = typer.Typer(help="Passerelles VPN (gateways)")
-gateway_vpc_app = typer.Typer(help="VPC couverts par une passerelle VPN")
-peer_app = typer.Typer(help="Peers VPN (un par poste/utilisateur)")
-policy_app = typer.Typer(help="Politique d'accès de la passerelle VPN")
+app = typer.Typer(help=tr("CETIC Cloud VPN (encrypted private access)"))
+gateway_app = typer.Typer(help=tr("VPN gateways"))
+gateway_vpc_app = typer.Typer(help=tr("VPCs covered by a VPN gateway"))
+peer_app = typer.Typer(help=tr("VPN peers (one per workstation/user)"))
+policy_app = typer.Typer(help=tr("Access policy of the VPN gateway"))
 
 app.add_typer(gateway_app, name="gateway")
 gateway_app.add_typer(gateway_vpc_app, name="vpc")
@@ -69,24 +70,24 @@ def _format_api_error(e: client.APIError) -> str:
     if e.status_code == 401:
         return NON_AUTHENTIFIE
     if e.status_code == 403:
-        return "Accès refusé — droits insuffisants pour gérer le VPN."
+        return tr("Access denied: insufficient permissions to manage the VPN.")
     if e.status_code == 404:
-        return "Ressource VPN introuvable."
+        return tr("VPN resource not found.")
     if e.status_code == 409:
-        return f"Conflit : {e.detail}"
+        return tr("Conflict: {detail}").format(detail=e.detail)
     if e.status_code == 410:
-        return f"Indisponible : {e.detail}"
+        return tr("Unavailable: {detail}").format(detail=e.detail)
     if e.status_code == 422:
-        return f"Données invalides : {e.detail}"
+        return tr("Invalid data: {detail}").format(detail=e.detail)
     if e.status_code == 429:
-        return "Trop de requêtes — rate limit dépassé. Réessayez dans quelques secondes."
+        return tr("Too many requests: rate limit exceeded. Retry in a few seconds.")
     if e.status_code >= 500:
-        return f"Erreur serveur ({e.status_code}). Réessayez plus tard."
-    return e.detail or f"Erreur HTTP {e.status_code}"
+        return tr("Server error ({status}). Retry later.").format(status=e.status_code)
+    return e.detail or tr("HTTP error {status}").format(status=e.status_code)
 
 
 def _bail(e: client.APIError) -> typer.Exit:
-    rprint(f"[red]Erreur : {_format_api_error(e)}[/red]")
+    rprint("[red]" + tr("Error: {message}").format(message=_format_api_error(e)) + "[/red]")
     return typer.Exit(1)
 
 
@@ -147,21 +148,21 @@ def _print_usage_hint(path: Path, peer_type: str) -> None:
     et le nom de l'application cliente à utiliser.
     """
     if peer_type == "site":
-        rprint(
-            f"  [bold]Site-à-site :[/bold] déployez [cyan]{path}[/cyan] sur votre "
-            "routeur/pare-feu distant compatible WireGuard (l'extrémité du site)."
-        )
-        rprint(
-            "  Sur cet équipement, activez le routage IP (IP forwarding) et "
-            "routez votre LAN / VNet à travers le tunnel."
-        )
+        rprint("  " + tr(
+            "[bold]Site-to-site:[/bold] deploy [cyan]{path}[/cyan] on your remote "
+            "WireGuard-compatible router/firewall (the site end)."
+        ).format(path=path))
+        rprint("  " + tr(
+            "On this device, enable IP routing (IP forwarding) and "
+            "route your LAN / VNet through the tunnel."
+        ))
     else:
+        rprint("  " + tr(
+            "Import [cyan]{path}[/cyan] into the [bold]WireGuard[/bold] app "
+            "(Windows / macOS / Linux / iOS / Android) to connect to your private VPN."
+        ).format(path=path))
         rprint(
-            f"  Importez [cyan]{path}[/cyan] dans l'application [bold]WireGuard[/bold] "
-            "(Windows / macOS / Linux / iOS / Android) pour vous connecter à votre VPN privé."
-        )
-        rprint(
-            "  Téléchargez l'application : "
+            "  " + tr("Download the app:") + " "
             "[link=https://www.wireguard.com/install/]https://www.wireguard.com/install/[/link]"
         )
 
@@ -171,30 +172,29 @@ def _print_usage_hint(path: Path, peer_type: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-@gateway_app.command(name="create")
+@gateway_app.command(name="create", help=tr("Create a VPN gateway covering one or more VPCs."))
 def gateway_create(
-    name: str = typer.Option(..., "--name", "-n", help="Nom de la passerelle VPN."),
-    region: str = typer.Option(..., "--region", "-r", help="Région (ex : RNN, PAR, ABJ)."),
+    name: str = typer.Option(..., "--name", "-n", help=tr("Name of the VPN gateway.")),
+    region: str = typer.Option(..., "--region", "-r", help=tr("Region (e.g. RNN, PAR, ABJ).")),
     vpc: list[str] = typer.Option(
-        ..., "--vpc", help="ID de VPC à couvrir (répétable, 1 à 5)."
+        ..., "--vpc", help=tr("ID of a VPC to cover (repeatable, 1 to 5).")
     ),
     plan: str = typer.Option(
-        "small", "--plan", help="Plan de dimensionnement : small | medium | large."
+        "small", "--plan", help=tr("Sizing plan: small | medium | large.")
     ),
     public_ip: str | None = typer.Option(
-        None, "--public-ip", help="ID d'une IP publique existante à utiliser (sinon auto)."
+        None, "--public-ip", help=tr("ID of an existing public IP to use (automatic otherwise).")
     ),
     dns: str | None = typer.Option(
-        None, "--dns", help="Serveur DNS interne servi aux clients (split-DNS)."
+        None, "--dns", help=tr("Internal DNS server served to clients (split DNS).")
     ),
     pool_cidr: str | None = typer.Option(
-        None, "--pool-cidr", help="Plage d'adresses privées allouée aux peers (RFC1918)."
+        None, "--pool-cidr", help=tr("Private address range allocated to peers (RFC1918).")
     ),
     tags: list[str] = typer.Option(
-        None, "--tags", help="Étiquette (répétable)."
+        None, "--tags", help=tr("Tag (repeatable).")
     ),
 ) -> None:
-    """Crée une passerelle VPN couvrant un ou plusieurs VPC."""
     body: dict[str, Any] = {
         "name": name,
         "region": region,
@@ -214,63 +214,60 @@ def gateway_create(
         gw = client.post(VPN_PATH, json=body)
     except client.APIError as e:
         raise _bail(e) from e
-    rprint(
-        f"[green]✓[/green] Passerelle VPN créée : [bold]{gw['name']}[/bold] "
-        f"([dim]{gw['id']}[/dim], statut {gw.get('status', '?')})"
-    )
+    rprint("[green]✓[/green] " + tr(
+        "VPN gateway created: [bold]{name}[/bold] ([dim]{id}[/dim], status {status})"
+    ).format(name=gw["name"], id=gw["id"], status=gw.get("status", "?")))
     endpoint = gw.get("endpoint_host")
     if endpoint:
-        rprint(f"  Point d'accès : [cyan]{endpoint}[/cyan]:{gw.get('endpoint_port', 51820)}")
+        rprint("  " + tr("Endpoint: [cyan]{host}[/cyan]:{port}").format(
+            host=endpoint, port=gw.get("endpoint_port", 51820)))
 
 
-@gateway_app.command(name="list")
+@gateway_app.command(name="list", help=tr("List the VPN gateways of the current organization."))
 def gateway_list() -> None:
-    """Liste les passerelles VPN de l'organisation courante."""
     try:
         items = client.get(VPN_PATH)
     except client.APIError as e:
         raise _bail(e) from e
     render_list(
         items,
-        title=f"Passerelles VPN ({len(items)})",
+        title=tr("VPN gateways ({count})").format(count=len(items)),
         columns=[
             ("id", "ID"),
-            ("name", "Nom"),
-            ("region", "Région"),
+            ("name", tr("Name")),
+            ("region", tr("Region")),
             ("plan", "Plan"),
-            ("status", "Statut"),
-            ("endpoint_host", "Point d'accès"),
+            ("status", tr("Status")),
+            ("endpoint_host", tr("Endpoint")),
         ],
     )
 
 
-@gateway_app.command(name="get")
+@gateway_app.command(name="get", help=tr("Details of a VPN gateway."))
 def gateway_get(
-    gateway_id: str = typer.Argument(..., metavar="ID", help="ID de la passerelle VPN."),
+    gateway_id: str = typer.Argument(..., metavar="ID", help=tr("ID of the VPN gateway.")),
 ) -> None:
-    """Détail d'une passerelle VPN."""
     try:
         gw = client.get(f"{VPN_PATH}/{gateway_id}")
     except client.APIError as e:
         raise _bail(e) from e
-    render_one(gw, title=f"Passerelle VPN {gw.get('name', gateway_id)}")
+    render_one(gw, title=tr("VPN gateway {name}").format(name=gw.get("name", gateway_id)))
 
 
-@gateway_app.command(name="delete")
+@gateway_app.command(name="delete", help=tr("Delete a VPN gateway (irreversible)."))
 def gateway_delete(
-    gateway_id: str = typer.Argument(..., metavar="ID", help="ID de la passerelle VPN."),
-    yes: bool = typer.Option(False, "--yes", "-y", help="Skip la confirmation."),
+    gateway_id: str = typer.Argument(..., metavar="ID", help=tr("ID of the VPN gateway.")),
+    yes: bool = typer.Option(False, "--yes", "-y", help=tr("Skip the confirmation.")),
 ) -> None:
-    """Supprime une passerelle VPN (irréversible)."""
     if not yes and not typer.confirm(
-        f"Supprimer la passerelle VPN {gateway_id} ? Cette action est irréversible."
+        tr("Delete the VPN gateway {id}? This action is irreversible.").format(id=gateway_id)
     ):
         raise typer.Abort()
     try:
         client.delete(f"{VPN_PATH}/{gateway_id}")
     except client.APIError as e:
         raise _bail(e) from e
-    rprint("[green]✓[/green] Passerelle VPN supprimée.")
+    rprint("[green]✓[/green] " + tr("VPN gateway deleted."))
 
 
 # ---------------------------------------------------------------------------
@@ -278,59 +275,56 @@ def gateway_delete(
 # ---------------------------------------------------------------------------
 
 
-@gateway_vpc_app.command(name="list")
+@gateway_vpc_app.command(name="list", help=tr("List the VPCs covered by a VPN gateway."))
 def gateway_vpc_list(
-    gateway_id: str = typer.Argument(..., metavar="GATEWAY", help="ID de la passerelle VPN."),
+    gateway_id: str = typer.Argument(..., metavar="GATEWAY", help=tr("ID of the VPN gateway.")),
 ) -> None:
-    """Liste les VPC couverts par une passerelle VPN."""
     try:
         items = client.get(f"{VPN_PATH}/{gateway_id}/vpcs")
     except client.APIError as e:
         raise _bail(e) from e
     render_list(
         items,
-        title=f"VPC couverts ({len(items)})",
+        title=tr("Covered VPCs ({count})").format(count=len(items)),
         columns=[
             ("id", "ID"),
-            ("name", "Nom"),
-            ("vnet_name", "Réseau"),
+            ("name", tr("Name")),
+            ("vnet_name", tr("Network")),
             ("vnet_cidr", "CIDR"),
         ],
     )
 
 
-@gateway_vpc_app.command(name="add")
+@gateway_vpc_app.command(name="add", help=tr("Add (hot-plug) a VPC to the coverage of a VPN gateway."))
 def gateway_vpc_add(
-    gateway_id: str = typer.Argument(..., metavar="GATEWAY", help="ID de la passerelle VPN."),
-    vpc_id: str = typer.Argument(..., metavar="VPC_ID", help="ID du VPC à couvrir."),
+    gateway_id: str = typer.Argument(..., metavar="GATEWAY", help=tr("ID of the VPN gateway.")),
+    vpc_id: str = typer.Argument(..., metavar="VPC_ID", help=tr("ID of the VPC to cover.")),
 ) -> None:
-    """Ajoute (hot-plug) un VPC à la couverture d'une passerelle VPN."""
     try:
         vpc = client.post(f"{VPN_PATH}/{gateway_id}/vpcs", json={"vpc_id": vpc_id})
     except client.APIError as e:
         raise _bail(e) from e
-    rprint(
-        f"[green]✓[/green] VPC ajouté à la couverture : "
-        f"[bold]{vpc.get('name', vpc_id)}[/bold] ([dim]{vpc.get('id', vpc_id)}[/dim])"
-    )
+    rprint("[green]✓[/green] " + tr(
+        "VPC added to the coverage: [bold]{name}[/bold] ([dim]{id}[/dim])"
+    ).format(name=vpc.get("name", vpc_id), id=vpc.get("id", vpc_id)))
 
 
-@gateway_vpc_app.command(name="rm")
+@gateway_vpc_app.command(name="rm", help=tr("Remove a VPC from the coverage of a VPN gateway."))
 def gateway_vpc_rm(
-    gateway_id: str = typer.Argument(..., metavar="GATEWAY", help="ID de la passerelle VPN."),
-    vpc_id: str = typer.Argument(..., metavar="VPC_ID", help="ID du VPC à retirer."),
-    yes: bool = typer.Option(False, "--yes", "-y", help="Skip la confirmation."),
+    gateway_id: str = typer.Argument(..., metavar="GATEWAY", help=tr("ID of the VPN gateway.")),
+    vpc_id: str = typer.Argument(..., metavar="VPC_ID", help=tr("ID of the VPC to remove.")),
+    yes: bool = typer.Option(False, "--yes", "-y", help=tr("Skip the confirmation.")),
 ) -> None:
-    """Retire un VPC de la couverture d'une passerelle VPN."""
     if not yes and not typer.confirm(
-        f"Retirer le VPC {vpc_id} de la couverture de la passerelle {gateway_id} ?"
+        tr("Remove the VPC {vpc} from the coverage of the gateway {gateway}?").format(
+            vpc=vpc_id, gateway=gateway_id)
     ):
         raise typer.Abort()
     try:
         client.delete(f"{VPN_PATH}/{gateway_id}/vpcs/{vpc_id}")
     except client.APIError as e:
         raise _bail(e) from e
-    rprint("[green]✓[/green] VPC retiré de la couverture.")
+    rprint("[green]✓[/green] " + tr("VPC removed from the coverage."))
 
 
 # ---------------------------------------------------------------------------
@@ -338,41 +332,37 @@ def gateway_vpc_rm(
 # ---------------------------------------------------------------------------
 
 
-@gateway_app.command(name="attach-ip")
+@gateway_app.command(name="attach-ip", help=tr(
+    "Attach a public IP to a VPN gateway.\n\n"
+    "An available public IP of the gateway region is allocated automatically, "
+    "then the VPN endpoint switches to it."))
 def gateway_attach_ip(
-    gateway_id: str = typer.Argument(..., metavar="GATEWAY", help="ID de la passerelle VPN."),
+    gateway_id: str = typer.Argument(..., metavar="GATEWAY", help=tr("ID of the VPN gateway.")),
 ) -> None:
-    """Attache une IP publique à une passerelle VPN.
-
-    Une IP publique disponible de la région de la passerelle est allouée
-    automatiquement, puis le point d'accès du VPN bascule dessus.
-    """
     try:
         gw = client.post(f"{VPN_PATH}/{gateway_id}/attach-ip")
     except client.APIError as e:
         raise _bail(e) from e
     addr = gw.get("public_ip_address") or gw.get("endpoint_host") or "?"
-    rprint(f"[green]✓[/green] IP publique attachée : [cyan]{addr}[/cyan]")
+    rprint("[green]✓[/green] " + tr("Public IP attached: [cyan]{address}[/cyan]").format(address=addr))
 
 
-@gateway_app.command(name="detach-ip")
+@gateway_app.command(name="detach-ip", help=tr(
+    "Detach the public IP from a VPN gateway.\n\n"
+    "The endpoint switches back to the private address; the IP returns to the pool."))
 def gateway_detach_ip(
-    gateway_id: str = typer.Argument(..., metavar="GATEWAY", help="ID de la passerelle VPN."),
-    yes: bool = typer.Option(False, "--yes", "-y", help="Skip la confirmation."),
+    gateway_id: str = typer.Argument(..., metavar="GATEWAY", help=tr("ID of the VPN gateway.")),
+    yes: bool = typer.Option(False, "--yes", "-y", help=tr("Skip the confirmation.")),
 ) -> None:
-    """Détache l'IP publique d'une passerelle VPN.
-
-    Le point d'accès rebascule sur l'adresse privée ; l'IP est rendue au pool.
-    """
     if not yes and not typer.confirm(
-        f"Détacher l'IP publique de la passerelle {gateway_id} ?"
+        tr("Detach the public IP from the gateway {id}?").format(id=gateway_id)
     ):
         raise typer.Abort()
     try:
         client.post(f"{VPN_PATH}/{gateway_id}/detach-ip")
     except client.APIError as e:
         raise _bail(e) from e
-    rprint("[green]✓[/green] IP publique détachée.")
+    rprint("[green]✓[/green] " + tr("Public IP detached."))
 
 
 # ---------------------------------------------------------------------------
@@ -380,44 +370,41 @@ def gateway_detach_ip(
 # ---------------------------------------------------------------------------
 
 
-@peer_app.command(name="add")
+@peer_app.command(name="add", help=tr(
+    "Add a peer to a VPN gateway and write <NAME>.conf (mode 0600).\n\n"
+    "In sovereign mode (default), the private key is generated locally and injected "
+    "into the file; the platform never knows it. In `--managed` mode, the platform "
+    "generates the key pair and returns the complete configuration.\n\n"
+    "With `--site`, the peer is site-to-site: the generated configuration is meant "
+    "for a remote router/firewall that connects a whole network to the VPN."))
 def peer_add(
-    gateway_id: str = typer.Argument(..., metavar="GATEWAY", help="ID de la passerelle VPN."),
-    name: str = typer.Argument(..., metavar="NAME", help="Nom du peer (ex : alice-laptop)."),
+    gateway_id: str = typer.Argument(..., metavar="GATEWAY", help=tr("ID of the VPN gateway.")),
+    name: str = typer.Argument(..., metavar="NAME", help=tr("Name of the peer (e.g. alice-laptop).")),
     managed: bool = typer.Option(
         False,
         "--managed",
-        help="Mode géré : la plateforme génère la clé (one-click). "
-        "Par défaut la clé est générée localement (souverain).",
+        help=tr("Managed mode: the platform generates the key (one-click). "
+                "By default the key is generated locally (sovereign)."),
     ),
     no_store: bool = typer.Option(
         False,
         "--no-store",
-        help="(mode --managed) Ne pas conserver la clé privée côté plateforme.",
+        help=tr("(--managed mode) Do not keep the private key on the platform."),
     ),
     one_time: bool = typer.Option(
         False,
         "--one-time",
-        help="(mode --managed) Configuration téléchargeable une seule fois.",
+        help=tr("(--managed mode) Configuration downloadable only once."),
     ),
     site: list[str] = typer.Option(
         None,
         "--site",
-        help="Peer site-à-site : un ou plusieurs réseaux distants (CIDR) à "
-        "rendre accessibles via ce peer. Répétable ou séparé par des virgules "
-        "(ex : 192.168.10.0/24,192.168.20.0/24). La config produite est "
-        "destinée au routeur/pare-feu distant, pas à un poste.",
+        help=tr("Site-to-site peer: one or more remote networks (CIDR) to "
+                "make reachable through this peer. Repeatable or comma-separated "
+                "(e.g. 192.168.10.0/24,192.168.20.0/24). The generated configuration "
+                "is meant for the remote router/firewall, not for a workstation."),
     ),
 ) -> None:
-    """Ajoute un peer à une passerelle VPN et écrit <NAME>.conf (mode 0600).
-
-    En mode souverain (défaut), la clé privée est générée localement et injectée
-    dans le fichier ; la plateforme ne la connaît jamais. En mode `--managed`,
-    la plateforme génère la paire et renvoie la configuration complète.
-
-    Avec `--site`, le peer est de type site-à-site : la config produite est
-    destinée à un routeur/pare-feu distant qui relie un réseau entier au VPN.
-    """
     body: dict[str, Any] = {"name": name}
     local_private_key: str | None = None
 
@@ -433,10 +420,9 @@ def peer_add(
     else:
         # Model A : génération locale, on n'envoie que la clé publique.
         if no_store or one_time:
-            rprint(
-                "[red]Erreur : --no-store et --one-time ne s'appliquent qu'au mode "
-                "--managed.[/red]"
-            )
+            rprint("[red]" + tr(
+                "Error: --no-store and --one-time only apply to --managed mode."
+            ) + "[/red]")
             raise typer.Exit(1)
         local_private_key, public_key = _generate_keypair()
         body["public_key"] = public_key
@@ -448,68 +434,63 @@ def peer_add(
 
     config = peer.get("config")
     if not config:
-        rprint(
-            f"[green]✓[/green] Peer créé : [bold]{peer['name']}[/bold] "
-            f"([dim]{peer['id']}[/dim]) — aucune configuration retournée."
-        )
+        rprint("[green]✓[/green] " + tr(
+            "Peer created: [bold]{name}[/bold] ([dim]{id}[/dim]); no configuration returned."
+        ).format(name=peer["name"], id=peer["id"]))
         return
 
     if local_private_key is not None:
         config = config.replace(LOCAL_KEY_PLACEHOLDER, local_private_key)
 
     path = _write_conf(name, config)
-    rprint(
-        f"[green]✓[/green] Peer créé : [bold]{peer['name']}[/bold] "
-        f"([dim]{peer['id']}[/dim], IP {peer.get('ip', '?')})"
-    )
-    rprint(f"  Configuration écrite : [cyan]{path}[/cyan] (mode 0600)")
+    rprint("[green]✓[/green] " + tr(
+        "Peer created: [bold]{name}[/bold] ([dim]{id}[/dim], IP {ip})"
+    ).format(name=peer["name"], id=peer["id"], ip=peer.get("ip", "?")))
+    rprint("  " + tr("Configuration written: [cyan]{path}[/cyan] (mode 0600)").format(path=path))
     if managed and one_time:
-        rprint(
-            "  [yellow]Téléchargement unique : conservez ce fichier, il ne pourra "
-            "plus être re-téléchargé.[/yellow]"
-        )
+        rprint("  [yellow]" + tr(
+            "One-time download: keep this file, it cannot be downloaded again."
+        ) + "[/yellow]")
     peer_type = peer.get("peer_type") or ("site" if site_cidrs else "client")
     _print_usage_hint(path, peer_type)
 
 
-@peer_app.command(name="list")
+@peer_app.command(name="list", help=tr("List the peers of a VPN gateway."))
 def peer_list(
-    gateway_id: str = typer.Argument(..., metavar="GATEWAY", help="ID de la passerelle VPN."),
+    gateway_id: str = typer.Argument(..., metavar="GATEWAY", help=tr("ID of the VPN gateway.")),
 ) -> None:
-    """Liste les peers d'une passerelle VPN."""
     try:
         items = client.get(f"{VPN_PATH}/{gateway_id}/peers")
     except client.APIError as e:
         raise _bail(e) from e
     render_list(
         items,
-        title=f"Peers VPN ({len(items)})",
+        title=tr("VPN peers ({count})").format(count=len(items)),
         columns=[
             ("id", "ID"),
-            ("name", "Nom"),
+            ("name", tr("Name")),
             ("ip", "IP"),
-            ("model", "Modèle"),
-            ("last_handshake_at", "Dernière connexion"),
+            ("model", tr("Model")),
+            ("last_handshake_at", tr("Last connection")),
         ],
     )
 
 
-@peer_app.command(name="rm")
+@peer_app.command(name="rm", help=tr("Remove a peer from a VPN gateway (irreversible)."))
 def peer_rm(
-    gateway_id: str = typer.Argument(..., metavar="GATEWAY", help="ID de la passerelle VPN."),
-    peer_id: str = typer.Argument(..., metavar="PEER_ID", help="ID du peer."),
-    yes: bool = typer.Option(False, "--yes", "-y", help="Skip la confirmation."),
+    gateway_id: str = typer.Argument(..., metavar="GATEWAY", help=tr("ID of the VPN gateway.")),
+    peer_id: str = typer.Argument(..., metavar="PEER_ID", help=tr("ID of the peer.")),
+    yes: bool = typer.Option(False, "--yes", "-y", help=tr("Skip the confirmation.")),
 ) -> None:
-    """Retire un peer d'une passerelle VPN (irréversible)."""
     if not yes and not typer.confirm(
-        f"Retirer le peer {peer_id} ? Cette action est irréversible."
+        tr("Remove the peer {id}? This action is irreversible.").format(id=peer_id)
     ):
         raise typer.Abort()
     try:
         client.delete(f"{VPN_PATH}/{gateway_id}/peers/{peer_id}")
     except client.APIError as e:
         raise _bail(e) from e
-    rprint("[green]✓[/green] Peer retiré.")
+    rprint("[green]✓[/green] " + tr("Peer removed."))
 
 
 # ---------------------------------------------------------------------------
@@ -517,19 +498,17 @@ def peer_rm(
 # ---------------------------------------------------------------------------
 
 
-@app.command(name="config")
+@app.command(name="config", help=tr(
+    "Download the configuration of a peer again (managed mode with stored key only).\n\n"
+    "In sovereign mode (key generated locally) or with `--no-store`, the platform does "
+    "not know the private key: use `cetic vpn rotate` instead."))
 def config_download(
-    gateway_id: str = typer.Argument(..., metavar="GATEWAY", help="ID de la passerelle VPN."),
-    peer_id: str = typer.Argument(..., metavar="PEER_ID", help="ID du peer."),
+    gateway_id: str = typer.Argument(..., metavar="GATEWAY", help=tr("ID of the VPN gateway.")),
+    peer_id: str = typer.Argument(..., metavar="PEER_ID", help=tr("ID of the peer.")),
     name: str | None = typer.Option(
-        None, "--name", help="Nom du fichier .conf (sinon <peer_id>)."
+        None, "--name", help=tr("Name of the .conf file (<peer_id> otherwise).")
     ),
 ) -> None:
-    """Re-télécharge la configuration d'un peer (mode géré conservé uniquement).
-
-    En mode souverain (clé générée localement) ou `--no-store`, la plateforme
-    ne connaît pas la clé privée : il faut alors utiliser `cetic vpn rotate`.
-    """
     try:
         resp = client.get(f"{VPN_PATH}/{gateway_id}/peers/{peer_id}/config")
     except client.APIError as e:
@@ -537,12 +516,13 @@ def config_download(
 
     config = resp.get("config")
     if not config:
-        rprint("[red]Erreur : aucune configuration retournée.[/red]")
+        rprint("[red]" + tr("Error: no configuration returned.") + "[/red]")
         raise typer.Exit(1)
 
     out_name = name or peer_id
     path = _write_conf(out_name, config)
-    rprint(f"[green]✓[/green] Configuration écrite : [cyan]{path}[/cyan] (mode 0600)")
+    rprint("[green]✓[/green] " + tr("Configuration written: [cyan]{path}[/cyan] (mode 0600)").format(
+        path=path))
     _print_usage_hint(path, resp.get("peer_type") or "client")
 
 
@@ -551,25 +531,23 @@ def config_download(
 # ---------------------------------------------------------------------------
 
 
-@app.command(name="rotate")
+@app.command(name="rotate", help=tr(
+    "Renew the key of a peer and rewrite its configuration.\n\n"
+    "Sovereign mode (default): generates a new key pair locally and sends the new "
+    "public key. `--managed` mode: the platform generates the new key pair."))
 def rotate(
-    gateway_id: str = typer.Argument(..., metavar="GATEWAY", help="ID de la passerelle VPN."),
-    peer_id: str = typer.Argument(..., metavar="PEER_ID", help="ID du peer."),
+    gateway_id: str = typer.Argument(..., metavar="GATEWAY", help=tr("ID of the VPN gateway.")),
+    peer_id: str = typer.Argument(..., metavar="PEER_ID", help=tr("ID of the peer.")),
     managed: bool = typer.Option(
         False,
         "--managed",
-        help="Le peer est en mode géré : la plateforme régénère la clé. "
-        "Par défaut, rotation souveraine (clé régénérée localement).",
+        help=tr("The peer is in managed mode: the platform generates the new key. "
+                "By default, sovereign rotation (key generated again locally)."),
     ),
     name: str | None = typer.Option(
-        None, "--name", help="Nom du fichier .conf (sinon <peer_id>)."
+        None, "--name", help=tr("Name of the .conf file (<peer_id> otherwise).")
     ),
 ) -> None:
-    """Renouvelle la clé d'un peer et réécrit sa configuration.
-
-    Mode souverain (défaut) : régénère la paire localement et envoie la nouvelle
-    clé publique. Mode `--managed` : la plateforme régénère la paire.
-    """
     body: dict[str, Any] = {}
     local_private_key: str | None = None
 
@@ -584,7 +562,7 @@ def rotate(
 
     config = resp.get("config")
     if not config:
-        rprint("[red]Erreur : aucune configuration retournée.[/red]")
+        rprint("[red]" + tr("Error: no configuration returned.") + "[/red]")
         raise typer.Exit(1)
 
     if local_private_key is not None:
@@ -592,10 +570,9 @@ def rotate(
 
     out_name = name or peer_id
     path = _write_conf(out_name, config)
-    rprint(
-        f"[green]✓[/green] Clé renouvelée. Configuration écrite : "
-        f"[cyan]{path}[/cyan] (mode 0600)"
-    )
+    rprint("[green]✓[/green] " + tr(
+        "Key renewed. Configuration written: [cyan]{path}[/cyan] (mode 0600)"
+    ).format(path=path))
     _print_usage_hint(path, resp.get("peer_type") or "client")
 
 
@@ -604,11 +581,10 @@ def rotate(
 # ---------------------------------------------------------------------------
 
 
-@policy_app.command(name="get")
+@policy_app.command(name="get", help=tr("Show the access policy of a VPN gateway (JSON)."))
 def policy_get(
-    gateway_id: str = typer.Argument(..., metavar="GATEWAY", help="ID de la passerelle VPN."),
+    gateway_id: str = typer.Argument(..., metavar="GATEWAY", help=tr("ID of the VPN gateway.")),
 ) -> None:
-    """Affiche la politique d'accès d'une passerelle VPN (JSON)."""
     try:
         doc = client.get(f"{VPN_PATH}/{gateway_id}/policy")
     except client.APIError as e:
@@ -619,48 +595,45 @@ def policy_get(
     print(json.dumps(doc, ensure_ascii=False, indent=2))  # noqa: T201
 
 
-@policy_app.command(name="set")
+@policy_app.command(name="set", help=tr(
+    "Replace the access policy of a VPN gateway.\n\n"
+    "The policy (groups and rules, Rule Builder JSON format) is read from a file "
+    "(`--file`) or from standard input."))
 def policy_set(
-    gateway_id: str = typer.Argument(..., metavar="GATEWAY", help="ID de la passerelle VPN."),
+    gateway_id: str = typer.Argument(..., metavar="GATEWAY", help=tr("ID of the VPN gateway.")),
     file: str | None = typer.Option(
-        None, "--file", "-f", help="Fichier JSON de politique (sinon lecture sur stdin)."
+        None, "--file", "-f", help=tr("JSON policy file (read from stdin otherwise).")
     ),
 ) -> None:
-    """Remplace la politique d'accès d'une passerelle VPN.
-
-    La politique (groupes + règles, format JSON Rule Builder) est lue depuis un
-    fichier (`--file`) ou sur l'entrée standard.
-    """
     import json
 
     if file is not None:
         path = Path(file)
         if not path.is_file():
-            rprint(f"[red]Fichier introuvable : {file}[/red]")
+            rprint("[red]" + tr("File not found: {file}").format(file=file) + "[/red]")
             raise typer.Exit(1)
         try:
             raw = path.read_text(encoding="utf-8")
         except OSError as e:
-            rprint(f"[red]Impossible de lire {file} : {e}[/red]")
+            rprint("[red]" + tr("Cannot read {file}: {error}").format(file=file, error=e) + "[/red]")
             raise typer.Exit(1) from e
     else:
         raw = sys.stdin.read()
 
     if not raw.strip():
-        rprint("[red]Erreur : aucune politique fournie (fichier vide ou stdin vide).[/red]")
+        rprint("[red]" + tr("Error: no policy provided (empty file or empty stdin).") + "[/red]")
         raise typer.Exit(1)
 
     try:
         doc = json.loads(raw)
     except json.JSONDecodeError as e:
-        rprint(f"[red]JSON invalide (ligne {e.lineno}) : {e.msg}[/red]")
+        rprint("[red]" + tr("Invalid JSON (line {line}): {error}").format(line=e.lineno, error=e.msg)
+               + "[/red]")
         raise typer.Exit(1) from e
 
     if not isinstance(doc, dict):
-        rprint(
-            f"[red]La politique doit être un objet JSON "
-            f"(reçu {type(doc).__name__}).[/red]"
-        )
+        rprint("[red]" + tr("The policy must be a JSON object (got {type}).").format(
+            type=type(doc).__name__) + "[/red]")
         raise typer.Exit(1)
 
     body: dict[str, Any] = {
@@ -672,6 +645,5 @@ def policy_set(
     except client.APIError as e:
         raise _bail(e) from e
     rules = updated.get("rules", []) if isinstance(updated, dict) else []
-    rprint(
-        f"[green]✓[/green] Politique d'accès mise à jour ({len(rules)} règle(s))."
-    )
+    rprint("[green]✓[/green] " + tr("Access policy updated ({count} rule(s)).").format(
+        count=len(rules)))

@@ -83,7 +83,7 @@ def test_bash_trop_ancien_ignore_sans_erreur(tmp_path, version, charge):
         capture_output=True, text=True, check=False)
     assert "rc=0" in r.stdout
     assert ("_cetic_completion" in r.stdout) is charge, r
-    assert ("bash ≥ 4.2 requis" in r.stderr) is not charge
+    assert ("bash 4.2 or later required" in r.stderr) is not charge
     # Non interactif (ssh hôte commande) : silencieux.
     muet = subprocess.run(["bash", "-c", f"FAUX_VERSINFO=({version}); source {f}"],
                           capture_output=True, text=True, check=False)

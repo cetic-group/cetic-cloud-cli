@@ -1,34 +1,36 @@
-"""cetic config — get, set, view."""
+"""cetic config: get, set, view."""
+
+import os
 
 import typer
 from rich import print as rprint
 from rich.table import Table
 
-from cetic import config
+from cetic import config, i18n
+from cetic.i18n import tr
 
-app = typer.Typer(help="Configuration CLI CETIC Cloud")
+app = typer.Typer(help=tr("CETIC Cloud CLI configuration"))
 
 SETTABLE_KEYS = {
-    "region": f"Région enregistrée ({', '.join(config.VALID_REGIONS)}) — pas encore appliquée par les commandes",
-    "output": f"Format de sortie ({', '.join(config.VALID_OUTPUTS)})",
-    "lang": f"Langue ({', '.join(config.VALID_LANGS)}) — sans effet, la CLI est en français",
-    "api_url": "URL API (dev uniquement)",
+    "region": tr("Stored region ({values}), not applied by the commands yet").format(
+        values=", ".join(config.VALID_REGIONS)),
+    "output": tr("Output format ({values})").format(values=", ".join(config.VALID_OUTPUTS)),
+    "lang": tr("CLI language ({values}), English by default").format(
+        values=", ".join(config.VALID_LANGS)),
+    "api_url": tr("API URL (development only)"),
 }
 
 
-@app.command()
+@app.command(help=tr("Show the whole current configuration."))
 def view() -> None:
-    """Affiche toute la configuration courante."""
-    table = Table(title="Configuration CETIC Cloud")
-    table.add_column("Clé", style="cyan")
-    table.add_column("Valeur", style="white")
-    table.add_column("Source", style="dim")
-
-    import os
+    table = Table(title=tr("CETIC Cloud configuration"))
+    table.add_column(tr("Key"), style="cyan")
+    table.add_column(tr("Value"), style="white")
+    table.add_column(tr("Source"), style="dim")
 
     for key, val in config.view_all().items():
-        source = "env" if os.environ.get(f"CCP_{key.upper()}") else "fichier"
-        table.add_row(key, val or "[dim]—[/dim]", source)
+        source = "env" if os.environ.get(f"CCP_{key.upper()}") else tr("file")
+        table.add_row(key, val or "[dim]-[/dim]", source)
 
     rprint(table)
 
@@ -36,54 +38,52 @@ def view() -> None:
 _SECRETES = {"api_key", "refresh_token"}
 
 
-@app.command()
+@app.command(help=tr("Show the value of a configuration key (token masked unless --reveal)."))
 def get(
-    key: str = typer.Argument(..., help="Clé de configuration"),
-    reveal: bool = typer.Option(False, "--reveal", help="Affiche une valeur secrète en clair"),
+    key: str = typer.Argument(..., help=tr("Configuration key")),
+    reveal: bool = typer.Option(False, "--reveal", help=tr("Show a secret value in clear text")),
 ) -> None:
-    """Affiche la valeur d'une clé de configuration (jeton masqué sauf --reveal)."""
     val = config.get(key)
     if val is None:
-        rprint(f"[yellow]Clé '{key}' non définie.[/yellow]")
+        rprint("[yellow]" + tr("Key '{key}' is not set.").format(key=key) + "[/yellow]")
         raise typer.Exit(1)
     # Le jeton s'affichait en clair (historique du terminal, partage d'écran) :
     # masqué comme dans `config view` (`***`).
     if key in _SECRETES and not reveal:
-        rprint("*** [dim](masqué : --reveal pour l'afficher)[/dim]")
+        rprint("*** [dim]" + tr("(masked: use --reveal to show it)") + "[/dim]")
         return
     rprint(val)
 
 
-@app.command(name="set")
+@app.command(name="set", help=tr("Set a configuration value."))
 def set_cmd(
-    key: str = typer.Argument(..., help="Clé de configuration"),
-    value: str = typer.Argument(..., help="Valeur"),
+    key: str = typer.Argument(..., help=tr("Configuration key")),
+    value: str = typer.Argument(..., help=tr("Value")),
 ) -> None:
-    """Définit une valeur de configuration."""
     if key not in SETTABLE_KEYS:
-        rprint(
-            f"[red]Clé inconnue : '{key}'. "
-            f"Clés valides : {', '.join(SETTABLE_KEYS)}[/red]"
-        )
+        rprint("[red]" + tr("Unknown key: '{key}'. Valid keys: {keys}").format(
+            key=key, keys=", ".join(SETTABLE_KEYS)) + "[/red]")
         raise typer.Exit(1)
 
-    # Validations
-    if key == "region" and value not in config.VALID_REGIONS:
-        rprint(f"[red]Région invalide. Valeurs acceptées : {', '.join(config.VALID_REGIONS)}[/red]")
-        raise typer.Exit(1)
-    if key == "output" and value not in config.VALID_OUTPUTS:
-        rprint(f"[red]Format invalide. Valeurs acceptées : {', '.join(config.VALID_OUTPUTS)}[/red]")
-        raise typer.Exit(1)
-    if key == "lang" and value not in config.VALID_LANGS:
-        rprint(f"[red]Langue invalide. Valeurs acceptées : {', '.join(config.VALID_LANGS)}[/red]")
+    accepted = {
+        "region": (config.VALID_REGIONS, tr("Invalid region. Accepted values: {values}")),
+        "output": (config.VALID_OUTPUTS, tr("Invalid format. Accepted values: {values}")),
+        "lang": (config.VALID_LANGS, tr("Invalid language. Accepted values: {values}")),
+    }
+    if key in accepted and value not in accepted[key][0]:
+        values, message = accepted[key]
+        rprint("[red]" + message.format(values=", ".join(values)) + "[/red]")
         raise typer.Exit(1)
 
     config.set_value(key, value)
-    rprint(f"[green]{key}[/green] → {value}")
-    # Ces deux réglages sont enregistrés mais aucune commande ne les lit
-    # encore : le dire plutôt que laisser croire
-    # qu'ils s'appliquent.
+    rprint(f"[green]{key}[/green] -> {value}")
     if key == "lang":
-        rprint("[yellow]La CLI n'est disponible qu'en français : ce réglage est sans effet.[/yellow]")
+        # Les messages suivants sont dans la nouvelle langue.
+        i18n.reset()
+        rprint("[dim]" + tr("The CLI now speaks English. CCP_LANG overrides this setting.")
+               + "[/dim]")
     elif key == "region":
-        rprint("[yellow]Les commandes ne lisent pas encore cette région : passez --region.[/yellow]")
+        # Enregistrée mais lue par aucune commande : le dire plutôt que laisser
+        # croire qu'elle s'applique.
+        rprint("[yellow]" + tr("The commands do not read this region yet: pass --region.")
+               + "[/yellow]")

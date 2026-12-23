@@ -6,9 +6,11 @@ les messages ne doivent plus renvoyer vers
 """
 from __future__ import annotations
 
-CONNEXION = (
+from cetic.i18n import tr
+
+CONNEXION = tr(
     "`cetic auth login --sso github|google`, `cetic auth login --api-key` "
-    "ou la variable `CCP_API_KEY`"
+    "or the `CCP_API_KEY` variable"
 )
 
-NON_AUTHENTIFIE = f"Non authentifié — connectez-vous avec {CONNEXION}."
+NON_AUTHENTIFIE = tr("Not authenticated: log in with {how}.").format(how=CONNEXION)

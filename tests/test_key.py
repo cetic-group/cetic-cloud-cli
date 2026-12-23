@@ -65,7 +65,7 @@ def test_add_default_scope_is_user(runner, mock_api, pubkey_file):
     assert captured["body"]["scope"] == "user"
     assert captured["body"]["name"] == "laptop"
     assert "public_key" in captured["body"]
-    assert "Clé ajoutée" in result.stdout
+    assert "Key added" in result.stdout
     assert "user" in result.stdout
 
 
@@ -126,7 +126,7 @@ def test_add_scope_invalid_rejected(runner, mock_api, pubkey_file):
         ["key", "add", "--name", "k", "--file", str(pubkey_file), "--scope", "world"],
     )
     assert result.exit_code == 1
-    assert "invalide" in result.stdout.lower()
+    assert "invalid" in result.stdout.lower()
     # Aucun POST n'a été émis.
     assert not any(call.request.method == "POST" for call in mock_api.calls)
 
@@ -182,7 +182,7 @@ def test_list_empty(runner, mock_api):
     mock_api.get("/v1/ssh-keys").mock(return_value=httpx.Response(200, json=[]))
     result = runner.invoke(app, ["key", "list"])
     assert result.exit_code == 0, result.stdout
-    assert "Aucune clé" in result.stdout
+    assert "No SSH key" in result.stdout
 
 
 def test_list_legacy_payload_without_scope_renders_user(runner, mock_api):
@@ -212,7 +212,7 @@ def test_delete_403_renders_friendly_message(runner, mock_api):
     )
     result = runner.invoke(app, ["key", "delete", KEY_ID, "--force"])
     assert result.exit_code == 1
-    assert "Accès refusé" in result.stdout
+    assert "Access denied" in result.stdout
     # Mention explicite des règles de scope dans le message.
     assert "user" in result.stdout
     assert "owner" in result.stdout or "admin" in result.stdout
@@ -224,7 +224,7 @@ def test_delete_404_renders_friendly_message(runner, mock_api):
     )
     result = runner.invoke(app, ["key", "delete", KEY_ID, "--force"])
     assert result.exit_code == 1
-    assert "introuvable" in result.stdout
+    assert "not found" in result.stdout
 
 
 def test_delete_aborted_without_force(runner, mock_api):
@@ -239,4 +239,4 @@ def test_delete_success(runner, mock_api):
     )
     result = runner.invoke(app, ["key", "delete", KEY_ID, "--force"])
     assert result.exit_code == 0, result.stdout
-    assert "supprimée" in result.stdout
+    assert "deleted" in result.stdout

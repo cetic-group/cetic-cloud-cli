@@ -1,21 +1,21 @@
-"""cetic region — list."""
+"""cetic region: list."""
 
 import typer
 from rich import print as rprint
 from rich.table import Table
 
 from cetic import client, config
+from cetic.i18n import tr
 
-app = typer.Typer(help="Régions CETIC Cloud")
+app = typer.Typer(help=tr("CETIC Cloud regions"))
 
 
-@app.command(name="list")
+@app.command(name="list", help=tr("List the available CETIC Cloud regions."))
 def list_regions() -> None:
-    """Liste les régions CETIC Cloud disponibles."""
     try:
         regions = client.get("/v1/regions")
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
 
     fmt = config.get_output()
@@ -26,13 +26,13 @@ def list_regions() -> None:
         rprint(json.dumps(regions, ensure_ascii=False, indent=2))
         return
 
-    table = Table(title="Régions CETIC Cloud")
+    table = Table(title=tr("CETIC Cloud regions"))
     table.add_column("ID", style="cyan", no_wrap=True)
-    table.add_column("Nom", style="white")
-    table.add_column("Localisation", style="dim")
-    table.add_column("Disponible", justify="center")
+    table.add_column(tr("Name"), style="white")
+    table.add_column(tr("Location"), style="dim")
+    table.add_column(tr("Available"), justify="center")
     # « Enregistrée » : les commandes ne lisent pas encore cette région.
-    table.add_column("Enregistrée", justify="center")
+    table.add_column(tr("Stored"), justify="center")
 
     for r in regions:
         available = "[green]✓[/green]" if r["available"] else "[red]✗[/red]"

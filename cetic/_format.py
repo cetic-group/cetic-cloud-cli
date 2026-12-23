@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from cetic.i18n import tr
+
 
 def _format_decision(d: dict[str, Any]) -> str:
     """Rendu Rich-friendly d'une `Decision` IAM.
@@ -16,7 +18,7 @@ def _format_decision(d: dict[str, Any]) -> str:
     Le rendu inclut le sid + role_id matché si présents.
     """
     if not isinstance(d, dict):
-        return f"[red]Décision invalide : {d!r}[/red]"
+        return "[red]" + tr("Invalid decision: {value}").format(value=repr(d)) + "[/red]"
 
     reason = str(d.get("reason", "?"))
     allow = bool(d.get("allow"))
@@ -44,4 +46,4 @@ def _format_decision(d: dict[str, Any]) -> str:
     role_id = d.get("matched_role_id")
     if role_id:
         parts.append(f"[dim]role={str(role_id)[:8]}[/dim]")
-    return " — ".join(parts)
+    return " | ".join(parts)

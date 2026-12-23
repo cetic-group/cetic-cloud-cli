@@ -84,7 +84,7 @@ def test_templates_par_nom_d_espace(runner, ws_by_name):
     assert result.exit_code == 0, result.stdout
     assert "vm_cpu_high" in result.stdout
     assert "app_error_logs" in result.stdout
-    assert "Modèles d'alerte (2)" in result.stdout
+    assert "Alert templates (2)" in result.stdout
 
 
 def test_templates_json_brut(runner, mock_api, monkeypatch):
@@ -106,7 +106,7 @@ def test_rule_list(runner, mock_api):
         return_value=httpx.Response(200, json=[_rule(), _rule(id=AG_ID2, name="autre")]))
     result = runner.invoke(app, ["monitor", "alert", "rule", "list", "-w", WS_ID])
     assert result.exit_code == 0, result.stdout
-    assert "Règles d'alerte (2)" in result.stdout
+    assert "Alert rules (2)" in result.stdout
     assert "CPU des VM" in result.stdout and "autre" in result.stdout
 
 
@@ -116,7 +116,7 @@ def test_rule_get_par_nom_affiche_sync_error(runner, mock_api):
         200, json=_rule(sync_status="error", sync_error="parse error at char 4")))
     result = runner.invoke(app, ["monitor", "alert", "rule", "get", "CPU des VM", "-w", WS_ID])
     assert result.exit_code == 0, result.stdout
-    assert "Synchronisation en erreur : parse error at char 4" in result.stdout
+    assert "Synchronization failed: parse error at char 4" in result.stdout
 
 
 def test_rule_create_tous_les_champs(runner, mock_api):
@@ -140,8 +140,8 @@ def test_rule_create_tous_les_champs(runner, mock_api):
         "enabled": False, "template": "perso", "description": "desc",
         "action_group_ids": [AG_ID, AG_ID2],
     }
-    assert "Règle créée" in result.stdout
-    assert "Synchronisation en cours" in result.stdout
+    assert "Rule created" in result.stdout
+    assert "Synchronization in progress" in result.stdout
 
 
 def test_rule_create_depuis_modele_avec_surcharge(runner, mock_api):
@@ -169,30 +169,30 @@ def test_rule_create_modele_inconnu(runner, mock_api):
     result = runner.invoke(app, ["monitor", "alert", "rule", "create", "-w", WS_ID,
                                  "--name", "x", "--from-template", "nope"])
     assert result.exit_code == 2
-    assert "Modèle inconnu" in result.stderr and "vm_cpu_high" in result.stderr
+    assert "Unknown template" in result.stderr and "vm_cpu_high" in result.stderr
     assert not route.called
 
 
 @pytest.mark.parametrize("args, attendu", [
     ([], "--signal, --query, --operator, --threshold"),
     (["--signal", "traces", "--query", "q", "--operator", ">", "--threshold", "1"],
-     "--signal invalide"),
+     "Invalid --signal"),
     (["--signal", "logs", "--query", "q", "--operator", "=>", "--threshold", "1"],
-     "--operator invalide"),
+     "Invalid --operator"),
     (["--signal", "logs", "--query", "q", "--operator", ">", "--threshold", "nan"],
-     "nombre fini"),
+     "finite number"),
     (["--signal", "logs", "--query", "q", "--operator", ">", "--threshold", "1",
-      "--for", "25h"], "--for hors bornes"),
+      "--for", "25h"], "--for out of range"),
     (["--signal", "logs", "--query", "q", "--operator", ">", "--threshold", "1",
-      "--interval", "30s"], "--interval hors bornes"),
+      "--interval", "30s"], "--interval out of range"),
     (["--signal", "logs", "--query", "q", "--operator", ">", "--threshold", "1",
-      "--for", "5 minutes"], "--for invalide"),
+      "--for", "5 minutes"], "Invalid --for"),
     (["--signal", "logs", "--query", "q", "--operator", ">", "--threshold", "1",
-      "--label", "sansegal"], "--label invalide"),
+      "--label", "sansegal"], "Invalid --label"),
     (["--signal", "logs", "--query", "q", "--operator", ">", "--threshold", "1",
-      "--label", "a=1", "--label", "a=2"], "donné deux fois"),
+      "--label", "a=1", "--label", "a=2"], "given twice"),
     (["--signal", "logs", "--query", "q", "--operator", ">", "--threshold", "1",
-      "--severity", "fatal"], "--severity invalide"),
+      "--severity", "fatal"], "Invalid --severity"),
 ])
 def test_rule_create_refus_local(runner, mock_api, args, attendu):
     route = mock_api.post(f"{BASE}/alert-rules")
@@ -204,8 +204,8 @@ def test_rule_create_refus_local(runner, mock_api, args, attendu):
 
 
 @pytest.mark.parametrize("code, status, attendu", [
-    ("monitor_alert_rules_quota", 409, "100 règles"),
-    ("monitor_alerting_unavailable", 503, "pas encore disponibles"),
+    ("monitor_alert_rules_quota", 409, "100 alert rules"),
+    ("monitor_alerting_unavailable", 503, "not available yet"),
 ])
 def test_rule_create_erreurs_structurees(runner, mock_api, code, status, attendu):
     mock_api.post(f"{BASE}/alert-rules").mock(return_value=httpx.Response(
@@ -238,7 +238,7 @@ def test_rule_update_partiel(runner, mock_api):
     assert result.exit_code == 0, result.stdout
     assert _body(route) == {"enabled": False, "threshold": 0.95, "labels": {},
                             "action_group_ids": []}
-    assert "Règle modifiée" in result.stdout
+    assert "Rule modified" in result.stdout
 
 
 def test_rule_update_sans_signal(runner):
@@ -251,7 +251,7 @@ def test_rule_update_sans_signal(runner):
 def test_rule_update_rien(runner, mock_api):
     result = runner.invoke(app, ["monitor", "alert", "rule", "update", RULE_ID, "-w", WS_ID])
     assert result.exit_code == 2
-    assert "Rien à modifier" in result.stderr
+    assert "Nothing to modify" in result.stderr
 
 
 @pytest.mark.parametrize("args, option", [
@@ -263,7 +263,7 @@ def test_rule_update_options_exclusives(runner, mock_api, args, option):
     result = runner.invoke(app, ["monitor", "alert", "rule", "update", RULE_ID, "-w", WS_ID,
                                  *args])
     assert result.exit_code == 2
-    assert "pas les deux" in result.stderr and option in result.stderr
+    assert "not both" in result.stderr and option in result.stderr
     assert not route.called
 
 
@@ -307,7 +307,7 @@ def test_rule_delete(runner, mock_api):
                                  "--yes"])
     assert result.exit_code == 0, result.stdout
     assert route.called
-    assert "Règle supprimée" in result.stdout
+    assert "Rule deleted" in result.stdout
 
 
 def test_rule_delete_annule(runner, mock_api):
@@ -362,7 +362,7 @@ def test_ag_create_affiche_le_secret_une_fois(runner, mock_api):
     }
     # Le secret paraît une seule fois, dans le bloc d'avertissement, pas dans la table.
     assert result.stdout.count(SECRET) == 1
-    assert "ne sera plus jamais affiché" in " ".join(result.stdout.split())
+    assert "will never be shown again" in " ".join(result.stdout.split())
     assert f"\n{SECRET}\n" in result.stdout
 
 
@@ -374,7 +374,7 @@ def test_ag_create_json_porte_le_secret_et_avertit(runner, mock_api, monkeypatch
                                  "--name", "a", "--email", "ops@exemple.fr"])
     assert result.exit_code == 0, result.stdout
     assert json.loads(result.stdout)["signing_secret"] == SECRET
-    assert "une seule fois" in result.stderr
+    assert "only once" in result.stderr
 
 
 def test_ag_create_sans_recepteur(runner, mock_api):
@@ -382,7 +382,7 @@ def test_ag_create_sans_recepteur(runner, mock_api):
     result = runner.invoke(app, ["monitor", "alert", "action-group", "create", "-w", WS_ID,
                                  "--name", "a"])
     assert result.exit_code == 2
-    assert "Au moins un récepteur" in result.stderr
+    assert "At least one receiver" in result.stderr
     assert not route.called
 
 
@@ -392,7 +392,7 @@ def test_ag_create_quota(runner, mock_api):
     result = runner.invoke(app, ["monitor", "alert", "action-group", "create", "-w", WS_ID,
                                  "--name", "a", "--email", "ops@exemple.fr"])
     assert result.exit_code == 1
-    assert "20 groupes d'actions" in result.stdout
+    assert "20 action groups" in result.stdout
 
 
 def test_ag_update_remplace_les_recepteurs(runner, mock_api):
@@ -404,7 +404,7 @@ def test_ag_update_remplace_les_recepteurs(runner, mock_api):
     assert result.exit_code == 0, result.stdout
     assert _body(route) == {"name": "n", "receivers": [
         {"type": "teams", "url": "https://x.logic.azure.com/w"}]}
-    assert "Récepteurs remplacés : 1" in result.stdout
+    assert "Receivers replaced: 1" in result.stdout
 
 
 def test_ag_update_nom_seul_ne_touche_pas_les_recepteurs(runner, mock_api):
@@ -428,7 +428,7 @@ def test_ag_delete_en_usage(runner, mock_api):
     result = runner.invoke(app, ["monitor", "alert", "action-group", "delete", AG_ID,
                                  "-w", WS_ID, "-y"])
     assert result.exit_code == 1
-    assert "utilisé par au moins une règle" in result.stdout
+    assert "used by at least one rule" in result.stdout
 
 
 def test_ag_delete(runner, mock_api):
@@ -448,7 +448,7 @@ def test_ag_rotate_secret(runner, mock_api):
     assert result.exit_code == 0, result.stdout
     assert route.called
     assert result.stdout.count(SECRET) == 1
-    assert "ne sera plus jamais affiché" in " ".join(result.stdout.split())
+    assert "will never be shown again" in " ".join(result.stdout.split())
     assert f"\n{SECRET}\n" in result.stdout
 
 
@@ -469,7 +469,7 @@ def test_ag_test(runner, mock_api):
     assert route.called
     assert EVENT_ID in result.stdout
     # 202 = mise en file, pas un envoi constaté (revue #2269, nit 5).
-    assert "demandée" in result.stdout and "envoyée" not in result.stdout
+    assert "requested" in result.stdout and "sent" not in result.stdout
 
 
 # ---------------------------------------------------------------------------
@@ -506,7 +506,8 @@ def test_history_filtres_et_page_suivante(runner, mock_api):
     assert params["limit"] == "10"
     assert params["before"] == "2026-12-09T11:00:00Z"
     assert "partial" in result.stdout
-    assert "adresse non globale" in result.stdout
+    # La cellule des envois peut tenir sur deux lignes du tableau.
+    assert "adresse non globale" in " ".join(result.stdout.replace("│", " ").split())
     assert "--before 2026-12-09T09:00:00Z" in result.stdout
 
 
@@ -522,7 +523,7 @@ def test_history_notifications_regroupees(runner, mock_api, monkeypatch):
         200, json={"items": [regroupe, seul], "next_before": None}))
     result = runner.invoke(app, ["monitor", "alert", "history", "-w", WS_ID])
     assert result.exit_code == 0, result.stdout
-    assert "Notifications" in result.stdout and "Dernière" in result.stdout
+    assert "Notifications" in result.stdout and "Last" in result.stdout
     assert "×42" in result.stdout and "≤ 25" in result.stdout
     assert "2026-12-09T10:59:00Z" in result.stdout
     # Événement ordinaire (ou API antérieure sans le champ) : ×1, compte exact.

@@ -19,8 +19,8 @@ SOURCES = f"{WS}/sources"
 NOUVEAUX_TYPES = ("bastion", "vpn_gateway", "registry", "load_balancer", "application_gateway")
 LIBELLES = {
     "vm": "VM", "vm_scale_set": "VM Scale Set", "container": "Container",
-    "container_scale_set": "Container Scale Set", "database": "Base de données",
-    "bastion": "Bastion", "vpn_gateway": "Passerelle VPN", "registry": "Registry",
+    "container_scale_set": "Container Scale Set", "database": "Database",
+    "bastion": "Bastion", "vpn_gateway": "VPN gateway", "registry": "Registry",
     "load_balancer": "Load balancer", "application_gateway": "Application Gateway",
 }
 _N = iter(range(1, 10_000))
@@ -84,14 +84,14 @@ def test_list_tous_les_types_avec_libelles(runner, mock_api):
     for t, libelle in LIBELLES.items():
         assert f"r-{t}" in r.output
         assert libelle in r.output
-    assert "Ressources connectables (10)" in r.output
+    assert "Connectable resources (10)" in r.output
     assert "LXC" not in r.output.upper()
 
 
 @pytest.mark.parametrize("type_,logs", [
-    ("registry", "inclus"), ("vpn_gateway", "inclus"), ("bastion", "inclus"),
-    ("load_balancer", "—"), ("application_gateway", "—"), ("database", "—"),
-    ("vm", "coupés"),
+    ("registry", "included"), ("vpn_gateway", "included"), ("bastion", "included"),
+    ("load_balancer", "-"), ("application_gateway", "-"), ("database", "-"),
+    ("vm", "off"),
 ])
 def test_list_colonne_logs_par_type(runner, mock_api, type_, logs):
     mock_api.get(SOURCES).mock(return_value=httpx.Response(
@@ -99,7 +99,7 @@ def test_list_colonne_logs_par_type(runner, mock_api, type_, logs):
     r = _src(runner, "list", "--connected")
     assert r.exit_code == 0, r.output
     ligne = next(line for line in r.output.splitlines() if " x " in line)
-    assert "connectée" in ligne
+    assert "connected" in ligne
     assert logs in ligne
 
 
@@ -124,7 +124,7 @@ def test_list_type_inconnu_refuse_sur_stderr(runner, mock_api, monkeypatch):
     r = _src(runner, "list", "--type", "nat_gateway")
     assert r.exit_code == 2
     assert r.stdout == ""  # rien sur stdout : `-o json` reste lisible
-    assert "--type inconnu" in " ".join(r.stderr.split())
+    assert "Unknown --type" in " ".join(r.stderr.split())
     assert "nouveau_type" in r.stderr  # type rendu par l'API, inconnu de la CLI
 
 
@@ -170,12 +170,12 @@ def test_list_raisons_et_etats(runner, mock_api):
     r = _src(runner, "list")
     sortie = _plat(r)
     assert r.exit_code == 0, r.output
-    assert "autre région (PAR)" in sortie
-    assert "en création ou en erreur" in sortie
-    assert "connectée à un autre espace" in sortie
-    assert "aucune collecte depuis 5 min" in sortie
+    assert "other region (PAR)" in sortie
+    assert "being created or in error" in sortie
+    assert "connected to another Monitor workspace" in sortie
+    assert "no collection for 5 min" in sortie
     ligne = next(line for line in r.output.splitlines() if "cassé" in line)
-    assert "erreur" in ligne and "connectée" not in ligne
+    assert "error" in ligne and "connected" not in ligne
 
 
 def test_list_refus_403_dit_par_l_api(runner, mock_api):
@@ -199,7 +199,7 @@ def test_connect_nouveaux_types(runner, mock_api, type_):
     r = _src(runner, "connect", "res")
     assert r.exit_code == 0, r.output
     assert _body(post) == {"resources": [{"type": type_, "id": c["id"]}]}
-    assert f"Connectée : {LIBELLES[type_]} res" in _plat(r)
+    assert f"Connected: {LIBELLES[type_]} res" in _plat(r)
     # Pas d'agent de logs à proposer pour ces types.
     assert "source logs" not in r.output
 
@@ -213,7 +213,7 @@ def test_connect_plusieurs_par_nom_et_uuid_tout_ou_rien(runner, mock_api):
     assert _body(post)["resources"] == [
         {"type": "vm", "id": a["id"]}, {"type": "registry", "id": b["id"]},
         {"type": "bastion", "id": c["id"]}]
-    assert "source logs NOM --enable" in r.output  # la VM peut avoir des logs
+    assert "source logs NAME --enable" in r.output  # la VM peut avoir des logs
 
 
 def test_connect_ref_inconnue_tout_ou_rien(runner, mock_api, monkeypatch):
@@ -226,7 +226,7 @@ def test_connect_ref_inconnue_tout_ou_rien(runner, mock_api, monkeypatch):
     assert r.exit_code == 1
     assert not post.called
     assert r.stdout == ""
-    assert "Aucune ressource connectable 'absente'" in " ".join(r.stderr.split())
+    assert "No connectable resource 'absente'" in " ".join(r.stderr.split())
 
 
 def test_connect_json_rend_les_sources_creees(runner, mock_api, monkeypatch):
@@ -247,8 +247,8 @@ def test_connect_meme_nom_meme_type_exige_l_uuid(runner, mock_api):
     r = _src(runner, "connect", "web", "--type", "vm")
     assert r.exit_code == 1
     sortie = _plat(r)
-    assert "donnez l'UUID" in sortie and a["id"] in sortie and b["id"] in sortie
-    assert "précisez --type" not in sortie
+    assert "give the UUID" in sortie and a["id"] in sortie and b["id"] in sortie
+    assert "give --type" not in sortie
     assert not post.called
 
 
@@ -258,7 +258,7 @@ def test_connect_nom_ambigu_exige_type(runner, mock_api):
     post = mock_api.post(SOURCES).mock(return_value=httpx.Response(201, json=[]))
     r = _src(runner, "connect", "front")
     assert r.exit_code == 1
-    assert "précisez --type" in _plat(r)
+    assert "give --type" in _plat(r)
     assert not post.called
     r = _src(runner, "connect", "front", "--type", "lb")
     assert r.exit_code == 0, r.output
@@ -272,7 +272,7 @@ def test_connect_non_eligible_refuse_avant_tout_appel(runner, mock_api):
     post = mock_api.post(SOURCES).mock(return_value=httpx.Response(201, json=[]))
     r = _src(runner, "connect", "ok", "gw")
     assert r.exit_code == 1
-    assert "Application Gateway 'gw' non connectable : autre région (PAR)" in _plat(r)
+    assert "Application Gateway 'gw' not connectable: other region (PAR)" in _plat(r)
     assert not post.called
 
 
@@ -282,7 +282,7 @@ def test_connect_deja_connectee_ignoree(runner, mock_api):
     post = mock_api.post(SOURCES).mock(return_value=httpx.Response(201, json=[]))
     r = _src(runner, "connect", "vpn")
     assert r.exit_code == 0, r.output
-    assert "Déjà connectée à l'espace : Passerelle VPN 'vpn'" in _plat(r)
+    assert "Already connected to the workspace: VPN gateway 'vpn'" in _plat(r)
     assert not post.called
 
 
@@ -316,7 +316,7 @@ def test_disconnect_par_nom(runner, mock_api, type_):
     r = _src(runner, "disconnect", "res", "--yes")
     assert r.exit_code == 0, r.output
     assert rm.called
-    assert f"Déconnectée : {LIBELLES[type_]} 'res'" in _plat(r)
+    assert f"Disconnected: {LIBELLES[type_]} 'res'" in _plat(r)
 
 
 def test_disconnect_par_uuid_de_source_avec_confirmation(runner, mock_api):
@@ -335,19 +335,19 @@ def test_disconnect_non_connectee(runner, mock_api):
     mock_api.get(SOURCES).mock(return_value=httpx.Response(200, json=[_cand("bastion", "b")]))
     r = _src(runner, "disconnect", "b", "--yes")
     assert r.exit_code == 1
-    assert "n'est pas connectée" in _plat(r)
+    assert "is not connected" in _plat(r)
 
 
 # --- logs -------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("type_,motif", [
-    ("database", "base de données"),
-    ("registry", "journal de la registry"),
-    ("vpn_gateway", "changements de peers"),
-    ("bastion", "journal d'audit du bastion"),
-    ("load_balancer", "pas encore proposés"),
-    ("application_gateway", "pas encore proposés"),
+    ("database", "installed in a database"),
+    ("registry", "The registry log"),
+    ("vpn_gateway", "peer changes"),
+    ("bastion", "audit log of the bastion"),
+    ("load_balancer", "not offered yet"),
+    ("application_gateway", "not offered yet"),
 ])
 def test_logs_refuses_sur_un_type_sans_agent(runner, mock_api, type_, motif):
     s = _source(type_)
@@ -355,7 +355,7 @@ def test_logs_refuses_sur_un_type_sans_agent(runner, mock_api, type_, motif):
     put = mock_api.put(f"{SOURCES}/{s['id']}/logs").mock(return_value=httpx.Response(200, json=s))
     r = _src(runner, "logs", "x", "--enable", "--yes")
     assert r.exit_code == 1
-    assert "Logs par agent non proposés" in _plat(r)
+    assert "Agent logs not offered" in _plat(r)
     assert motif in _plat(r)
     assert not put.called
 
@@ -366,7 +366,7 @@ def test_logs_plateforme_fermee(runner, mock_api):
         200, json=[_cand("vm", "web", source=s, logs_available=False)]))
     r = _src(runner, "logs", "web", "--enable", "--yes")
     assert r.exit_code == 1
-    assert "pas encore disponibles" in _plat(r)
+    assert "not available yet" in _plat(r)
 
 
 def test_logs_enable_machine(runner, mock_api):
@@ -379,8 +379,8 @@ def test_logs_enable_machine(runner, mock_api):
     r = _src(runner, "logs", "pool", "--enable", input="o\n")
     assert r.exit_code == 0, r.output
     assert _body(put) == {"enabled": True}
-    assert "0.5 Go/mois, soit environ 0.25 € par mois" in _plat(r)  # estimation de l'API
-    assert "installation… (0/2)" in _plat(r)
+    assert "0.5 GB/month, about 0.25 € per month" in _plat(r)  # estimation de l'API
+    assert "installing… (0/2)" in _plat(r)
 
 
 def test_logs_enable_confirmation_refusee(runner, mock_api):
@@ -411,7 +411,7 @@ def test_logs_refus_json_rien_sur_stdout(runner, mock_api, monkeypatch):
     r = _src(runner, "logs", "db", "--enable", "--yes")
     assert r.exit_code == 1
     assert r.stdout == ""
-    assert "Logs par agent non proposés" in r.stderr
+    assert "Agent logs not offered" in r.stderr
 
 
 def test_logs_disable(runner, mock_api):
@@ -424,7 +424,7 @@ def test_logs_disable(runner, mock_api):
     r = _src(runner, "logs", "c", "--disable")
     assert r.exit_code == 0, r.output
     assert _body(put) == {"enabled": False}
-    assert "retrait…" in r.output
+    assert "removing…" in r.output
 
 
 def test_logs_disable_deja_coupes_sans_appel(runner, mock_api):
@@ -433,7 +433,7 @@ def test_logs_disable_deja_coupes_sans_appel(runner, mock_api):
     put = mock_api.put(f"{SOURCES}/{s['id']}/logs").mock(return_value=httpx.Response(200, json=s))
     r = _src(runner, "logs", "r", "--disable")
     assert r.exit_code == 0, r.output
-    assert "déjà coupés" in r.output
+    assert "already off" in r.output
     assert not put.called
 
 
@@ -459,8 +459,8 @@ def test_get_bastion(runner, mock_api):
     sortie = _plat(r)
     assert r.exit_code == 0, r.output
     assert "Bastion bas" in sortie
-    assert "read_failed : lecture impossible" in sortie
-    assert "journal d'audit du bastion" in sortie
+    assert "read_failed: lecture impossible" in sortie
+    assert "audit log of the bastion" in sortie
 
 
 # --- modèles d'alerte -------------------------------------------------------
@@ -477,14 +477,14 @@ def test_templates_libelles_et_filtre(runner, mock_api):
     mock_api.get(f"{WS}/alert-templates").mock(return_value=httpx.Response(200, json=modeles))
     r = _monitor(runner, "alert", "templates", "-w", WS_ID)
     assert r.exit_code == 0, r.output
-    for libelle in ("Load balancer", "Bastion", "Cluster CCKS", "VM"):
+    for libelle in ("Load balancer", "Bastion", "CCKS cluster", "VM"):
         assert libelle in r.output
     r = _monitor(runner, "alert", "templates", "-w", WS_ID, "--type", "lb")
     assert r.exit_code == 0, r.output
     assert "lb_members" in r.output and "vm_down" not in r.output
     r = _monitor(runner, "alert", "templates", "-w", WS_ID, "--type", "nat_gateway")
     assert r.exit_code == 2
-    assert "--type inconnu" in r.stderr
+    assert "Unknown --type" in r.stderr
     # Type connu sans modèle dans la réponse : liste vide, pas une erreur.
     r = _monitor(runner, "alert", "templates", "-w", WS_ID, "--type", "registry")
     assert r.exit_code == 0, r.output

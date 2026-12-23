@@ -52,7 +52,7 @@ def test_update_gets_revision_and_explicit_clear(kind, runner, mock_api):
     result = runner.invoke(app, args + ["--clear-l7-policy"])
     assert result.exit_code == 0, result.output
     assert json.loads(sent.calls.last.request.content) == {"l7_policy": {}, "security_revision": 7}
-    assert "enregistrée" in result.output
+    assert "Policy stored" in result.output
 
 
 def test_stale_revision_is_not_retried(policy_file, runner, mock_api):
@@ -71,7 +71,7 @@ def test_silent_drop_never_reports_success(response, policy_file, runner, mock_a
     mock_api.patch(f"/v1/app-gateways/{GW_ID}").respond(200, json=response)
     result = runner.invoke(app, ["appgw", "update", GW_ID, "--l7-policy-file", str(policy_file)])
     assert result.exit_code == 1
-    assert "mise à jour" not in result.output
+    assert "updated" not in result.output
 
 
 def test_omission_does_not_clear_or_negotiate(runner, mock_api):
@@ -111,7 +111,7 @@ def test_enabled_but_different_policy_is_not_confirmed(policy_file, runner, mock
     mock_api.patch(f"/v1/app-gateways/{GW_ID}").respond(200, json={"security_revision": 1, "l7_policy": {"enabled": True, "policies": []}})
     result = runner.invoke(app, ["appgw", "update", GW_ID, "--l7-policy-file", str(policy_file)])
     assert result.exit_code == 1
-    assert "mise à jour" not in result.output
+    assert "updated" not in result.output
 
 
 def test_canonical_network_and_defaults_are_confirmed(tmp_path, runner, mock_api):
@@ -169,7 +169,7 @@ def test_policy_errors_never_echo_server_values(kind, status, policy_file, runne
     result = runner.invoke(app, args + ["--l7-policy-file", str(policy_file)])
     assert result.exit_code == 1
     assert "DO_NOT_PRINT" not in result.output
-    assert "Erreur" in result.output
+    assert "Error" in result.output
     assert write.call_count == 1
 
 

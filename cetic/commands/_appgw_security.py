@@ -11,13 +11,14 @@ from rich import print as rprint
 
 from cetic import client
 from cetic._auth_hint import NON_AUTHENTIFIE
+from cetic.i18n import tr
 
 LIMIT = 65536
 FIELDS = frozenset({"l4_policy", "l7_policy", "client_ip_policy"})
 
 
 def _fail(message: str) -> NoReturn:
-    rprint(f"[red]Erreur : {message}[/red]")
+    rprint("[red]" + tr("Error: {message}").format(message=message) + "[/red]")
     raise typer.Exit(1)
 
 
@@ -54,7 +55,8 @@ def read_policy(path: Path) -> dict[str, Any]:
         json.dumps(value, ensure_ascii=False).encode("utf-8")
         return value
     except (OSError, UnicodeError, ValueError, TypeError, RecursionError):
-        _fail("Politique illisible : objet JSON UTF-8 strict de 64 Kio maximum requis, sans clé dupliquée.")
+        _fail(tr("Unreadable policy: a strict UTF-8 JSON object of at most 64 KiB is required, "
+                 "without duplicate keys."))
 
 
 def policy_payload(**options) -> dict[str, dict]:
@@ -62,7 +64,7 @@ def policy_payload(**options) -> dict[str, dict]:
     result = {}
     for field, (file, clear) in options.items():
         if file is not None and clear:
-            _fail("Le fichier de politique et sa suppression explicite sont incompatibles.")
+            _fail(tr("The policy file and its explicit removal cannot be combined."))
         if file is not None:
             result[field] = read_policy(file)
         elif clear:
@@ -76,14 +78,15 @@ def prepare_policy_write(body: dict, gateway_id: str | None = None, *, updating:
     capability = client.get("/v1/platform/capabilities")
     versions = capability.get("appgw_security_policy_versions", []) if isinstance(capability, dict) else []
     if not isinstance(versions, list) or not any(type(version) is int and version == 1 for version in versions):
-        _fail("Cette installation ne prend pas en charge la version 1 des politiques d’accès.")
+        _fail(tr("This installation does not support version 1 of the access policies."))
     if capability.get("appgw_security_policies_enabled") is False and any(body[field] for field in FIELDS.intersection(body)):
-        _fail("Les nouvelles politiques sont désactivées sur cette installation ; leur suppression reste disponible.")
+        _fail(tr("New policies are disabled on this installation; removing them is still "
+                 "available."))
     if updating:
         gateway = client.get(f"/v1/app-gateways/{gateway_id}")
         revision = gateway.get("access_policy_generation") if isinstance(gateway, dict) else None
         if type(revision) is not int or revision < 0:
-            _fail("La révision de sécurité n’est pas disponible ; aucune modification envoyée.")
+            _fail(tr("The security revision is not available; no change was sent."))
         body["security_revision"] = revision
 
 
@@ -125,27 +128,32 @@ def verify_policy_response(body: dict, response: object) -> None:
         return
     if (not isinstance(response, dict) or type(response.get("security_revision")) is not int
             or any(not isinstance(response.get(field), dict) for field in fields)):
-        _fail("La réponse ne confirme pas les politiques enregistrées. Relisez la passerelle avant de réessayer.")
+        _fail(tr("The response does not confirm the stored policies. Read the gateway again "
+                 "before retrying."))
     for field in fields:
         try:
             requested = json.dumps(_normalized_policy(body[field]), sort_keys=True)
             received = json.dumps(_normalized_policy(response[field]), sort_keys=True)
         except (TypeError, ValueError):
-            _fail("La réponse contient une politique invalide ; relisez la passerelle.")
+            _fail(tr("The response contains an invalid policy; read the gateway again."))
         if requested != received:
-            _fail("La réponse ne confirme pas la politique demandée. Relisez la passerelle avant de réessayer.")
-    rprint("Politique enregistrée ; son application est suivie dans l’état de sécurité de la passerelle.")
+            _fail(tr("The response does not confirm the requested policy. Read the gateway "
+                     "again before retrying."))
+    rprint(tr("Policy stored; its enforcement is tracked in the security state of the gateway."))
 
 
 def policy_bail(error: client.APIError) -> typer.Exit:
     """Policy failures never echo server details that may contain header values."""
     messages = {
         401: NON_AUTHENTIFIE,
-        403: "Accès refusé — droits insuffisants pour cette opération.",
-        404: "Ressource introuvable.",
-        409: "La configuration de sécurité a changé ou n’est pas disponible. Relisez la passerelle et vérifiez vos modifications avant de réessayer manuellement.",
-        422: "Politique refusée : vérifiez ses critères, ses limites et sa compatibilité avec les certificats et le cache.",
+        403: tr("Access denied: insufficient permissions for this operation."),
+        404: tr("Resource not found."),
+        409: tr("The security configuration changed or is not available. Read the gateway "
+                 "again and check your changes before retrying manually."),
+        422: tr("Policy rejected: check its criteria, its limits and its compatibility with "
+                 "the certificates and the cache."),
     }
-    message = messages.get(error.status_code, "La demande de politique a échoué. Relisez la passerelle avant de réessayer.")
-    rprint(f"[red]Erreur : {message}[/red]")
+    message = messages.get(error.status_code, tr(
+        "The policy request failed. Read the gateway again before retrying."))
+    rprint("[red]" + tr("Error: {message}").format(message=message) + "[/red]")
     return typer.Exit(1)

@@ -62,7 +62,7 @@ def test_create_privee_par_nom_de_vpc(runner, mock_api, scope):
     assert r.exit_code == 0, r.output
     assert _body(route) == {"name": "base", "kind": "tcp", "target": "10.0.1.12:5432",
                             "interval_seconds": 300, "scope": "private", "vpc_id": VPC_ID}
-    assert "en attente" in r.output and "cours de création" in r.output
+    assert "pending" in r.output and "being created" in r.output
 
 
 @pytest.mark.parametrize("args", [
@@ -91,7 +91,7 @@ def test_message_de_l_api_tel_quel(runner, mock_api, code, detail, message):
     r = _run(runner, "create", "-n", "x", "-t", "10.9.9.9:80", "-k", "tcp", "--vpc", VPC_ID)
     assert r.exit_code == 1
     assert isinstance(r.exception, SystemExit)  # sortie voulue, pas un plantage
-    assert f"Erreur : {message}" in " ".join(r.output.split())
+    assert f"Error: {message}" in " ".join(r.output.split())
 
 
 def test_list_publiques_seules_sans_colonnes_de_vpc(runner, mock_api):
@@ -100,27 +100,27 @@ def test_list_publiques_seules_sans_colonnes_de_vpc(runner, mock_api):
     mock_api.get(BASE).mock(return_value=httpx.Response(200, json=[p]))
     r = _run(runner, "list")
     assert r.exit_code == 0, r.output
-    assert "publique" in r.output and "Testeur" not in r.output
+    assert "public" in r.output and "Tester" not in r.output
 
 
 def test_list_mixte(runner, mock_api):
     mock_api.get(BASE).mock(return_value=httpx.Response(200, json=[_probe(), _privee()]))
     r = _run(runner, "list")
-    assert "privée" in r.output and "10.0.1.250" in r.output and "Testeur" in r.output
+    assert "private" in r.output and "10.0.1.250" in r.output and "Tester" in r.output
 
 
 @pytest.mark.parametrize(("champs", "etat"), [
-    ({"enabled": False}, "en pause"), ({"last_ok": None}, "en attente"), ({}, "en ligne"),
-    ({"last_ok": False, "last_error": "outside_vpc"}, "hors ligne (adresse hors du VPC)"),
-    ({"last_ok": None, "last_error": "tester_unavailable"}, "inconnu"),
-    ({"last_ok": False, "last_error": "code_futur"}, "hors ligne (code_futur)"),
+    ({"enabled": False}, "paused"), ({"last_ok": None}, "pending"), ({}, "online"),
+    ({"last_ok": False, "last_error": "outside_vpc"}, "offline (address outside the VPC)"),
+    ({"last_ok": None, "last_error": "tester_unavailable"}, "unknown"),
+    ({"last_ok": False, "last_error": "code_futur"}, "offline (code_futur)"),
 ])
 def test_etats(runner, mock_api, champs, etat):
     mock_api.get(BASE).mock(return_value=httpx.Response(200, json=[_privee(**champs)]))
     r = _run(runner, "get", "base")
     assert r.exit_code == 0, r.output
     assert etat in r.output
-    assert "Autorisez ces adresses" in r.output
+    assert "Allow these addresses" in r.output
 
 
 def test_get_json_brut(runner, mock_api, monkeypatch):
@@ -163,7 +163,7 @@ def test_delete_demande_confirmation(runner, mock_api, reponse, code, supprimee)
     route = mock_api.delete(f"{BASE}/{PROBE_ID}").mock(return_value=httpx.Response(204))
     r = runner.invoke(app, ["monitor", "probe", "delete", PROBE_ID, "-w", WS_ID], input=reponse)
     assert r.exit_code == code
-    assert "Ne plus surveiller" in r.output
+    assert "Stop monitoring" in r.output
     assert route.called is supprimee
     assert ("✓" in r.output) is supprimee
 
@@ -191,7 +191,7 @@ def test_update_envoie_chaque_option(runner, mock_api, args, corps):
     r = _run(runner, "update", PROBE_ID, *args)
     assert r.exit_code == 0, r.output
     assert _body(route) == corps
-    assert "modifiée" in r.output
+    assert "modified" in r.output
 
 
 def test_update_refuse_par_l_api(runner, mock_api):
@@ -217,8 +217,8 @@ def test_json_toujours_valide(runner, mock_api, monkeypatch):
 
 
 @pytest.mark.parametrize(("vpcs", "message"), [
-    ([], "Aucune ressource nommée 'prod'"),
-    ([{"id": VPC_ID, "name": "prod"}, {"id": PROBE_ID, "name": "prod"}], "Plusieurs ressources"),
+    ([], "No resource named 'prod'"),
+    ([{"id": VPC_ID, "name": "prod"}, {"id": PROBE_ID, "name": "prod"}], "Several resources"),
 ])
 def test_vpc_absent_ou_ambigu_ne_cree_rien(runner, mock_api, vpcs, message):
     mock_api.get("/v1/vpcs").mock(return_value=httpx.Response(200, json=vpcs))
@@ -241,7 +241,7 @@ def test_402_affiche_le_lien(runner, mock_api, url):
 
 @pytest.mark.parametrize(("code", "corps", "attendu"), [
     (401, {"detail": "Token invalide"}, "cetic auth login"),
-    (502, {"detail": "<html>trace interne</html>"}, "Erreur serveur (502)"),
+    (502, {"detail": "<html>trace interne</html>"}, "Server error (502)"),
     (503, {"detail": {"code": "x", "message": "Région indisponible."}}, "Région indisponible."),
 ])
 def test_401_et_5xx(runner, mock_api, code, corps, attendu):
@@ -253,15 +253,15 @@ def test_401_et_5xx(runner, mock_api, code, corps, attendu):
 
 
 @pytest.mark.parametrize(("statut", "phrase"), [
-    ("error", "Testeur du VPC en erreur"), ("stopped", "Testeur du VPC arrêté"),
-    ("creating", "en cours de création"), ("active", "Autorisez ces adresses")])
+    ("error", "VPC tester in error"), ("stopped", "VPC tester stopped"),
+    ("creating", "being created"), ("active", "Allow these addresses")])
 def test_phrase_du_testeur(runner, mock_api, statut, phrase):
     ips = [] if statut == "creating" else ["10.0.1.250"]
     mock_api.get(BASE).mock(return_value=httpx.Response(200, json=[
         _privee(tester_status=statut, tester_ips=ips)]))
     r = _run(runner, "get", "base")
     assert phrase in " ".join(r.output.split())
-    assert ("Autorisez ces adresses" in " ".join(r.output.split())) is (statut == "active")
+    assert ("Allow these addresses" in " ".join(r.output.split())) is (statut == "active")
 
 
 def test_nom_balise_rendu_tel_quel(runner, mock_api):
@@ -280,4 +280,4 @@ def test_nom_balise_rendu_tel_quel(runner, mock_api):
 
 def test_aide_de_create_annonce_le_prix(runner):
     r = runner.invoke(app, ["monitor", "probe", "create", "--help"])
-    assert "Chaque adresse privée est payante" in " ".join(r.output.replace("│", " ").split())
+    assert "Each private address is charged" in " ".join(r.output.replace("│", " ").split())

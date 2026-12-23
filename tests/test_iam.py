@@ -123,7 +123,7 @@ def test_roles_list_default(runner, mock_api):
     assert result.exit_code == 0, result.stdout
     assert "RegistryReader" in result.stdout
     assert "CustomRoleB" in result.stdout
-    assert "Rôles IAM (2)" in result.stdout
+    assert "IAM roles (2)" in result.stdout
 
 
 def test_roles_list_built_in_filter(runner, mock_api):
@@ -155,7 +155,7 @@ def test_roles_list_custom_filter(runner, mock_api):
 def test_roles_list_built_in_and_custom_conflict(runner, mock_api):
     result = runner.invoke(app, ["iam", "roles", "list", "--built-in", "--custom"])
     assert result.exit_code == 1
-    assert "mutuellement exclusifs" in result.stdout
+    assert "mutually exclusive" in result.stdout
 
 
 def test_roles_get_masks_policy_by_default(runner, mock_api):
@@ -167,7 +167,7 @@ def test_roles_get_masks_policy_by_default(runner, mock_api):
     )
     result = runner.invoke(app, ["iam", "roles", "get", "RegistryReader"])
     assert result.exit_code == 0, result.stdout
-    assert "masqué" in result.stdout
+    assert "hidden" in result.stdout
     assert "registry:Pull" not in result.stdout
 
 
@@ -180,13 +180,13 @@ def test_roles_get_reveal_policy(runner, mock_api):
     assert "registry:Pull" in result.stdout
 
 
-def test_roles_get_404_french(runner, mock_api):
+def test_roles_get_404_message(runner, mock_api):
     mock_api.get(f"/v1/iam/roles/{ROLE_ID}").mock(
         return_value=httpx.Response(404, json={"detail": "not found"})
     )
     result = runner.invoke(app, ["iam", "roles", "get", ROLE_ID])
     assert result.exit_code == 1
-    assert "introuvable" in result.stdout
+    assert "not found" in result.stdout
 
 
 # ---------------------------------------------------------------------------
@@ -224,7 +224,7 @@ def test_roles_create_policy_file_missing(runner, mock_api, tmp_path):
          "--policy-file", str(tmp_path / "does-not-exist.json")],
     )
     assert result.exit_code == 1
-    assert "introuvable" in result.stdout
+    assert "not found" in result.stdout
 
 
 def test_roles_create_policy_invalid_json(runner, mock_api, tmp_path):
@@ -235,7 +235,7 @@ def test_roles_create_policy_invalid_json(runner, mock_api, tmp_path):
         ["iam", "roles", "create", "--name", "X", "--policy-file", str(bad)],
     )
     assert result.exit_code == 1
-    assert "JSON invalide" in result.stdout
+    assert "Invalid JSON" in result.stdout
 
 
 def test_roles_create_policy_missing_statements(runner, mock_api, tmp_path):
@@ -264,13 +264,13 @@ def test_roles_create_policy_bad_arn(runner, mock_api, tmp_path):
         ["iam", "roles", "create", "--name", "X", "--policy-file", str(bad)],
     )
     assert result.exit_code == 1
-    assert "ARN invalide" in result.stdout
+    assert "invalid ARN" in result.stdout
 
 
 def test_roles_update_no_changes_aborts(runner, mock_api):
     result = runner.invoke(app, ["iam", "roles", "update", ROLE_ID])
     assert result.exit_code == 1
-    assert "modification" in result.stdout.lower()
+    assert "no change requested" in result.stdout.lower()
 
 
 def test_roles_update_description_only(runner, mock_api):
@@ -312,7 +312,7 @@ def test_roles_delete_with_yes(runner, mock_api):
     )
     result = runner.invoke(app, ["iam", "roles", "delete", ROLE_ID, "--yes"])
     assert result.exit_code == 0
-    assert "supprimé" in result.stdout
+    assert "deleted" in result.stdout
 
 
 def test_roles_delete_409_conflict(runner, mock_api):
@@ -321,7 +321,7 @@ def test_roles_delete_409_conflict(runner, mock_api):
     )
     result = runner.invoke(app, ["iam", "roles", "delete", ROLE_ID, "--yes"])
     assert result.exit_code == 1
-    assert "Conflit" in result.stdout
+    assert "Conflict" in result.stdout
 
 
 def test_roles_delete_built_in_403(runner, mock_api):
@@ -330,7 +330,7 @@ def test_roles_delete_built_in_403(runner, mock_api):
     )
     result = runner.invoke(app, ["iam", "roles", "delete", BUILTIN_ID, "--yes"])
     assert result.exit_code == 1
-    assert "refusé" in result.stdout.lower()
+    assert "denied" in result.stdout.lower()
 
 
 # ---------------------------------------------------------------------------
@@ -442,7 +442,7 @@ def test_roles_detach_found(runner, mock_api):
     )
     result = runner.invoke(app, ["iam", "roles", "detach", ASSIGN_ID, "--yes"])
     assert result.exit_code == 0, result.stdout
-    assert "Assignment supprimé" in result.stdout
+    assert "Assignment deleted" in result.stdout
 
 
 def test_roles_detach_not_found(runner, mock_api):
@@ -454,7 +454,7 @@ def test_roles_detach_not_found(runner, mock_api):
     )
     result = runner.invoke(app, ["iam", "roles", "detach", ASSIGN_ID, "--yes"])
     assert result.exit_code == 1
-    assert "introuvable" in result.stdout
+    assert "not found" in result.stdout
 
 
 # ---------------------------------------------------------------------------
@@ -542,7 +542,7 @@ def test_simulate_invalid_arn_rejected_locally(runner, mock_api):
          "--resource", "arn:aws:registry:rnn:UUID:foo"],  # aws au lieu de ccp
     )
     assert result.exit_code == 1
-    assert "ARN invalide" in result.stdout
+    assert "Invalid ARN" in result.stdout
 
 
 def test_simulate_explicit_principal(runner, mock_api):

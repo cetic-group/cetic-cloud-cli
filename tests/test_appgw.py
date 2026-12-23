@@ -116,7 +116,7 @@ def test_list_500_error(runner, mock_api):
     )
     result = runner.invoke(app, ["appgw", "list"])
     assert result.exit_code == 1
-    assert "Erreur serveur" in result.stdout
+    assert "Server error" in result.stdout
 
 
 def test_get_by_uuid(runner, mock_api):
@@ -147,7 +147,7 @@ def test_get_404_french(runner, mock_api):
     )
     result = runner.invoke(app, ["appgw", "get", GW_ID])
     assert result.exit_code == 1
-    assert "introuvable" in result.stdout
+    assert "not found" in result.stdout
 
 
 def test_create_happy_path(runner, mock_api):
@@ -215,7 +215,7 @@ def test_create_quota_409_french(runner, mock_api):
         ],
     )
     assert result.exit_code == 1
-    assert "Quota atteint" in result.stdout
+    assert "Quota reached" in result.stdout
 
 
 def test_delete_with_yes_flag(runner, mock_api):
@@ -224,7 +224,7 @@ def test_delete_with_yes_flag(runner, mock_api):
     )
     result = runner.invoke(app, ["appgw", "delete", GW_ID, "--yes"])
     assert result.exit_code == 0, result.stdout
-    assert "supprimée" in result.stdout
+    assert "deleted" in result.stdout
 
 
 def test_delete_aborted_when_no(runner, mock_api):
@@ -239,7 +239,7 @@ def test_delete_404(runner, mock_api):
     )
     result = runner.invoke(app, ["appgw", "delete", GW_ID, "--yes"])
     assert result.exit_code == 1
-    assert "introuvable" in result.stdout
+    assert "not found" in result.stdout
 
 
 def test_attach_ip_happy(runner, mock_api):
@@ -255,7 +255,7 @@ def test_attach_ip_happy(runner, mock_api):
     )
     assert result.exit_code == 0, result.stdout
     assert captured["body"] == {"public_ip_id": PUBLIC_IP_ID}
-    assert "Attachement" in result.stdout
+    assert "attachment requested" in result.stdout
 
 
 def test_attach_ip_404(runner, mock_api):
@@ -266,7 +266,7 @@ def test_attach_ip_404(runner, mock_api):
         app, ["appgw", "attach-ip", GW_ID, "--public-ip-id", PUBLIC_IP_ID]
     )
     assert result.exit_code == 1
-    assert "introuvable" in result.stdout
+    assert "not found" in result.stdout
 
 
 def test_detach_ip_happy(runner, mock_api):
@@ -275,7 +275,7 @@ def test_detach_ip_happy(runner, mock_api):
     )
     result = runner.invoke(app, ["appgw", "detach-ip", GW_ID])
     assert result.exit_code == 0, result.stdout
-    assert "Détachement" in result.stdout
+    assert "detachment requested" in result.stdout
 
 
 def test_detach_ip_409(runner, mock_api):
@@ -284,7 +284,7 @@ def test_detach_ip_409(runner, mock_api):
     )
     result = runner.invoke(app, ["appgw", "detach-ip", GW_ID])
     assert result.exit_code == 1
-    assert "Conflit" in result.stdout
+    assert "Conflict" in result.stdout
 
 
 def test_health_with_target_groups(runner, mock_api):
@@ -329,7 +329,7 @@ def test_health_404(runner, mock_api):
     )
     result = runner.invoke(app, ["appgw", "health", GW_ID])
     assert result.exit_code == 1
-    assert "introuvable" in result.stdout
+    assert "not found" in result.stdout
 
 
 # ---------------------------------------------------------------------------
@@ -362,7 +362,7 @@ def test_listener_add_without_acme_warns(runner, mock_api):
     assert result.exit_code == 0, result.stdout
     assert captured["body"] == {"hostname": "web-edge-abc.app.cloud.cetic-group.com"}
     assert "acme_challenge" not in captured["body"]
-    assert "aucun certificat ne sera émis" in result.stdout
+    assert "no certificate will be issued" in result.stdout
 
 
 def test_listener_add_http01(runner, mock_api):
@@ -394,7 +394,7 @@ def test_listener_add_http01(runner, mock_api):
     assert captured["body"]["acme_challenge"] == "http01"
     assert "acme_dns_provider" not in captured["body"]
     assert "acme_dns_credentials" not in captured["body"]
-    assert "émission certificat en cours" in result.stdout
+    assert "certificate issuance in progress" in result.stdout
 
 
 def test_listener_add_dns01_with_provider_and_credentials(runner, mock_api):
@@ -517,7 +517,7 @@ def test_listener_add_422_error(runner, mock_api):
         ],
     )
     assert result.exit_code == 1
-    assert "invalides" in result.stdout or "Paramètres" in result.stdout
+    assert "Invalid parameters" in result.stdout
 
 
 def test_listener_list(runner, mock_api):
@@ -569,7 +569,7 @@ def test_listener_delete_with_yes(runner, mock_api):
         ],
     )
     assert result.exit_code == 0, result.stdout
-    assert "supprimé" in result.stdout
+    assert "deleted" in result.stdout
 
 
 def test_listener_delete_404(runner, mock_api):
@@ -585,7 +585,7 @@ def test_listener_delete_404(runner, mock_api):
         ],
     )
     assert result.exit_code == 1
-    assert "introuvable" in result.stdout
+    assert "not found" in result.stdout
 
 
 def test_listener_renew_cert(runner, mock_api):
@@ -600,7 +600,7 @@ def test_listener_renew_cert(runner, mock_api):
         ],
     )
     assert result.exit_code == 0, result.stdout
-    assert "Renouvellement" in result.stdout
+    assert "renewal triggered" in result.stdout
 
 
 def test_listener_renew_cert_404(runner, mock_api):
@@ -615,7 +615,7 @@ def test_listener_renew_cert_404(runner, mock_api):
         ],
     )
     assert result.exit_code == 1
-    assert "introuvable" in result.stdout
+    assert "not found" in result.stdout
 
 
 # ---------------------------------------------------------------------------
@@ -671,7 +671,7 @@ def test_tg_create_422(runner, mock_api):
         ["appgw", "tg", "create", GW_ID, "--name", "dup"],
     )
     assert result.exit_code == 1
-    assert "invalides" in result.stdout or "Paramètres" in result.stdout
+    assert "Invalid parameters" in result.stdout
 
 
 def test_tg_list(runner, mock_api):
@@ -703,7 +703,7 @@ def test_tg_delete_with_yes(runner, mock_api):
         ["appgw", "tg", "delete", GW_ID, "--tg-id", TG_ID, "--yes"],
     )
     assert result.exit_code == 0, result.stdout
-    assert "supprimé" in result.stdout
+    assert "deleted" in result.stdout
 
 
 def test_tg_delete_409_used_by_route(runner, mock_api):
@@ -717,7 +717,7 @@ def test_tg_delete_409_used_by_route(runner, mock_api):
         ["appgw", "tg", "delete", GW_ID, "--tg-id", TG_ID, "--yes"],
     )
     assert result.exit_code == 1
-    assert "Conflit" in result.stdout
+    assert "Conflict" in result.stdout
 
 
 # ---------------------------------------------------------------------------
@@ -814,7 +814,7 @@ def test_tg_member_add_no_target_fails(runner, mock_api):
         ],
     )
     assert result.exit_code == 1
-    assert "exactement un" in result.stdout
+    assert "exactly one" in result.stdout
 
 
 def test_tg_member_add_two_targets_fails(runner, mock_api):
@@ -829,7 +829,7 @@ def test_tg_member_add_two_targets_fails(runner, mock_api):
         ],
     )
     assert result.exit_code == 1
-    assert "exactement un" in result.stdout
+    assert "exactly one" in result.stdout
 
 
 def test_tg_member_add_invalid_port(runner, mock_api):
@@ -858,7 +858,7 @@ def test_tg_member_add_invalid_weight(runner, mock_api):
         ],
     )
     assert result.exit_code == 1
-    assert "poids" in result.stdout.lower()
+    assert "weight" in result.stdout.lower()
 
 
 def test_tg_member_remove_with_yes(runner, mock_api):
@@ -875,7 +875,7 @@ def test_tg_member_remove_with_yes(runner, mock_api):
         ],
     )
     assert result.exit_code == 0, result.stdout
-    assert "retiré" in result.stdout
+    assert "removed" in result.stdout
 
 
 def test_tg_member_remove_404(runner, mock_api):
@@ -892,7 +892,7 @@ def test_tg_member_remove_404(runner, mock_api):
         ],
     )
     assert result.exit_code == 1
-    assert "introuvable" in result.stdout
+    assert "not found" in result.stdout
 
 
 # ---------------------------------------------------------------------------
@@ -982,7 +982,7 @@ def test_route_create_invalid_waf_preset(runner, mock_api):
         ],
     )
     assert result.exit_code == 1
-    assert "Preset WAF invalide" in result.stdout
+    assert "Invalid WAF preset" in result.stdout
 
 
 def test_route_create_422(runner, mock_api):
@@ -1000,7 +1000,7 @@ def test_route_create_422(runner, mock_api):
         ],
     )
     assert result.exit_code == 1
-    assert "invalides" in result.stdout or "Paramètres" in result.stdout
+    assert "Invalid parameters" in result.stdout
 
 
 def test_route_list_sorted_by_priority(runner, mock_api):
@@ -1059,7 +1059,7 @@ def test_route_delete_with_yes(runner, mock_api):
         ],
     )
     assert result.exit_code == 0, result.stdout
-    assert "supprimée" in result.stdout
+    assert "deleted" in result.stdout
 
 
 def test_route_delete_404(runner, mock_api):
@@ -1075,7 +1075,7 @@ def test_route_delete_404(runner, mock_api):
         ],
     )
     assert result.exit_code == 1
-    assert "introuvable" in result.stdout
+    assert "not found" in result.stdout
 
 
 # ---------------------------------------------------------------------------
@@ -1153,7 +1153,7 @@ def test_tg_update_no_fields_fails(runner, mock_api):
         ["appgw", "tg", "update", GW_ID, "--tg-id", TG_ID],
     )
     assert result.exit_code == 1
-    assert "aucun champ" in result.stdout.lower()
+    assert "nothing to change" in result.stdout.lower()
 
 
 def test_tg_update_invalid_algorithm_fails(runner, mock_api):
@@ -1166,7 +1166,7 @@ def test_tg_update_invalid_algorithm_fails(runner, mock_api):
         ],
     )
     assert result.exit_code == 1
-    assert "Algorithme invalide" in result.stdout
+    assert "Invalid algorithm" in result.stdout
 
 
 # ---------------------------------------------------------------------------
@@ -1210,7 +1210,7 @@ def test_listener_get_not_found(runner, mock_api):
         ["appgw", "listener", "get", GW_ID, "--listener-id", LISTENER_ID],
     )
     assert result.exit_code == 1
-    assert "aucun listener" in result.stdout.lower()
+    assert "no listener" in result.stdout.lower()
 
 
 # ---------------------------------------------------------------------------
@@ -1299,7 +1299,7 @@ def test_route_create_basic_auth_duplicate_user(runner, mock_api):
         ],
     )
     assert result.exit_code == 1
-    assert "dupliqué" in result.stdout.lower() or "duplique" in result.stdout.lower()
+    assert "duplicated" in result.stdout.lower()
 
 
 # ---------------------------------------------------------------------------
@@ -1327,7 +1327,7 @@ def test_route_get_masks_basic_auth_when_configured(runner, mock_api):
         ["appgw", "route", "get", GW_ID, "--route-id", ROUTE_ID],
     )
     assert result.exit_code == 0, result.stdout
-    assert "configuré" in result.stdout
+    assert "configured" in result.stdout
     # Le secret_ref brut ne doit pas être affiché.
     assert "secret/appgw/admin" not in result.stdout
 
@@ -1352,7 +1352,7 @@ def test_route_get_basic_auth_disabled(runner, mock_api):
         ["appgw", "route", "get", GW_ID, "--route-id", ROUTE_ID],
     )
     assert result.exit_code == 0, result.stdout
-    assert "désactivé" in result.stdout
+    assert "disabled" in result.stdout
 
 
 def test_route_get_not_found(runner, mock_api):
@@ -1364,7 +1364,7 @@ def test_route_get_not_found(runner, mock_api):
         ["appgw", "route", "get", GW_ID, "--route-id", ROUTE_ID],
     )
     assert result.exit_code == 1
-    assert "aucune route" in result.stdout.lower()
+    assert "no route" in result.stdout.lower()
 
 
 def test_route_update_priority_only(runner, mock_api):
@@ -1558,9 +1558,9 @@ def test_route_list_shows_strip_prefix(runner, mock_api):
     )
     result = runner.invoke(app, ["appgw", "route", "list", GW_ID])
     assert result.exit_code == 0, result.stdout
-    # The Strip prefix column should show "oui" when strip_prefix=True.
+    # The Strip prefix column should show "yes" when strip_prefix=True.
     assert "Strip prefix" in result.stdout
-    assert "oui" in result.stdout
+    assert "yes" in result.stdout
 
 
 def test_route_update_basic_auth_conflicting_flags(runner, mock_api):
@@ -1574,7 +1574,7 @@ def test_route_update_basic_auth_conflicting_flags(runner, mock_api):
         ],
     )
     assert result.exit_code == 1
-    assert "incompatibles" in result.stdout
+    assert "incompatible" in result.stdout
 
 
 def test_route_update_no_fields_fails(runner, mock_api):
@@ -1583,7 +1583,7 @@ def test_route_update_no_fields_fails(runner, mock_api):
         ["appgw", "route", "update", GW_ID, "--route-id", ROUTE_ID],
     )
     assert result.exit_code == 1
-    assert "aucun champ" in result.stdout.lower()
+    assert "nothing to change" in result.stdout.lower()
 
 
 # ---------------------------------------------------------------------------
@@ -1611,7 +1611,7 @@ def test_acme_providers_forme_de_l_api(runner, mock_api):
     assert "cloudflare" in result.stdout
     assert "AWS Route53" in result.stdout
     assert "aws_access_key_id" in result.stdout
-    assert "Providers DNS-01 disponibles (2)" in result.stdout
+    assert "Available DNS-01 providers (2)" in result.stdout
 
 
 def test_acme_providers_500(runner, mock_api):
@@ -1620,7 +1620,7 @@ def test_acme_providers_500(runner, mock_api):
     )
     result = runner.invoke(app, ["appgw", "acme-providers"])
     assert result.exit_code == 1
-    assert "Erreur serveur" in result.stdout
+    assert "Server error" in result.stdout
 
 
 # ---------------------------------------------------------------------------
@@ -1704,15 +1704,15 @@ def test_format_api_error_messages():
     from cetic import client as client_mod
     from cetic.commands.appgw import _format_api_error
 
-    assert "Non authentifié" in _format_api_error(client_mod.APIError(401, "x"))
-    assert "Accès refusé" in _format_api_error(client_mod.APIError(403, "x"))
-    assert "introuvable" in _format_api_error(client_mod.APIError(404, "x"))
-    assert "Quota atteint" in _format_api_error(
+    assert "Not authenticated" in _format_api_error(client_mod.APIError(401, "x"))
+    assert "Access denied" in _format_api_error(client_mod.APIError(403, "x"))
+    assert "not found" in _format_api_error(client_mod.APIError(404, "x"))
+    assert "Quota reached" in _format_api_error(
         client_mod.APIError(409, "max_app_gateways=2 reached")
     )
-    assert "Conflit" in _format_api_error(client_mod.APIError(409, "duplicate name"))
-    assert "Paramètres invalides" in _format_api_error(client_mod.APIError(422, "x"))
-    assert "Erreur serveur" in _format_api_error(client_mod.APIError(503, "x"))
+    assert "Conflict" in _format_api_error(client_mod.APIError(409, "duplicate name"))
+    assert "Invalid parameters" in _format_api_error(client_mod.APIError(422, "x"))
+    assert "Server error" in _format_api_error(client_mod.APIError(503, "x"))
 
 
 def test_status_color_helper():

@@ -60,9 +60,9 @@ def test_update_os_sends_patch_and_lists_pinned_pools(runner, mock_api):
     err = _flat(result.stderr)
     assert "Ubuntu → Flatcar" in err
     # Seuls les pools qui héritaient sont fixés sur l'ancien OS.
-    assert "Pools fixés sur Ubuntu (ils en héritaient) : default, batch." in err
+    assert "Pools pinned to Ubuntu (they inherited it): default, batch." in err
     assert "gpu" not in err
-    assert "OS par défaut des nouveaux pools : Flatcar" in _flat(result.stdout)
+    assert "Default OS of new pools: Flatcar" in _flat(result.stdout)
 
 
 def test_update_os_no_inheriting_pool(runner, mock_api):
@@ -71,14 +71,14 @@ def test_update_os_no_inheriting_pool(runner, mock_api):
     _capture_patch(mock_api)
     result = runner.invoke(app, ["k8s", "update", CID, "--os", "rocky10", "-y"])
     assert result.exit_code == 0, result.output
-    assert "Les pools existants gardent leur OS" in _flat(result.stderr)
+    assert "The existing pools keep their OS" in _flat(result.stderr)
 
 
 def test_update_os_same_is_noop(runner, mock_api):
     mock_api.get(BASE).mock(return_value=httpx.Response(200, json=_cluster()))
     result = runner.invoke(app, ["k8s", "update", CID, "--os", "ubuntu", "-y"])
     assert result.exit_code == 0, result.output
-    assert "rien à changer" in result.stderr
+    assert "nothing to change" in result.stderr
     assert _no_patch(mock_api)
 
 
@@ -92,14 +92,14 @@ def test_update_os_asks_confirmation(runner, mock_api):
 def test_update_without_option_does_nothing(runner, mock_api):
     result = runner.invoke(app, ["k8s", "update", CID])
     assert result.exit_code == 0
-    assert "Aucun paramètre" in result.stderr
+    assert "No parameter" in result.stderr
     assert not mock_api.calls
 
 
 @pytest.mark.parametrize(("valeur", "needle"), [
-    ("rocky9", "Rocky Linux 9 est retiré de la plateforme"),
-    ("ROCKY9", "Rocky Linux 9 est retiré de la plateforme"),
-    ("windows", "--os invalide"),
+    ("rocky9", "Rocky Linux 9 is retired from the platform"),
+    ("ROCKY9", "Rocky Linux 9 is retired from the platform"),
+    ("windows", "Invalid --os"),
 ])
 def test_update_os_refused_locally(runner, mock_api, valeur, needle):
     result = runner.invoke(app, ["k8s", "update", CID, "--os", valeur, "-y"])
@@ -126,7 +126,7 @@ def test_update_os_ignored_by_older_api_is_an_error(runner, mock_api):
     result = runner.invoke(app, ["k8s", "update", CID, "--os", "flatcar", "-y"])
     assert result.exit_code == 1, result.output
     err = _flat(result.stderr)
-    assert "n'a pas appliqué" in err and "#2155" in err
+    assert "did not apply" in err and "#2155" in err
     assert "✓" not in result.output
 
 
@@ -155,5 +155,5 @@ def test_help_mentions_default_os_and_no_rocky9(runner):
         result = runner.invoke(app, args, env={"COLUMNS": "200", "NO_COLOR": "1"})
         assert result.exit_code == 0
         out = _flat(_ANSI.sub("", result.stdout))
-        assert "nouveaux pools" in out
+        assert "new pools" in out
         assert "rocky9" not in out

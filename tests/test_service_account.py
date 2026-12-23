@@ -159,7 +159,7 @@ def test_rotate_returns_new_token(runner, mock_api, mock_keyring):
     )
     assert result.exit_code == 0, result.stdout
     assert "ccp_sa_NewToken123" in result.stdout
-    assert "désormais invalide" in result.stdout or "invalide" in result.stdout.lower()
+    assert "now invalid" in result.stdout
     # Le trousseau a été mis à jour.
     assert mock_keyring[f"cetic-service-account::{SA_ID}"] == "ccp_sa_NewToken123"
 
@@ -192,7 +192,7 @@ def test_revoke_with_yes(runner, mock_api, mock_keyring):
     )
     result = runner.invoke(app, ["service-account", "revoke", SA_ID, "--yes"])
     assert result.exit_code == 0
-    assert "supprimé" in result.stdout
+    assert "deleted" in result.stdout
     # Trousseau cleané.
     assert f"cetic-service-account::{SA_ID}" not in mock_keyring
 
@@ -203,13 +203,13 @@ def test_revoke_aborted_when_no(runner, mock_api):
     assert not any(call.request.method == "DELETE" for call in mock_api.calls)
 
 
-def test_revoke_404_french(runner, mock_api):
+def test_revoke_404_message(runner, mock_api):
     mock_api.delete(f"/v1/service-accounts/{SA_ID}").mock(
         return_value=httpx.Response(404, json={"detail": "not found"})
     )
     result = runner.invoke(app, ["service-account", "revoke", SA_ID, "--yes"])
     assert result.exit_code == 1
-    assert "introuvable" in result.stdout
+    assert "not found" in result.stdout
 
 
 # ---------------------------------------------------------------------------

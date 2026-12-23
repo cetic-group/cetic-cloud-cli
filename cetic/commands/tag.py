@@ -1,12 +1,13 @@
-"""cetic tag — gestion des tags libres sur les ressources CETIC Cloud."""
+"""cetic tag : gestion des tags libres sur les ressources CETIC Cloud."""
 
 import typer
 from rich import print as rprint
 
 from cetic import client
+from cetic.i18n import tr
 from cetic.commands._render import render_one
 
-app = typer.Typer(help="Tags libres sur les ressources CETIC Cloud")
+app = typer.Typer(help=tr("Free-form tags on CETIC Cloud resources"))
 
 # Types acceptés par `PUT /v1/tags` (`ResourceType` de l'API, 13 types).
 # La liste n'en comptait que 10, n'était utilisée nulle part et l'aide en
@@ -18,18 +19,18 @@ RESOURCE_TYPES = ["container", "container_scale_set", "vm_instance", "vm_scale_s
 
 def _type_valide(value: str) -> str:
     if value not in RESOURCE_TYPES:
-        raise typer.BadParameter(f"type inconnu « {value} ». Types : {', '.join(RESOURCE_TYPES)}.")
+        raise typer.BadParameter(tr("unknown type \"{value}\". Types: {types}.").format(
+            value=value, types=", ".join(RESOURCE_TYPES)))
     return value
 
 
-@app.command()
+@app.command(help=tr("Replace all the tags of a resource (idempotent)."))
 def set(
     resource_type: str = typer.Option(..., "--type", "-t", callback=_type_valide,
                                       help=" | ".join(RESOURCE_TYPES)),
-    resource_id: str = typer.Option(..., "--id", "-i", help="UUID de la ressource"),
-    tags: list[str] = typer.Option(..., "--tag", help="Tag (répéter pour plusieurs tags)"),
+    resource_id: str = typer.Option(..., "--id", "-i", help=tr("Resource UUID")),
+    tags: list[str] = typer.Option(..., "--tag", help=tr("Tag (repeat for several tags)")),
 ) -> None:
-    """Remplace tous les tags d'une ressource (idempotent)."""
     try:
         res = client.put("/v1/tags", json={
             "resource_type": resource_type,
@@ -37,20 +38,21 @@ def set(
             "tags": tags,
         })
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
-    rprint(f"[green]✓[/green] Tags mis à jour : {', '.join(res.get('tags', []))}")
+    rprint("[green]✓[/green] " + tr("Tags updated: {tags}").format(
+        tags=", ".join(res.get("tags", []))))
 
 
-@app.command()
+@app.command(help=tr("Delete all the tags of a resource."))
 def clear(
     resource_type: str = typer.Option(..., "--type", "-t", callback=_type_valide,
                                       help=" | ".join(RESOURCE_TYPES)),
-    resource_id: str = typer.Option(..., "--id", "-i"),
-    yes: bool = typer.Option(False, "--yes", "-y"),
+    resource_id: str = typer.Option(..., "--id", "-i", help=tr("Resource UUID")),
+    yes: bool = typer.Option(False, "--yes", "-y", help=tr("Do not ask for confirmation")),
 ) -> None:
-    """Supprime tous les tags d'une ressource."""
-    if not yes and not typer.confirm(f"Supprimer tous les tags de {resource_type}/{resource_id[:8]} ?"):
+    if not yes and not typer.confirm(tr("Delete all the tags of {resource}?").format(
+            resource=f"{resource_type}/{resource_id[:8]}")):
         raise typer.Abort()
     try:
         client.put("/v1/tags", json={
@@ -59,6 +61,6 @@ def clear(
             "tags": [],
         })
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
-    rprint("[green]✓[/green] Tags supprimés.")
+    rprint("[green]✓[/green] " + tr("Tags deleted."))

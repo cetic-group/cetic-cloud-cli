@@ -1,4 +1,4 @@
-"""cetic container — gestion des containers CETIC Cloud."""
+"""cetic container : gestion des containers CETIC Cloud."""
 
 from pathlib import Path
 
@@ -6,6 +6,7 @@ import typer
 from rich import print as rprint
 
 from cetic import client
+from cetic.i18n import tr
 from cetic.commands._catalog import (
     render_compute_plans,
     render_custom_templates,
@@ -14,18 +15,17 @@ from cetic.commands._catalog import (
 from cetic.commands._compute import apply_compute_access_options
 from cetic.commands._render import render_list, render_one
 
-app = typer.Typer(help="Containers (CT) CETIC Cloud")
+app = typer.Typer(help=tr("CETIC Cloud containers (CT)"))
 
 
-@app.command(name="list")
+@app.command(name="list", help=tr("List the containers."))
 def list_containers(
-    region: str | None = typer.Option(None, "--region", "-r", help="Filtrer par région"),
+    region: str | None = typer.Option(None, "--region", "-r", help=tr("Filter by region")),
 ) -> None:
-    """Liste les containers."""
     try:
         items = client.get("/v1/containers", params={"region": region} if region else None)
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
 
     rows = [
@@ -34,76 +34,74 @@ def list_containers(
             "name": c["name"],
             "region": c["region"],
             "plan": c["plan"],
-            "disk_gb": c.get("disk_gb") if c.get("disk_gb") is not None else "—",
+            "disk_gb": c.get("disk_gb") if c.get("disk_gb") is not None else "-",
             "status": c["status"],
-            "ip": c.get("ip_address") or "—",
+            "ip": c.get("ip_address") or "-",
         }
         for c in items
     ]
     render_list(
         rows,
         title=f"Containers ({len(rows)})",
-        columns=[("id", "ID"), ("name", "Nom"), ("region", "Région"),
-                 ("plan", "Plan"), ("disk_gb", "Disque (Go)"), ("status", "Statut"), ("ip", "IP")],
+        columns=[("id", "ID"), ("name", tr("Name")), ("region", tr("Region")),
+                 ("plan", tr("Plan")), ("disk_gb", tr("Disk (GB)")), ("status", tr("Status")),
+                 ("ip", "IP")],
     )
 
 
-@app.command()
-def get(container_id: str = typer.Argument(..., help="UUID du container")) -> None:
-    """Affiche les détails d'un container."""
+@app.command(help=tr("Show the details of a container."))
+def get(container_id: str = typer.Argument(..., help=tr("Container UUID"))) -> None:
     try:
         c = client.get(f"/v1/containers/{container_id}")
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
     render_one(c, title=f"Container {c.get('name', container_id)}")
 
 
-@app.command()
+@app.command(help=tr(
+    "Create a container.\n\nThe root password is mandatory (CCP v1.4.0+ policy, 8 characters "
+    "min). If it is not given with `--root-password`, Typer prompts for it (masked, with "
+    "confirmation)."))
 def create(
     name: str = typer.Option(..., "--name", "-n"),
     region: str = typer.Option(..., "--region", "-r"),
     plan: str = typer.Option("nano", "--plan", "-p", help="nano|micro|small|medium|large|xlarge"),
     template: str = typer.Option("debian-12", "--template", "-t"),
-    vnet_id: str = typer.Option(..., "--vnet", help="UUID du VNet"),
+    vnet_id: str = typer.Option(..., "--vnet", help=tr("VNet UUID")),
     disk_gb: int | None = typer.Option(
         None, "--disk-gb",
-        help="Taille du disque OS (Go) ; défaut = disque du plan, extensible ensuite.",
+        help=tr("OS disk size (GB); defaults to the plan disk, can be grown later."),
     ),
-    ssh_key_ids: list[str] = typer.Option(None, "--ssh-key", help="UUID(s) des clés SSH (répéter)"),
+    ssh_key_ids: list[str] = typer.Option(None, "--ssh-key", help=tr("SSH key UUID(s) (repeat)")),
     cloud_init: Path = typer.Option(
         None, "--cloud-init",
         exists=True, file_okay=True, dir_okay=False, readable=True,
         # Un conteneur n'a pas cloud-init : l'API exécute le fichier avec bash
         # (un #cloud-config y échoue).
-        help="Script shell exécuté par bash au premier démarrage (pas de #cloud-config sur un conteneur).",
+        help=tr("Shell script run by bash at first boot (no #cloud-config on a container)."),
     ),
     bastion_access: bool = typer.Option(
         False, "--bastion-access",
-        help="Autoriser l'accès SSH via le Bastion du tenant (opt-in).",
+        help=tr("Allow SSH access through the tenant Bastion (opt-in)."),
     ),
     template_source: bool = typer.Option(
         False, "--template-source",
-        help="Créer une instance de préparation de template (visible dans « Mes templates »).",
+        help=tr("Create a template preparation instance (shown in \"My templates\")."),
     ),
     docker: bool = typer.Option(
         False, "--docker",
-        help="Requis pour exécuter Docker dans le conteneur (opt-in).",
+        help=tr("Required to run Docker in the container (opt-in)."),
     ),
     root_password: str = typer.Option(
         ..., "--root-password",
         prompt=True, hide_input=True, confirmation_prompt=True,
-        help="Mot de passe root (8 chars min). Demandé interactivement si non fourni.",
+        help=tr("Root password (8 characters min). Prompted for if not given."),
     ),
 ) -> None:
-    """Crée un container.
-
-    Le mot de passe root est obligatoire (politique CCP v1.4.0+, 8 chars min).
-    Si non fourni via `--root-password`, Typer le demande interactivement
-    (avec masquage + confirmation).
-    """
     if len(root_password) < 8:
-        rprint("[red]Erreur : le mot de passe root doit faire au moins 8 caractères.[/red]")
+        rprint("[red]" + tr("Error: the root password must be at least 8 characters long.")
+               + "[/red]")
         raise typer.Exit(1)
     body = {
         "name": name,
@@ -124,194 +122,189 @@ def create(
     try:
         c = client.post("/v1/containers", json=body)
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
-    rprint(f"[green]✓[/green] Container créé : [bold]{c['id']}[/bold]")
+    rprint("[green]✓[/green] " + tr("Container created: {id}").format(id=f"[bold]{c['id']}[/bold]"))
     render_one(c, title=c.get("name", c["id"]))
 
 
-@app.command()
+@app.command(help=tr("Delete a container."))
 def delete(
     container_id: str = typer.Argument(...),
-    yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
+    yes: bool = typer.Option(False, "--yes", "-y", help=tr("Skip confirmation")),
 ) -> None:
-    """Supprime un container."""
-    if not yes and not typer.confirm(f"Supprimer le container {container_id} ?"):
+    if not yes and not typer.confirm(
+            tr("Delete container {id}?").format(id=container_id)):
         raise typer.Abort()
     try:
         client.delete(f"/v1/containers/{container_id}")
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
-    rprint(f"[green]✓[/green] Container supprimé.")
+    rprint("[green]✓[/green] " + tr("Container deleted."))
 
 
-@app.command()
+@app.command(help=tr("Start a container."))
 def start(container_id: str = typer.Argument(...)) -> None:
-    """Démarre un container."""
     try:
         client.post(f"/v1/containers/{container_id}/actions", json={"action": "start"})
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
-    rprint("[green]✓[/green] Démarrage demandé.")
+    rprint("[green]✓[/green] " + tr("Start requested."))
 
 
-@app.command()
+@app.command(help=tr("Stop a container."))
 def stop(container_id: str = typer.Argument(...)) -> None:
-    """Stoppe un container."""
     try:
         client.post(f"/v1/containers/{container_id}/actions", json={"action": "stop"})
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
-    rprint("[green]✓[/green] Arrêt demandé.")
+    rprint("[green]✓[/green] " + tr("Stop requested."))
 
 
-@app.command()
+@app.command(help=tr("Restart a container."))
 def reboot(container_id: str = typer.Argument(...)) -> None:
-    """Redémarre un container."""
     try:
         client.post(f"/v1/containers/{container_id}/actions", json={"action": "restart"})
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
-    rprint("[green]✓[/green] Redémarrage demandé.")
+    rprint("[green]✓[/green] " + tr("Restart requested."))
 
 
-@app.command(name="resize-disk")
+@app.command(name="resize-disk", help=tr("Resize the OS disk of a container (grow only)."))
 def resize_disk(
     container_id: str = typer.Argument(...),
-    disk_gb: int = typer.Option(..., "--disk-gb", help="Nouvelle taille du disque OS (Go) — agrandissement uniquement."),
+    disk_gb: int = typer.Option(
+        ..., "--disk-gb", help=tr("New OS disk size (GB), grow only.")),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Redimensionne le disque OS d'un container (agrandissement uniquement)."""
-    if not yes and not typer.confirm(f"Redimensionner le disque OS de {container_id} à {disk_gb} Go ?"):
+    if not yes and not typer.confirm(
+            tr("Resize the OS disk of {id} to {size} GB?").format(id=container_id, size=disk_gb)):
         raise typer.Abort()
     try:
         c = client.post(f"/v1/containers/{container_id}/resize-disk", json={"disk_gb": disk_gb})
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
-    rprint(f"[green]✓[/green] Redimensionnement demandé. Nouveau statut : {c.get('status', '—')}")
+    rprint("[green]✓[/green] " + tr("Resize requested. New status: {status}").format(
+        status=c.get("status", "-")))
 
 
 # ── Catalogue (plans & templates) ─────────────────────────────────────────
 
 
-@app.command()
+@app.command(help=tr("List the available compute plans (shared by VMs and containers)."))
 def plans() -> None:
-    """Liste les plans compute disponibles (partagés VM/container)."""
-    render_compute_plans(kind="container", title="Plans container")
+    render_compute_plans(kind="container", title=tr("Container plans"))
 
 
-@app.command()
+@app.command(help=tr("List the available container (CT) templates."))
 def templates() -> None:
-    """Liste les templates container (CT) disponibles."""
     render_lxc_templates()
 
 
-@app.command(name="custom-templates")
+@app.command(name="custom-templates", help=tr(
+    "List the organization's custom container templates (reusable snapshots)."))
 def custom_templates() -> None:
-    """Liste les templates custom container de l'organisation (snapshots réutilisables)."""
     render_custom_templates(template_type="lxc")
 
 
 # ── Snapshots ─────────────────────────────────────────────────────────────
 
-snapshot_app = typer.Typer(help="Snapshots d'un container")
+snapshot_app = typer.Typer(help=tr("Snapshots of a container"))
 app.add_typer(snapshot_app, name="snapshot")
 
 
-@snapshot_app.command(name="list")
+@snapshot_app.command(name="list", help=tr("List the snapshots of a container."))
 def list_snapshots(container_id: str = typer.Argument(...)) -> None:
-    """Liste les snapshots d'un container."""
     try:
         items = client.get(f"/v1/containers/{container_id}/snapshots")
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
     rows = [{"id": s["id"], "name": s["name"], "status": s["status"],
-             "size": s.get("size_bytes") or "—", "created_at": s.get("created_at", "")[:10]}
+             "size": s.get("size_bytes") or "-", "created_at": s.get("created_at", "")[:10]}
             for s in items]
-    render_list(rows, title=f"Snapshots du container {container_id[:8]} ({len(rows)})",
-                columns=[("id", "ID"), ("name", "Nom"), ("status", "Statut"),
-                         ("size", "Taille"), ("created_at", "Créé le")])
+    render_list(rows, title=tr("Snapshots of container {id} ({count})").format(
+                    id=container_id[:8], count=len(rows)),
+                columns=[("id", "ID"), ("name", tr("Name")), ("status", tr("Status")),
+                         ("size", tr("Size")), ("created_at", tr("Created"))])
 
 
-@snapshot_app.command()
+@snapshot_app.command(help=tr("Create a snapshot of the container."))
 def create(
     container_id: str = typer.Argument(...),
     name: str = typer.Option(..., "--name", "-n"),
     description: str | None = typer.Option(None, "--desc"),
 ) -> None:
-    """Crée un snapshot du container."""
     body: dict = {"name": name}
     if description:
         body["description"] = description
     try:
         s = client.post(f"/v1/containers/{container_id}/snapshots", json=body)
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
-    rprint(f"[green]✓[/green] Snapshot créé : [bold]{s['id']}[/bold]")
+    rprint("[green]✓[/green] " + tr("Snapshot created: {id}").format(id=f"[bold]{s['id']}[/bold]"))
 
 
-@snapshot_app.command()
+@snapshot_app.command(help=tr("Delete a snapshot."))
 def delete(
     container_id: str = typer.Argument(...),
     snapshot_id: str = typer.Argument(...),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Supprime un snapshot."""
-    if not yes and not typer.confirm(f"Supprimer le snapshot {snapshot_id} ?"):
+    if not yes and not typer.confirm(tr("Delete snapshot {id}?").format(id=snapshot_id)):
         raise typer.Abort()
     try:
         client.delete(f"/v1/containers/{container_id}/snapshots/{snapshot_id}")
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
-    rprint("[green]✓[/green] Snapshot supprimé.")
+    rprint("[green]✓[/green] " + tr("Snapshot deleted."))
 
 
-@snapshot_app.command()
+@snapshot_app.command(help=tr("Restore the container from a snapshot (rollback)."))
 def restore(
     container_id: str = typer.Argument(...),
     snapshot_id: str = typer.Argument(...),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Restaure le container depuis un snapshot (rollback)."""
     if not yes and not typer.confirm(
-        f"Restaurer le container {container_id[:8]} depuis le snapshot {snapshot_id[:8]} ?"
+        tr("Restore container {id} from snapshot {snapshot}?").format(
+            id=container_id[:8], snapshot=snapshot_id[:8])
     ):
         raise typer.Abort()
     try:
         client.post(f"/v1/containers/{container_id}/snapshots/{snapshot_id}/rollback")
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
-    rprint("[green]✓[/green] Restauration en cours.")
+    rprint("[green]✓[/green] " + tr("Restore in progress."))
 
 
-@app.command()
+@app.command(help=tr("Change the live settings of a container (name, tags)."))
 def update(
-    container_id: str = typer.Argument(..., help="UUID du container"),
-    name: str | None = typer.Option(None, "--name", "-n", help="Nouveau nom"),
+    container_id: str = typer.Argument(..., help=tr("Container UUID")),
+    name: str | None = typer.Option(None, "--name", "-n", help=tr("New name")),
     tags: list[str] | None = typer.Option(
-        None, "--tag", help="Tag (répétable ; remplace l'ensemble des tags)"),
+        None, "--tag", help=tr("Tag (repeatable; replaces the whole set of tags)")),
 ) -> None:
-    """Modifie les paramètres à chaud d'un container (nom, tags)."""
     body: dict = {}
     if name is not None:
         body["name"] = name
     if tags is not None:
         body["tags"] = tags
     if not body:
-        rprint("[yellow]Rien à modifier (--name et/ou --tag).[/yellow]")
+        rprint("[yellow]" + tr("Nothing to change (--name and/or --tag).") + "[/yellow]")
         raise typer.Exit(0)
     try:
         c = client.patch(f"/v1/containers/{container_id}", json=body)
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
-    rprint(f"[green]✓[/green] Container mis à jour : [bold]{c.get('name', container_id)}[/bold]")
+    rprint("[green]✓[/green] " + tr("Container updated: {name}").format(
+        name=f"[bold]{c.get('name', container_id)}[/bold]"))

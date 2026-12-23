@@ -8,8 +8,9 @@ from rich import print as rprint
 
 from cetic import client
 from cetic.commands._render import render_list, render_one
+from cetic.i18n import tr
 
-app = typer.Typer(help="DBaaS CETIC Cloud (PostgreSQL, MariaDB, Valkey, FerretDB)")
+app = typer.Typer(help=tr("CETIC Cloud DBaaS (PostgreSQL, MariaDB, Valkey, FerretDB)"))
 pg_app = typer.Typer(help="PostgreSQL")
 my_app = typer.Typer(help="MySQL (MariaDB)")
 rd_app = typer.Typer(help="Redis (Valkey)")
@@ -24,17 +25,18 @@ def _list_engine(engine: str, region: str | None) -> None:
     try:
         items = client.get(f"/v1/db/{engine}", params={"region": region} if region else None)
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {message}").format(message=e.detail) + "[/red]")
         raise typer.Exit(1)
     rows = [
         {"id": d["id"], "name": d["name"], "region": d["region"],
-         "tier": d.get("tier", "—"), "plan": d["plan"], "status": d["status"],
-         "endpoint": d.get("endpoint_vnet_ip") or "—"}
+         "tier": d.get("tier", "-"), "plan": d["plan"], "status": d["status"],
+         "endpoint": d.get("endpoint_vnet_ip") or "-"}
         for d in items
     ]
     render_list(rows, title=f"DBaaS {engine.upper()} ({len(rows)})",
-                columns=[("id", "ID"), ("name", "Nom"), ("region", "Région"),
-                         ("tier", "Tier"), ("plan", "Plan"), ("status", "Statut"), ("endpoint", "Endpoint")])
+                columns=[("id", "ID"), ("name", tr("Name")), ("region", tr("Region")),
+                         ("tier", tr("Tier")), ("plan", tr("Plan")), ("status", tr("Status")),
+                         ("endpoint", tr("Endpoint"))])
 
 
 def _create_engine(engine: str, name: str, region: str, tier: str | None, plan: str,
@@ -43,18 +45,21 @@ def _create_engine(engine: str, name: str, region: str, tier: str | None, plan: 
                    replicas: int | None = None, tags: list[str] | None = None,
                    database: str | None = None, pgbouncer: bool = False) -> None:
     if replicas is not None and replicas not in (1, 3):
-        rprint("[red]Erreur : --replicas vaut 1 (sans redondance) ou 3 (haute disponibilité).[/red]")
+        rprint("[red]" + tr("Error: --replicas is 1 (no redundancy) or 3 (high availability).")
+               + "[/red]")
         raise typer.Exit(2)
     if tier is not None and tier not in ("dev", "prod"):
-        rprint("[red]Erreur : --tier vaut dev ou prod.[/red]")
+        rprint("[red]" + tr("Error: --tier is dev or prod.") + "[/red]")
         raise typer.Exit(2)
     if replicas is not None and tier is not None and replicas != (3 if tier == "prod" else 1):
-        rprint(f"[red]Erreur : --tier {tier} contredit --replicas {replicas} "
-               "(dev = 1 réplique, prod = 3). Utilisez --replicas seul.[/red]")
+        rprint("[red]" + tr("Error: --tier {tier} contradicts --replicas {replicas} "
+                            "(dev = 1 replica, prod = 3). Use --replicas alone.").format(
+                                tier=tier, replicas=replicas) + "[/red]")
         raise typer.Exit(2)
     effective_replicas = replicas if replicas is not None else (3 if tier == "prod" else 1)
     if pgbouncer and effective_replicas != 3:
-        rprint("[red]Erreur : PgBouncer exige la haute disponibilité (--replicas 3).[/red]")
+        rprint("[red]" + tr("Error: PgBouncer requires high availability (--replicas 3).")
+               + "[/red]")
         raise typer.Exit(2)
     body: dict[str, Any] = {"name": name, "region": region, "plan": plan,
                             "vnet_id": vnet_id, "storage_gb": storage_gb}
@@ -77,16 +82,17 @@ def _create_engine(engine: str, name: str, region: str, tier: str | None, plan: 
     try:
         d = client.post(f"/v1/db/{engine}", json=body)
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {message}").format(message=e.detail) + "[/red]")
         raise typer.Exit(1)
-    rprint(f"[green]✓[/green] Instance {engine} créée : [bold]{d['id']}[/bold]")
+    rprint("[green]✓[/green] " + tr("{engine} instance created: [bold]{id}[/bold]").format(
+        engine=engine, id=d["id"]))
 
 
 def _get_engine(engine: str, db_id: str) -> None:
     try:
         d = client.get(f"/v1/db/{engine}/{db_id}")
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {message}").format(message=e.detail) + "[/red]")
         raise typer.Exit(1)
     render_one(d, title=f"{engine.upper()} {d.get('name', db_id)}")
 
@@ -95,157 +101,160 @@ def _credentials_engine(engine: str, db_id: str) -> None:
     try:
         c = client.get(f"/v1/db/{engine}/{db_id}/credentials")
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {message}").format(message=e.detail) + "[/red]")
         raise typer.Exit(1)
-    render_one(c, title="Credentials")
+    render_one(c, title=tr("Credentials"))
 
 
 def _resize_disk_engine(engine: str, db_id: str, storage_gb: int, yes: bool) -> None:
     if not yes and not typer.confirm(
-        f"Redimensionner le stockage de l'instance {engine}/{db_id} à {storage_gb} Go ?"
+        tr("Resize the storage of instance {engine}/{id} to {size} GB?").format(
+            engine=engine, id=db_id, size=storage_gb)
     ):
         raise typer.Abort()
     try:
         d = client.post(f"/v1/db/{engine}/{db_id}/resize-disk", json={"storage_gb": storage_gb})
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {message}").format(message=e.detail) + "[/red]")
         raise typer.Exit(1)
-    rprint(f"[green]✓[/green] Redimensionnement demandé. Nouveau statut : {d.get('status', '—')}")
+    rprint("[green]✓[/green] " + tr("Resize requested. New status: {status}").format(
+        status=d.get("status", "-")))
 
 
 def _delete_engine(engine: str, db_id: str, yes: bool) -> None:
-    if not yes and not typer.confirm(f"Supprimer l'instance {engine}/{db_id} ?"):
+    if not yes and not typer.confirm(
+            tr("Delete instance {engine}/{id}?").format(engine=engine, id=db_id)):
         raise typer.Abort()
     try:
         client.delete(f"/v1/db/{engine}/{db_id}")
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {message}").format(message=e.detail) + "[/red]")
         raise typer.Exit(1)
-    rprint("[green]✓[/green] Instance supprimée.")
+    rprint("[green]✓[/green] " + tr("Instance deleted."))
 
 
 # Génère un set CRUD pour chaque engine (pg/mysql/redis/mongo) — le code est
 # parameterisé via une fermeture, ce qui économise 4× la duplication.
 def _bind_engine(typer_app: typer.Typer, engine: str) -> None:
-    @typer_app.command(name="list")
+    @typer_app.command(name="list", help=tr("List the instances."))
     def _list(region: str | None = typer.Option(None, "--region", "-r")) -> None:
-        """Liste les instances."""
         _list_engine(engine, region)
 
-    @typer_app.command(name="get")
+    @typer_app.command(name="get", help=tr("Details of an instance."))
     def _get(db_id: str = typer.Argument(...)) -> None:
-        """Détails d'une instance."""
         _get_engine(engine, db_id)
 
-    @typer_app.command(name="create")
+    @typer_app.command(name="create", help=tr("Create an instance."))
     def _create(
         name: str = typer.Option(..., "--name", "-n"),
         region: str = typer.Option(..., "--region", "-r"),
         tier: str | None = typer.Option(
-            None, "--tier", help="Ancienne forme de --replicas : dev = 1 réplique, prod = 3."),
+            None, "--tier", help=tr("Former form of --replicas: dev = 1 replica, prod = 3.")),
         replicas: int | None = typer.Option(
             None, "--replicas",
-            help="1 (sans redondance, défaut de la plateforme) ou 3 (haute disponibilité)."),
+            help=tr("1 (no redundancy, platform default) or 3 (high availability).")),
         plan: str = typer.Option("nano", "--plan", "-p"),
         vnet_id: str = typer.Option(..., "--vnet"),
         # Obligatoire côté API pour tous les moteurs (422 sans lui).
-        vpc_id: str = typer.Option(..., "--vpc", help="UUID du VPC du VNet"),
-        storage_gb: int = typer.Option(20, "--storage-gb", help="Taille du volume persistant (Go)"),
+        vpc_id: str = typer.Option(..., "--vpc", help=tr("UUID of the VNet's VPC")),
+        storage_gb: int = typer.Option(
+            20, "--storage-gb", help=tr("Size of the persistent volume (GB)")),
         engine_version: str | None = typer.Option(
             None, "--engine-version",
-            help="Version du moteur (ex : 17 pour PG). Omise : version par défaut du "
-                 "catalogue, choisie par la plateforme. Versions disponibles : "
-                 "`cetic db <moteur> versions` (ex : `cetic db pg versions`).",
+            help=tr("Engine version (e.g. 17 for PG). Omitted: default version of the "
+                    "catalog, chosen by the platform. Available versions: "
+                    "`cetic db <engine> versions` (e.g. `cetic db pg versions`)."),
         ),
-        tags: list[str] | None = typer.Option(None, "--tag", help="Tag (répétable)"),
+        tags: list[str] | None = typer.Option(None, "--tag", help=tr("Tag (repeatable)")),
         # Options propres à PostgreSQL : masquées dans l'aide des autres moteurs.
         database: str | None = typer.Option(
             None, "--database", hidden=engine != "pg",
-            help="Nom de la base initiale. Omis : dérivé du nom de l'instance (- devient _)."),
+            help=tr("Name of the initial database. Omitted: derived from the instance name "
+                    "(- becomes _).")),
         pgbouncer: bool = typer.Option(
             False, "--pgbouncer", hidden=engine != "pg",
-            help="Active le pooler PgBouncer (mode transaction). Exige --replicas 3, "
-                 "non modifiable après la création."),
+            help=tr("Enable the PgBouncer pooler (transaction mode). Requires --replicas 3, "
+                    "cannot be changed after creation.")),
     ) -> None:
-        """Crée une instance."""
         if engine != "pg" and (database or pgbouncer):
-            rprint("[red]Erreur : --database et --pgbouncer sont propres à PostgreSQL.[/red]")
+            rprint("[red]" + tr("Error: --database and --pgbouncer are specific to PostgreSQL.")
+                   + "[/red]")
             raise typer.Exit(2)
         _create_engine(engine, name, region, tier, plan, vnet_id, vpc_id, storage_gb, engine_version,
                        replicas=replicas, tags=tags, database=database, pgbouncer=pgbouncer)
 
-    @typer_app.command(name="plans")
+    @typer_app.command(name="plans", help=tr("List the plans available for this engine."))
     def _plans() -> None:
-        """Liste les plans disponibles pour ce moteur."""
         try:
             data = client.get(f"/v1/db/plans?engine={engine}")
         except client.APIError as e:
-            rprint(f"[red]Erreur : {e.detail}[/red]")
+            rprint("[red]" + tr("Error: {message}").format(message=e.detail) + "[/red]")
             raise typer.Exit(1)
-        rows = [{"plan": p["key"], "cpu": p.get("cpu_millicores", "—"),
-                 "ram": p.get("memory_mb", "—"), "prix_mois": p.get("price_eur_month", "—")}
+        rows = [{"plan": p["key"], "cpu": p.get("cpu_millicores", "-"),
+                 "ram": p.get("memory_mb", "-"), "prix_mois": p.get("price_eur_month", "-")}
                 for p in data]
         render_list(rows, title=f"Plans {engine.upper()} ({len(rows)})",
-                    columns=[("plan", "Plan"), ("cpu", "CPU (m)"), ("ram", "RAM (Mo)"), ("prix_mois", "€/mois")])
+                    columns=[("plan", tr("Plan")), ("cpu", "CPU (m)"), ("ram", tr("RAM (MB)")),
+                             ("prix_mois", tr("€/month"))])
 
-    @typer_app.command(name="versions")
+    @typer_app.command(name="versions", help=tr("List the DB versions available for this engine."))
     def _versions() -> None:
-        """Liste les versions DB disponibles pour ce moteur."""
         try:
             data = client.get(f"/v1/db/engine-versions?engine={engine}")
         except client.APIError as e:
-            rprint(f"[red]Erreur : {e.detail}[/red]")
+            rprint("[red]" + tr("Error: {message}").format(message=e.detail) + "[/red]")
             raise typer.Exit(1)
-        rows = [{"version": v["version"], "label": v.get("label", ""), "défaut": "✓" if v.get("is_default") else ""}
+        # Clé `défaut` conservée telle quelle : elle sort dans `-o json`.
+        default_key = "défaut"  # i18n: keep
+        rows = [{"version": v["version"], "label": v.get("label", ""),
+                 default_key: "✓" if v.get("is_default") else ""}
                 for v in data]
-        render_list(rows, title=f"Versions {engine.upper()}",
-                    columns=[("version", "Version"), ("label", "Label"), ("défaut", "Défaut")])
+        render_list(rows, title=tr("{engine} versions").format(engine=engine.upper()),
+                    columns=[("version", tr("Version")), ("label", tr("Label")),
+                             (default_key, tr("Default"))])
 
-    @typer_app.command(name="credentials")
+    @typer_app.command(name="credentials", help=tr("Show the connection credentials."))
     def _credentials(db_id: str = typer.Argument(...)) -> None:
-        """Affiche les credentials de connexion."""
         _credentials_engine(engine, db_id)
 
-    @typer_app.command(name="attach-ip")
+    @typer_app.command(name="attach-ip", help=tr("Attach a public IP to the DB instance."))
     def _attach_ip(
         db_id: str = typer.Argument(...),
-        ip_id: str = typer.Option(..., "--ip", help="UUID de l'IP publique"),
+        ip_id: str = typer.Option(..., "--ip", help=tr("UUID of the public IP")),
     ) -> None:
-        """Attache une IP publique à l'instance DB."""
         try:
             client.post(f"/v1/db/{engine}/{db_id}/attach-ip", json={"public_ip_id": ip_id})
         except client.APIError as e:
-            rprint(f"[red]Erreur : {e.detail}[/red]")
+            rprint("[red]" + tr("Error: {message}").format(message=e.detail) + "[/red]")
             raise typer.Exit(1)
-        rprint("[green]✓[/green] Attache IP en cours.")
+        rprint("[green]✓[/green] " + tr("IP attachment in progress."))
 
-    @typer_app.command(name="detach-ip")
+    @typer_app.command(name="detach-ip", help=tr("Detach the public IP from the DB instance."))
     def _detach_ip(db_id: str = typer.Argument(...)) -> None:
-        """Détache l'IP publique de l'instance DB."""
         try:
             client.post(f"/v1/db/{engine}/{db_id}/detach-ip")
         except client.APIError as e:
-            rprint(f"[red]Erreur : {e.detail}[/red]")
+            rprint("[red]" + tr("Error: {message}").format(message=e.detail) + "[/red]")
             raise typer.Exit(1)
-        rprint("[green]✓[/green] Détachement IP en cours.")
+        rprint("[green]✓[/green] " + tr("IP detachment in progress."))
 
-    @typer_app.command(name="resize-disk")
+    @typer_app.command(name="resize-disk",
+                       help=tr("Resize the storage of an instance (growth only)."))
     def _resize_disk(
         db_id: str = typer.Argument(...),
         storage_gb: int = typer.Option(
-            ..., "--storage-gb", help="Nouvelle taille du volume persistant (Go) — agrandissement uniquement."
+            ..., "--storage-gb",
+            help=tr("New size of the persistent volume (GB), growth only."),
         ),
         yes: bool = typer.Option(False, "--yes", "-y"),
     ) -> None:
-        """Redimensionne le stockage d'une instance (agrandissement uniquement)."""
         _resize_disk_engine(engine, db_id, storage_gb, yes)
 
-    @typer_app.command(name="delete")
+    @typer_app.command(name="delete", help=tr("Delete an instance."))
     def _delete(
         db_id: str = typer.Argument(...),
         yes: bool = typer.Option(False, "--yes", "-y"),
     ) -> None:
-        """Supprime une instance."""
         _delete_engine(engine, db_id, yes)
 
 
@@ -265,7 +274,7 @@ _EXT_WAIT_INTERVAL_S = 5
 
 
 def _join(values: list[str] | None) -> str:
-    return ", ".join(values) if values else "—"
+    return ", ".join(values) if values else "-"
 
 
 def _default_pg_major() -> int | None:
@@ -286,15 +295,15 @@ def _default_pg_major() -> int | None:
     return int(major) if major.isdigit() else None
 
 
-@pg_app.command(name="extensions")
+@pg_app.command(name="extensions",
+                help=tr("Catalog of the extensions that can be allowed for a major version."))
 def pg_extensions(
     version: int | None = typer.Option(
         None, "--version", "-v",
-        help="Version majeure de PostgreSQL. Omise : version par défaut du catalogue "
-             "(`cetic db pg versions`).",
+        help=tr("PostgreSQL major version. Omitted: default version of the catalog "
+                "(`cetic db pg versions`)."),
     ),
 ) -> None:
-    """Catalogue des extensions autorisables pour une version majeure."""
     from cetic import config
 
     if version is None:
@@ -303,25 +312,28 @@ def pg_extensions(
     try:
         cat = client.get("/v1/db/pg/extensions", params=params)
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {message}").format(message=e.detail) + "[/red]")
         raise typer.Exit(1)
     version = cat.get("version", version)
     if config.get_output() in ("json", "yaml"):
-        render_one(cat, title=f"Extensions PostgreSQL {version}")
+        render_one(cat, title=tr("PostgreSQL {version} extensions").format(version=version))
         return
     rows = [
         {"name": e["name"], "description": e.get("description", ""),
          "requires": _join(e.get("requires")),
-         "preload": "oui" if e.get("requires_preload") else "—",
-         "single": "oui" if e.get("single_database") else "—"}
+         "preload": tr("yes") if e.get("requires_preload") else "-",
+         "single": tr("yes") if e.get("single_database") else "-"}
         for e in cat.get("extensions", [])
     ]
-    render_list(rows, title=f"Extensions autorisables — PostgreSQL {version} ({len(rows)})",
-                columns=[("name", "Extension"), ("description", "Description"),
-                         ("requires", "Dépend de"), ("preload", "À précharger"),
-                         ("single", "Une seule base")])
-    rprint(f"Bibliothèques préchargeables (--preload) : {_join(cat.get('preload_libraries'))}")
-    rprint(f"Créables directement, sans autorisation : {_join(cat.get('direct_extensions'))}")
+    render_list(rows, title=tr("Allowable extensions: PostgreSQL {version} ({count})").format(
+                    version=version, count=len(rows)),
+                columns=[("name", tr("Extension")), ("description", tr("Description")),
+                         ("requires", tr("Depends on")), ("preload", tr("To preload")),
+                         ("single", tr("Single database"))])
+    rprint(tr("Preloadable libraries (--preload): {names}").format(
+        names=_join(cat.get("preload_libraries"))))
+    rprint(tr("Creatable directly, without allowing: {names}").format(
+        names=_join(cat.get("direct_extensions"))))
 
 
 def _is_transient(e: Exception) -> bool:
@@ -348,54 +360,60 @@ def _wait_extensions_applied(db_id: str, timeout_s: int) -> dict:
             if d.get("extensions_status") == "applied":
                 return d
             if time.monotonic() > deadline:
-                raise TimeoutError(d.get("error_message") or "toujours en cours d'application")
+                raise TimeoutError(d.get("error_message") or tr("still being applied"))
         time.sleep(_EXT_WAIT_INTERVAL_S)
 
 
-@pg_app.command(name="extensions-set")
+@pg_app.command(name="extensions-set", help=tr(
+    "Allow extensions on a PostgreSQL instance.\n\n"
+    "An omitted option leaves the setting unchanged. An extension still installed "
+    "in a database cannot be removed: drop it first (DROP EXTENSION)."))
 def pg_extensions_set(
     db_id: str = typer.Argument(...),
     allow: list[str] | None = typer.Option(
         None, "--allow",
-        help="Extension autorisée (répétable). Remplace la liste ; listez aussi ses dépendances.",
+        help=tr("Allowed extension (repeatable). Replaces the list; also list its "
+                "dependencies."),
     ),
     clear_allowed: bool = typer.Option(
-        False, "--clear-allowed", help="Retire toutes les extensions autorisées.",
+        False, "--clear-allowed", help=tr("Remove all the allowed extensions."),
     ),
     preload: list[str] | None = typer.Option(
         None, "--preload",
-        help="Bibliothèque préchargée (répétable, ex. pg_cron). Remplace la liste ; redémarre l'instance.",
+        help=tr("Preloaded library (repeatable, e.g. pg_cron). Replaces the list; restarts "
+                "the instance."),
     ),
     clear_preload: bool = typer.Option(
-        False, "--clear-preload", help="Retire toutes les bibliothèques préchargées.",
+        False, "--clear-preload", help=tr("Remove all the preloaded libraries."),
     ),
     cron_database: str | None = typer.Option(
-        None, "--cron-database", help="Base où pg_cron exécute ses tâches (pg_cron doit être préchargé).",
+        None, "--cron-database",
+        help=tr("Database where pg_cron runs its jobs (pg_cron must be preloaded)."),
     ),
     clear_cron_database: bool = typer.Option(
-        False, "--clear-cron-database", help="Retire la base de pg_cron (valeur par défaut de la plateforme).",
+        False, "--clear-cron-database",
+        help=tr("Remove the pg_cron database (platform default value)."),
     ),
-    wait: bool = typer.Option(False, "--wait", help="Attend que les réglages soient appliqués."),
-    timeout: int = typer.Option(1200, "--timeout", help="Délai d'attente de --wait, en secondes."),
-    yes: bool = typer.Option(False, "--yes", "-y", help="Ne pas demander confirmation du redémarrage."),
+    wait: bool = typer.Option(False, "--wait", help=tr("Wait until the settings are applied.")),
+    timeout: int = typer.Option(1200, "--timeout", help=tr("Timeout of --wait, in seconds.")),
+    yes: bool = typer.Option(
+        False, "--yes", "-y", help=tr("Do not ask to confirm the restart.")),
 ) -> None:
-    """Autorise des extensions sur une instance PostgreSQL.
-
-    Une option omise laisse le réglage inchangé. Une extension encore installée
-    dans une base ne peut pas être retirée : supprimez-la d'abord
-    (DROP EXTENSION).
-    """
     from cetic import config
 
     structured = config.get_output() in ("json", "yaml")
     if allow and clear_allowed:
-        rprint("[red]Erreur : --allow et --clear-allowed s'excluent.[/red]")
+        rprint("[red]" + tr("Error: --allow and --clear-allowed are mutually exclusive.")
+               + "[/red]")
         raise typer.Exit(2)
     if preload and clear_preload:
-        rprint("[red]Erreur : --preload et --clear-preload s'excluent.[/red]")
+        rprint("[red]" + tr("Error: --preload and --clear-preload are mutually exclusive.")
+               + "[/red]")
         raise typer.Exit(2)
     if cron_database is not None and clear_cron_database:
-        rprint("[red]Erreur : --cron-database et --clear-cron-database s'excluent.[/red]")
+        rprint("[red]" + tr(
+            "Error: --cron-database and --clear-cron-database are mutually exclusive.")
+               + "[/red]")
         raise typer.Exit(2)
     body: dict = {}
     if allow or clear_allowed:
@@ -405,39 +423,40 @@ def pg_extensions_set(
     if cron_database is not None or clear_cron_database:
         body["cron_database"] = None if clear_cron_database else cron_database
     if not body:
-        rprint("Rien à modifier : précisez --allow, --preload ou --cron-database.")
+        rprint(tr("Nothing to change: give --allow, --preload or --cron-database."))
         return
     if "preload_libraries" in body and not yes and not typer.confirm(
-        "Changer les bibliothèques préchargées redémarre l'instance (une réplique à la fois ; "
-        "courte interruption sans réplique). Continuer ?"
+        tr("Changing the preloaded libraries restarts the instance (one replica at a time; "
+           "short interruption without a replica). Continue?")
     ):
         raise typer.Abort()
     try:
         d = client.patch(f"/v1/db/pg/{db_id}/extensions", json=body)
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {message}").format(message=e.detail) + "[/red]")
         raise typer.Exit(1)
     if wait and d.get("extensions_status") != "applied":
         if not structured:
-            rprint("Application des réglages en cours…")
+            rprint(tr("Applying the settings…"))
         try:
             d = _wait_extensions_applied(db_id, timeout)
         except TimeoutError as e:
-            rprint(f"[yellow]Réglages acceptés mais pas encore appliqués : {e}[/yellow]")
+            rprint("[yellow]" + tr("Settings accepted but not applied yet: {reason}").format(
+                reason=e) + "[/yellow]")
             raise typer.Exit(1)
         except client.APIError as e:
-            rprint(f"[red]Erreur : {e.detail}[/red]")
+            rprint("[red]" + tr("Error: {message}").format(message=e.detail) + "[/red]")
             raise typer.Exit(1)
         except httpx.TransportError as e:
-            rprint(f"[red]Erreur : API injoignable ({e}).[/red]")
+            rprint("[red]" + tr("Error: API unreachable ({reason}).").format(reason=e) + "[/red]")
             raise typer.Exit(1)
     if structured:
-        render_one(d, title=f"Instance {db_id}")
+        render_one(d, title=tr("Instance {id}").format(id=db_id))
         return
-    rprint(
-        f"[green]✓[/green] Extensions autorisées : {_join(d.get('allowed_extensions'))} · "
-        f"préchargées : {_join(d.get('preload_libraries'))} · "
-        f"état : {d.get('extensions_status', '—')}"
-    )
+    rprint("[green]✓[/green] " + tr(
+        "Allowed extensions: {allowed} · preloaded: {preloaded} · state: {state}").format(
+            allowed=_join(d.get("allowed_extensions")),
+            preloaded=_join(d.get("preload_libraries")),
+            state=d.get("extensions_status", "-")))
     if d.get("extensions_status") == "applied" and d.get("allowed_extensions"):
-        rprint("Le propriétaire d'une base peut maintenant exécuter CREATE EXTENSION.")
+        rprint(tr("The owner of a database can now run CREATE EXTENSION."))

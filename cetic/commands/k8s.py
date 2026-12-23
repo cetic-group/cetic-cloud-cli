@@ -12,17 +12,20 @@ from rich import print as rprint
 
 from cetic import client, config
 from cetic.commands._catalog import render_compute_plans
-from cetic.commands._render import filter_region, render_list, render_one
+from cetic.commands._render import filter_region, render_list, render_one, shown
+from cetic.i18n import tr
 
 
 def _parse_label_arg(label_str: str) -> tuple[str, str]:
     """Parse `key=value` → (key, value). Raise typer.BadParameter if invalid."""
     if "=" not in label_str:
-        raise typer.BadParameter(f"Invalid label '{label_str}', expected 'key=value'")
+        raise typer.BadParameter(
+            tr("Invalid label '{label}', expected 'key=value'").format(label=label_str))
     key, _, value = label_str.partition("=")
     key = key.strip()
     if not key:
-        raise typer.BadParameter(f"Invalid label '{label_str}', empty key")
+        raise typer.BadParameter(
+            tr("Invalid label '{label}', empty key").format(label=label_str))
     return key, value
 
 
@@ -30,14 +33,15 @@ def _parse_taint_arg(taint_str: str) -> dict[str, str | None]:
     """Parse `key=value:effect` or `key:effect` → dict. Raise on invalid."""
     if ":" not in taint_str:
         raise typer.BadParameter(
-            f"Invalid taint '{taint_str}', expected 'key=value:effect' "
-            f"(effect ∈ NoSchedule|PreferNoSchedule|NoExecute)"
+            tr("Invalid taint '{taint}', expected 'key=value:effect' "
+               "(effect ∈ NoSchedule|PreferNoSchedule|NoExecute)").format(taint=taint_str)
         )
     head, _, effect = taint_str.rpartition(":")
     effect = effect.strip()
     if effect not in ("NoSchedule", "PreferNoSchedule", "NoExecute"):
         raise typer.BadParameter(
-            f"Invalid taint effect '{effect}', must be NoSchedule|PreferNoSchedule|NoExecute"
+            tr("Invalid taint effect '{effect}', must be "
+               "NoSchedule|PreferNoSchedule|NoExecute").format(effect=effect)
         )
     if "=" in head:
         key, _, value = head.partition("=")
@@ -47,7 +51,8 @@ def _parse_taint_arg(taint_str: str) -> dict[str, str | None]:
         key = head.strip()
         value = None
     if not key:
-        raise typer.BadParameter(f"Invalid taint '{taint_str}', empty key")
+        raise typer.BadParameter(
+            tr("Invalid taint '{taint}', empty key").format(taint=taint_str))
     return {"key": key, "value": value, "effect": effect}
 
 
@@ -71,48 +76,48 @@ def _error_hint(e: client.APIError) -> str | None:
         return _recreation_hint(body.get("to") or "<plan>")
     if e.code == CODE_PLAN_NODE_LIMIT:
         plan = body.get("plan") or "?"
-        return (
-            f"Plan {plan} : {body.get('max_nodes', '?')} nœuds au plus, "
-            f"{body.get('requested_nodes', '?')} demandés (somme, par pool, de "
-            "max(replicas, max)). Réduisez --replicas / --max, ou changez de "
+        return tr(
+            "Plan {plan}: at most {max} nodes, {requested} requested (sum, per pool, of "
+            "max(replicas, max)). Lower --replicas / --max, or change the "
             "plan (cetic k8s cluster-plans, cetic k8s set-plan)."
-        )
+        ).format(plan=plan, max=body.get("max_nodes", "?"),
+                 requested=body.get("requested_nodes", "?"))
     if e.code == CODE_IP_BLOCK_NOT_EXTENDABLE:
-        return (
-            f"Bloc d'adresses des nœuds : {body.get('node_ip_block_size', '?')}, "
-            f"il en faut {body.get('required', '?')}. Ce cluster ne peut pas "
-            "monter de plan à chaud : recréez-le avec le plan visé."
-        )
+        return tr(
+            "Node address block: {size}, {required} needed. This cluster cannot "
+            "move up a plan live: recreate it with the target plan."
+        ).format(size=body.get("node_ip_block_size", "?"), required=body.get("required", "?"))
     if e.code == CODE_CUSTOM_DNS_INVALID:
         lignes = []
         for err in body.get("errors") or []:
             if not isinstance(err, dict):
                 continue
             idx = err.get("index")
-            num = f"ligne {idx + 1}" if isinstance(idx, int) else "liste"
+            num = tr("line {n}").format(n=idx + 1) if isinstance(idx, int) else tr("list")
             dom = f" ({err['domain']})" if err.get("domain") else ""
-            lignes.append(f"  {num}{dom} : {err.get('message') or err.get('reason') or '?'}")
+            lignes.append(f"  {num}{dom}: {err.get('message') or err.get('reason') or '?'}")
         return "\n".join(lignes) or None
     if e.status_code == 402:
         url = body.get("action_url")
-        return "Plafond de dépenses atteint : relevez-le avant de réessayer" + (
-            f" ({url})." if url else " (console, Facturation)."
-        )
+        if url:
+            return tr("Spending cap reached: raise it before trying again ({url}).").format(
+                url=url)
+        return tr("Spending cap reached: raise it before trying again (console, Billing).")
     return None
 
 
 def _recreation_hint(cible: str) -> str:
-    return (
-        "Starter ↔ Standard/Pro ne se change pas à chaud : créez un nouveau "
-        f"cluster avec --plan {cible} (cetic k8s create … --plan {cible}) "
-        "puis migrez les charges."
-    )
+    return tr(
+        "Starter ↔ Standard/Pro cannot be changed live: create a new "
+        "cluster with --plan {plan} (cetic k8s create … --plan {plan}) "
+        "then migrate the workloads."
+    ).format(plan=cible)
 
 
 def _fail(e: client.APIError) -> NoReturn:
     """Affiche l'erreur de l'API (et son conseil éventuel) puis sort en 1."""
     # stderr : `kubeconfig > fichier` et `-o json` ne reçoivent jamais l'erreur.
-    rprint(f"[red]Erreur : {e.detail}[/red]", file=sys.stderr)
+    rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]", file=sys.stderr)
     hint = _error_hint(e)
     if hint:
         rprint(f"[dim]{hint}[/dim]", file=sys.stderr)
@@ -129,14 +134,15 @@ def _is_table() -> bool:
 
 
 app = typer.Typer(help="CETIC Cloud Kubernetes Service (CCKS)")
-pool_app = typer.Typer(help="Node pools d'un cluster K8s")
+pool_app = typer.Typer(help=tr("Node pools of a K8s cluster"))
 app.add_typer(pool_app, name="pool")
-maintenance_app = typer.Typer(help="Mise à jour automatique d'un cluster (patchs, fenêtre, gels)")
+maintenance_app = typer.Typer(
+    help=tr("Automatic updates of a cluster (patches, window, freezes)"))
 app.add_typer(maintenance_app, name="maintenance")
-oidc_app = typer.Typer(help="SSO (OIDC) d'un cluster : connexion kubectl par votre IdP")
+oidc_app = typer.Typer(help=tr("SSO (OIDC) of a cluster: kubectl login through your IdP"))
 app.add_typer(oidc_app, name="oidc")
 dns_app = typer.Typer(
-    help="DNS d'un cluster : DNS personnalisé (vos serveurs) et état du DNS privé du VPC")
+    help=tr("DNS of a cluster: custom DNS (your servers) and state of the VPC private DNS"))
 app.add_typer(dns_app, name="dns")
 
 
@@ -162,13 +168,16 @@ def _normalize_os(os_slug: str, option: str = "--os") -> str:
     """Slug d'OS validé (insensible à la casse) ; sort en 1 sinon."""
     os_norm = os_slug.strip().lower()
     if os_norm in _OS_RETIRES:
-        rprint(f"[red]{option} {os_norm} : {_OS_RETIRES[os_norm]} est retiré de la "
-               f"plateforme. Valeurs autorisées : {', '.join(VALID_OS)}.[/red]",
+        rprint("[red]" + tr("{option} {os}: {label} is retired from the "
+                            "platform. Allowed values: {values}.").format(
+                   option=option, os=os_norm, label=_OS_RETIRES[os_norm],
+                   values=", ".join(VALID_OS)) + "[/red]",
                file=sys.stderr)
         raise typer.Exit(1)
     if os_norm not in VALID_OS:
-        rprint(f"[red]{option} invalide : '{os_slug}'. "
-               f"Valeurs autorisées : {', '.join(VALID_OS)}.[/red]", file=sys.stderr)
+        rprint("[red]" + tr("Invalid {option}: '{value}'. Allowed values: {values}.").format(
+                   option=option, value=os_slug, values=", ".join(VALID_OS)) + "[/red]",
+               file=sys.stderr)
         raise typer.Exit(1)
     return os_norm
 
@@ -176,7 +185,7 @@ def _normalize_os(os_slug: str, option: str = "--os") -> str:
 def _fmt_os(os_slug: str | None) -> str:
     """Renvoie le libellé lisible d'un slug d'OS (`os_image`)."""
     if not os_slug:
-        return "—"
+        return "-"
     return _OS_LABEL.get(os_slug, os_slug)
 
 
@@ -188,7 +197,8 @@ def _validate_k8s_version(version: str) -> str:
     """Valide le format `vX.Y.Z` / `X.Y.Z`. Raise typer.BadParameter sinon."""
     if not _K8S_VERSION_RE.match(version):
         raise typer.BadParameter(
-            f"Version Kubernetes invalide : '{version}'. Format attendu : X.Y.Z (ex: 1.34.8)."
+            tr("Invalid Kubernetes version: '{version}'. Expected format: X.Y.Z "
+               "(e.g. 1.34.8).").format(version=version)
         )
     return version
 
@@ -201,8 +211,17 @@ def _fmt_pool_version(pool_version: str | None, cp_version: str | None = None) -
     if pool_version:
         return pool_version
     if cp_version:
-        return f"(héritée: {cp_version})"
-    return "(héritée)"
+        return tr("(inherited: {version})").format(version=cp_version)
+    return tr("(inherited)")
+
+
+def _legacy_pool_version(pool_version: str | None, cp_version: str | None = None) -> str:
+    """Valeur json/yaml figée de `_fmt_pool_version` (avant la traduction)."""
+    if pool_version:
+        return pool_version
+    if cp_version:
+        return f"(héritée: {cp_version})"  # i18n: keep
+    return "(héritée)"  # i18n: keep
 
 # Rich styling par tier — aligné console / docs.
 _TIER_STYLE = {
@@ -214,7 +233,7 @@ _TIER_STYLE = {
 def _fmt_tier(tier: str | None) -> str:
     """Renvoie le tier coloré pour le rendu table Rich."""
     if not tier:
-        return "—"
+        return "-"
     style = _TIER_STYLE.get(tier, "white")
     return f"[{style}]{tier}[/{style}]"
 
@@ -229,11 +248,11 @@ _PLAN_STYLE = {"starter": "cyan", "standard": "yellow", "pro": "magenta"}
 
 # Disque OS par défaut d'un pool (`CCKS_POOL_DISK_DEFAULT_GB` côté API).
 POOL_DISK_DEFAULT_GB = 20
-_DISK_HELP = (
-    f"Taille du disque OS (Go) de chaque nœud. Défaut : {POOL_DISK_DEFAULT_GB} Go "
-    "(ou le disque minimal du plan s'il est plus grand). Fixée à la création "
-    "du pool."
-)
+_DISK_HELP = tr(
+    "OS disk size (GB) of each node. Default: {size} GB "
+    "(or the minimum disk of the plan if it is larger). Set when the "
+    "pool is created."
+).format(size=POOL_DISK_DEFAULT_GB)
 
 
 def _cluster_plan(c: dict) -> str | None:
@@ -243,7 +262,7 @@ def _cluster_plan(c: dict) -> str | None:
 
 def _fmt_plan(plan: str | None) -> str:
     if not plan:
-        return "—"
+        return "-"
     style = _PLAN_STYLE.get(plan, "white")
     return f"[{style}]{plan}[/{style}]"
 
@@ -251,10 +270,8 @@ def _fmt_plan(plan: str | None) -> str:
 def _normalize_plan(plan: str) -> str:
     p = plan.lower()
     if p not in VALID_PLANS:
-        rprint(
-            f"[red]--plan invalide : '{plan}'. "
-            f"Valeurs autorisées : {', '.join(VALID_PLANS)}.[/red]"
-        )
+        rprint("[red]" + tr("Invalid {option}: '{value}'. Allowed values: {values}.").format(
+            option="--plan", value=plan, values=", ".join(VALID_PLANS)) + "[/red]")
         raise typer.Exit(1)
     return p
 
@@ -281,30 +298,31 @@ def _plan_entry(plan: str | None) -> dict | None:
 def _fmt_price(p: dict) -> str:
     monthly = p.get("price_monthly")
     if monthly is None:
-        return "—"
+        return "-"
     try:
         if float(monthly) == 0:
-            return "Gratuit"
+            return tr("Free")
     except ValueError:
         pass
-    return f"{monthly} {p.get('currency') or 'EUR'}/mois"
+    return tr("{amount} {currency}/month").format(amount=monthly,
+                                                  currency=p.get("currency") or "EUR")
 
 
 # ── Mises à niveau (#2143) ────────────────────────────────────────────────
 
 _UPGRADE_TYPE = {
-    "plan_de_controle": "plan de contrôle",
+    "plan_de_controle": tr("control plane"),
     "pool": "pool",
     "patch": "patch",
-    "mineure": "mineure",
+    "mineure": tr("minor"),
 }
 _UPGRADE_STATUT = {
-    "en_cours": "en cours",
-    "en_pause": "en pause",
-    "terminee": "terminée",
-    "echec": "échec",
-    "annulee": "annulée",
-    "en_attente": "en attente",
+    "en_cours": tr("in progress"),
+    "en_pause": tr("paused"),
+    "terminee": tr("completed"),
+    "echec": tr("failed"),
+    "annulee": tr("cancelled"),
+    "en_attente": tr("pending"),
 }
 
 
@@ -318,16 +336,16 @@ def _fmt_patch_disponible(p: dict | None) -> str | None:
         return None
     cibles = []
     if p.get("plan_de_controle"):
-        cibles.append("plan de contrôle")
+        cibles.append(tr("control plane"))
     pools = p.get("pools") or []
     if pools:
-        cibles.append(f"{len(pools)} pool(s)")
+        cibles.append(tr("{n} pool(s)").format(n=len(pools)))
     parts = [" + ".join(cibles)] if cibles else []
     if p.get("duree_estimee_minutes"):
         parts.append(f"~{p['duree_estimee_minutes']} min")
     txt = p.get("version", "?") + (f" ({', '.join(parts)})" if parts else "")
     if p.get("templates_ok") is False:
-        txt += " — template manquant"
+        txt += tr(", template missing")
     return txt
 
 
@@ -340,9 +358,9 @@ def _fmt_upgrade(op: dict | None) -> str | None:
     details = [_UPGRADE_STATUT.get(op.get("statut", ""), op.get("statut") or "?")]
     extra = [op["origine"]] if op.get("origine") else []
     if etapes:
-        extra.append(f"{faites}/{len(etapes)} étapes")
+        extra.append(tr("{done}/{total} steps").format(done=faites, total=len(etapes)))
         if _etapes_annulees(etapes):
-            extra.append(f"{_etapes_annulees(etapes)} annulée(s)")
+            extra.append(tr("{n} cancelled").format(n=_etapes_annulees(etapes)))
     return (
         f"{_UPGRADE_TYPE.get(op.get('type', ''), op.get('type') or '?')} "
         f"{op.get('version_depart') or '?'} → {op.get('version_cible', '?')}, "
@@ -358,13 +376,12 @@ def _fmt_update_column(c: dict) -> str:
         return f"{_UPGRADE_STATUT.get(op.get('statut', ''), op.get('statut'))} → {op.get('version_cible', '?')}"
     p = c.get("patch_disponible")
     if p:
-        return f"patch {p.get('version', '?')} disponible"
-    return "—"
+        return tr("patch {version} available").format(version=p.get("version", "?"))
+    return "-"
 
 
-@app.command(name="list")
+@app.command(name="list", help=tr("List the K8s clusters of the tenant."))
 def list_clusters(region: str | None = typer.Option(None, "--region", "-r")) -> None:
-    """Liste les clusters K8s du tenant."""
     try:
         items = client.get("/v1/k8s/clusters", params={"region": region} if region else None)
     except client.APIError as e:
@@ -372,7 +389,7 @@ def list_clusters(region: str | None = typer.Option(None, "--region", "-r")) -> 
     items = filter_region(items, region)  # l'API ignore ?region=
     rows = [
         {"id": c["id"], "name": c["name"], "region": c["region"],
-         "k8s_version": c.get("k8s_version", "—"),
+         "k8s_version": c.get("k8s_version", "-"),
          "os": _fmt_os(c.get("os_image")),
          "plan": _fmt_plan(_cluster_plan(c)) if _is_table() else _cluster_plan(c),
          "tier": _fmt_tier(c.get("tier")) if _is_table() else c.get("tier"),
@@ -385,16 +402,15 @@ def list_clusters(region: str | None = typer.Option(None, "--region", "-r")) -> 
         # Colonne de lecture humaine : jamais dans le JSON/YAML.
         for row, c in zip(rows, items, strict=True):
             row["update"] = _fmt_update_column(c)
-    render_list(rows, title=f"Clusters K8s ({len(rows)})",
-                columns=[("id", "ID"), ("name", "Nom"), ("region", "Région"),
+    render_list(rows, title=tr("K8s clusters ({n})").format(n=len(rows)),
+                columns=[("id", "ID"), ("name", tr("Name")), ("region", tr("Region")),
                          ("k8s_version", "Version"), ("os", "OS"),
-                         ("plan", "Plan"), ("status", "Statut"),
-                         ("update", "Mise à jour")])
+                         ("plan", "Plan"), ("status", tr("Status")),
+                         ("update", tr("Update"))])
 
 
-@app.command()
+@app.command(help=tr("Details of a cluster."))
 def get(cluster_id: str = typer.Argument(...)) -> None:
-    """Détails d'un cluster."""
     try:
         c = client.get(f"/v1/k8s/clusters/{cluster_id}")
     except client.APIError as e:
@@ -418,16 +434,16 @@ def get(cluster_id: str = typer.Argument(...)) -> None:
         if entry and entry.get("max_nodes") is not None:
             c["max_nodes"] = entry["max_nodes"]
         c = _cluster_table_view(c)
-    render_one(c, title=f"Cluster {c.get('name', cluster_id)}")
+    render_one(c, title=tr("Cluster {name}").format(name=c.get("name", cluster_id)))
 
 
 def _fmt_pool_line(p: dict, cp_version: str | None) -> str:
-    disk = f"{p['disk_gb']} Go" if p.get("disk_gb") else "disque du plan"
-    return (
-        f"{p.get('name', '?')} : {p.get('plan', '?')}, {p.get('replicas', '?')} nœud(s), "
-        f"{disk}, {_fmt_pool_version(p.get('k8s_version'), cp_version)}, "
-        f"{p.get('status', '?')}"
-    )
+    disk = (tr("{size} GB").format(size=p["disk_gb"]) if p.get("disk_gb")
+            else tr("plan disk"))
+    return tr("{name}: {plan}, {replicas} node(s), {disk}, {version}, {status}").format(
+        name=p.get("name", "?"), plan=p.get("plan", "?"), replicas=p.get("replicas", "?"),
+        disk=disk, version=_fmt_pool_version(p.get("k8s_version"), cp_version),
+        status=p.get("status", "?"))
 
 
 def _cluster_table_view(c: dict) -> dict:
@@ -456,38 +472,35 @@ def _cluster_table_view(c: dict) -> dict:
     return out
 
 
-@app.command()
+@app.command(help=tr(
+    "Get the kubeconfig of the cluster (to paste into `~/.kube/config`).\n\n"
+    "`private` / `public`: admin kubeconfig with a client certificate. "
+    "`sso`: no certificate; `kubectl` runs `kubectl oidc-login` (kubelogin "
+    "plugin, to install) and the rights come from the (Cluster)RoleBinding "
+    "set on your groups (prefix `oidc:` by default). Public endpoint: the "
+    "cluster must have a public IP. "
+    "`sso-private`: same SSO kubeconfig, on the private endpoint of the VNet (the one of "
+    "`private`): from the VPN or the VNet, without a public IP. "
+    "Both SSO modes enforce PKCE (`--oidc-pkce-method=S256`)."
+))
 def kubeconfig(
     cluster_id: str = typer.Argument(...),
     mode: str = typer.Option(
         "private",
         "--mode",
-        help=(
-            "Endpoint du kubeconfig : private (VNet, défaut) | public (Gateway) | "
-            "sso (endpoint public, connexion par votre fournisseur d'identité via "
-            "kubelogin — cf. cetic k8s oidc set) | sso-private (SSO sur l'endpoint "
-            "privé du VNet : VPN ou VNet, sans IP publique)."
+        help=tr(
+            "Kubeconfig endpoint: private (VNet, default) | public (Gateway) | "
+            "sso (public endpoint, login through your identity provider with "
+            "kubelogin, see cetic k8s oidc set) | sso-private (SSO on the private "
+            "endpoint of the VNet: VPN or VNet, without a public IP)."
         ),
         case_sensitive=False,
     ),
 ) -> None:
-    """Récupère le kubeconfig du cluster (à coller dans `~/.kube/config`).
-
-    `private` / `public` : kubeconfig admin par certificat client.
-    `sso` : aucun certificat ; `kubectl` lance `kubectl oidc-login` (plugin
-    kubelogin, à installer) et les droits viennent des (Cluster)RoleBinding
-    posés sur vos groupes (préfixe `oidc:` par défaut). Endpoint public : le
-    cluster doit avoir une IP publique.
-    `sso-private` : même kubeconfig SSO, sur l'endpoint privé du VNet (celui de
-    `private`) : depuis le VPN ou le VNet, sans IP publique.
-    Les deux modes SSO imposent PKCE (`--oidc-pkce-method=S256`).
-    """
     mode_norm = mode.lower()
     if mode_norm not in VALID_KUBECONFIG_MODES:
-        rprint(
-            f"[red]--mode invalide : '{mode}'. "
-            f"Valeurs autorisées : {', '.join(VALID_KUBECONFIG_MODES)}.[/red]"
-        )
+        rprint("[red]" + tr("Invalid {option}: '{value}'. Allowed values: {values}.").format(
+            option="--mode", value=mode, values=", ".join(VALID_KUBECONFIG_MODES)) + "[/red]")
         raise typer.Exit(1)
     try:
         kc = client.get(
@@ -502,37 +515,35 @@ def kubeconfig(
         print(kc)
     if mode_norm in _SSO_KUBECONFIG_MODES:
         # Sur stderr : `> ~/.kube/config` ne doit recevoir que le YAML.
-        acces = (" Endpoint privé : joignable depuis le VPN ou le VNet du cluster."
+        acces = (" " + tr("Private endpoint: reachable from the VPN or the VNet of the cluster.")
                  if mode_norm == "sso-private" else "")
         rprint(
-            "[dim]Kubeconfig SSO : nécessite le plugin kubelogin "
-            "(`kubectl krew install oidc-login`). Sans (Cluster)RoleBinding sur "
-            f"vos groupes, l'utilisateur n'a aucun droit.{acces}[/dim]",
+            "[dim]" + tr("SSO kubeconfig: requires the kubelogin plugin "
+                         "(`kubectl krew install oidc-login`). Without a (Cluster)RoleBinding "
+                         "on your groups, the user has no rights.") + f"{acces}[/dim]",
             file=sys.stderr,
         )
 
 
-@app.command()
+@app.command(help=tr(
+    "List the plans available for K8s node pools (CCKS).\n\n"
+    "CCKS restriction: only plans large enough for kubelet + CNI are "
+    "offered (the nano/micro variants are excluded by the backend)."
+))
 def plans() -> None:
-    """Liste les plans utilisables pour les node pools K8s (CCKS).
-
-    Restriction CCKS : seuls les plans assez grands pour kubelet + CNI sont
-    proposés (les variantes nano/micro sont exclues côté backend).
-    """
-    render_compute_plans(kind="k8s_node", title="Plans node pool K8s")
+    render_compute_plans(kind="k8s_node", title=tr("K8s node pool plans"))
 
 
-@app.command(name="cluster-plans")
+@app.command(name="cluster-plans", help=tr(
+    "List the cluster plans (control plane): starter, standard, pro.\n\n"
+    "The plan sets the high availability, the maximum number of nodes (sum, "
+    "per pool, of max(replicas, max)), the etcd volume and the price. Not to be "
+    "confused with `cetic k8s plans` (node templates of the pools)."
+))
 def cluster_plans() -> None:
-    """Liste les plans du cluster (plan de contrôle) : starter, standard, pro.
-
-    Le plan fixe la haute disponibilité, le nombre maximal de nœuds (somme,
-    par pool, de max(replicas, max)), le volume etcd et le prix. À ne pas
-    confondre avec `cetic k8s plans` (gabarits des nœuds des pools).
-    """
     data = _fetch_cluster_plans()
     if not _is_table():
-        render_list(data, title="Plans de cluster K8s", columns=[])
+        render_list(data, title=tr("K8s cluster plans"), columns=[])
         return
     rows = [
         {
@@ -541,24 +552,24 @@ def cluster_plans() -> None:
             "max_nodes": p.get("max_nodes"),
             "cp": p.get("control_plane_replicas"),
             "etcd": f"{p.get('etcd_members', '?')} × {p.get('etcd_volume_gb', '?')} Gi",
-            "ha": "oui" if p.get("high_availability") else "non",
+            "ha": tr("yes") if p.get("high_availability") else tr("no"),
             "block": p.get("node_ip_block_size"),
-            "vnet": f"/{p['recommended_vnet_prefix']}" if p.get("recommended_vnet_prefix") else "—",
+            "vnet": f"/{p['recommended_vnet_prefix']}" if p.get("recommended_vnet_prefix") else "-",
         }
         for p in data
     ]
-    render_list(rows, title=f"Plans de cluster K8s ({len(rows)})",
-                columns=[("key", "Plan"), ("price", "Prix"), ("max_nodes", "Nœuds max"),
-                         ("cp", "Réplicas plan de contrôle"), ("etcd", "etcd"),
-                         ("ha", "Haute dispo."), ("block", "Bloc d'IP nœuds"),
-                         ("vnet", "VNet conseillé")])
+    render_list(rows, title=tr("K8s cluster plans ({n})").format(n=len(rows)),
+                columns=[("key", "Plan"), ("price", tr("Price")),
+                         ("max_nodes", tr("Max nodes")),
+                         ("cp", tr("Control plane replicas")), ("etcd", "etcd"),
+                         ("ha", tr("High avail.")), ("block", tr("Node IP block")),
+                         ("vnet", tr("Recommended VNet"))])
 
 
-@app.command()
+@app.command(help=tr("List the available Kubernetes versions."))
 def versions(
-    region: str | None = typer.Option(None, "--region", "-r", help="Filtrer par région"),
+    region: str | None = typer.Option(None, "--region", "-r", help=tr("Filter by region")),
 ) -> None:
-    """Liste les versions Kubernetes disponibles."""
     try:
         data = client.get("/v1/k8s/templates", params={"region": region} if region else None)
     except client.APIError as e:
@@ -568,18 +579,18 @@ def versions(
     seen: dict[tuple[str, str], dict] = {}
     for t in data:
         ver = t.get("k8s_version", "")
-        reg = t.get("region", "—")
+        reg = t.get("region", "-")
         key = (ver, reg)
         row = seen.setdefault(key, {"version": ver, "region": reg, "_os": set()})
         if t.get("os_label"):
             row["_os"].add(t["os_label"])
     rows = [
-        {"version": r["version"], "region": r["region"], "os": ", ".join(sorted(r["_os"])) or "—"}
+        {"version": r["version"], "region": r["region"], "os": ", ".join(sorted(r["_os"])) or "-"}
         for r in seen.values()
     ]
     rows.sort(key=lambda r: (r["region"], r["version"]))
-    render_list(rows, title=f"Versions Kubernetes ({len(rows)})",
-                columns=[("version", "Version"), ("region", "Région"), ("os", "OS")])
+    render_list(rows, title=tr("Kubernetes versions ({n})").format(n=len(rows)),
+                columns=[("version", "Version"), ("region", tr("Region")), ("os", "OS")])
 
 
 def _version_sort_key(version: str | None) -> tuple[int, ...]:
@@ -596,24 +607,23 @@ def _version_sort_key(version: str | None) -> tuple[int, ...]:
     return tuple(parts) if parts else (0,)
 
 
-@app.command()
+@app.command(help=tr(
+    "List the available Kubernetes OS templates.\n\n"
+    "The key (`--template` at creation) is the `os_key` (e.g. `kube-v1-34-6`). "
+    "Results sorted by descending Kubernetes version (latest first)."
+))
 def templates(
-    region: str | None = typer.Option(None, "--region", "-r", help="Filtrer par région"),
+    region: str | None = typer.Option(None, "--region", "-r", help=tr("Filter by region")),
     name: str | None = typer.Option(
         None, "--name", "-n",
-        help="Filtrer par nom (sous-chaîne, insensible à la casse, sur la clé "
-             "ou le nom affiché).",
+        help=tr("Filter by name (substring, case insensitive, on the key "
+                "or the display name)."),
     ),
     k8s_version: str | None = typer.Option(
         None, "--k8s-version", "-k",
-        help="Filtrer par version Kubernetes (préfixe, ex `1.34` ou `v1.34.6`).",
+        help=tr("Filter by Kubernetes version (prefix, e.g. `1.34` or `v1.34.6`)."),
     ),
 ) -> None:
-    """Liste les templates OS Kubernetes disponibles.
-
-    La clé (`--template` à la création) est l'`os_key` (ex `kube-v1-34-6`).
-    Résultats triés par version Kubernetes décroissante (majeure en haut).
-    """
     try:
         data = client.get("/v1/k8s/templates", params={"region": region} if region else None)
     except client.APIError as e:
@@ -648,20 +658,20 @@ def templates(
             # Un template est identifié par le COUPLE (version, OS) — `kube-v<ver>` n'est plus
             # unique depuis le multi-OS.
             "os_key": t.get("os_key", ""),                       # kube-v<ver>
-            "os_tag": f"ccks-os-{t['os']}" if t.get("os") else "—",  # ccks-os-<slug>
+            "os_tag": f"ccks-os-{t['os']}" if t.get("os") else "-",  # ccks-os-<slug>
             "display_name": t.get("display_name", ""),
-            "k8s_version": t.get("k8s_version", "—"),
-            "os": t.get("os_label", "—"),
-            "region": t.get("region", "—"),
+            "k8s_version": t.get("k8s_version", "-"),
+            "os": t.get("os_label", "-"),
+            "region": t.get("region", "-"),
             "built_at": (t.get("built_at") or "")[:10],
         }
         for t in data
     ]
-    render_list(rows, title=f"Templates Kubernetes ({len(rows)})",
-                columns=[("os_key", "Clé (version)"), ("os_tag", "Clé (OS)"),
-                         ("display_name", "Nom"), ("k8s_version", "Version"),
-                         ("os", "OS"), ("region", "Région"),
-                         ("built_at", "Buildé le")])
+    render_list(rows, title=tr("Kubernetes templates ({n})").format(n=len(rows)),
+                columns=[("os_key", tr("Key (version)")), ("os_tag", tr("Key (OS)")),
+                         ("display_name", tr("Name")), ("k8s_version", "Version"),
+                         ("os", "OS"), ("region", tr("Region")),
+                         ("built_at", tr("Built on"))])
 
 
 def vnet_egress_state(vnets: list[dict], vnet_id: str) -> bool | None:
@@ -706,16 +716,18 @@ def _guard_isolated_vnet(vpc_id: str, vnet_id: str, *, wants_public_ip: bool) ->
     if vnet_egress_state(vnets, vnet_id) is not False:
         return
     rprint(
-        "[yellow]⚠[/yellow] Ce réseau est isolé (aucune sortie internet) : "
-        "le cluster s'y crée normalement, mais aucune IP publique ne pourra "
-        "lui être attachée (l'attache exige un réseau avec sortie internet)."
+        "[yellow]⚠[/yellow] " + tr(
+            "This network is isolated (no internet egress): "
+            "the cluster is created normally, but no public IP can "
+            "be attached to it (attaching requires a network with internet egress).")
     )
     if wants_public_ip:
         rprint(
-            "[red]--ingress-ip / --apiserver-ip sont refusés ici : la création "
-            "réserverait l'IP sans que le cluster puisse jamais la porter.[/red]\n"
-            "[dim]Retirez le drapeau, ou visez un réseau avec sortie internet "
-            "(cetic vpc vnet list <VPC>, colonne « Sortie »).[/dim]"
+            "[red]" + tr("--ingress-ip / --apiserver-ip are refused here: the creation "
+                         "would reserve the IP while the cluster could never carry it.")
+            + "[/red]\n"
+            "[dim]" + tr("Remove the flag, or target a network with internet egress "
+                         "(cetic vpc vnet list <VPC>, column « Egress »).") + "[/dim]"
         )
         raise typer.Exit(1)
 
@@ -752,54 +764,54 @@ def _derniere_version(templates: list[dict], *, region: str, os_slug: str) -> st
     return max(versions, key=_version_sort_key) if versions else None
 
 
-@app.command()
+@app.command(help=tr("Create a K8s cluster (provisioning ~5-15 min, asynchronous)."))
 def create(
     name: str = typer.Option(..., "--name", "-n"),
     region: str = typer.Option(..., "--region", "-r"),
     vpc_id: str = typer.Option(..., "--vpc"),
     vnet_id: str = typer.Option(
         ..., "--vnet",
-        help=(
-            "Sous-réseau des nœuds. Un réseau isolé (sans sortie internet) est "
-            "accepté — aucune IP publique ne pourra alors être attachée. "
-            "Voir : cetic vpc vnet list <VPC>."
+        help=tr(
+            "Subnet of the nodes. An isolated network (without internet egress) is "
+            "accepted; no public IP can then be attached. "
+            "See: cetic vpc vnet list <VPC>."
         ),
     ),
     k8s_version: str | None = typer.Option(
         None, "--version",
-        help="Version Kubernetes du CONTROL PLANE (ex: 1.34.8). Omis = la plus "
-             "récente disponible dans la région pour l'OS choisi.",
+        help=tr("Kubernetes version of the CONTROL PLANE (e.g. 1.34.8). Omitted = the "
+                "latest available in the region for the chosen OS."),
     ),
     pool_version: str | None = typer.Option(
         None, "--pool-version",
-        help=(
-            "Version Kubernetes (workers) du pool initial. Omis = hérite du "
-            "control plane. Doit être ≤ --version (le backend re-valide → 422)."
+        help=tr(
+            "Kubernetes version (workers) of the initial pool. Omitted = inherits the "
+            "control plane one. Must be ≤ --version (the backend re-validates → 422)."
         ),
     ),
     os_image: str | None = typer.Option(
         None,
         "--os",
-        help=("OS des nœuds du pool initial, et OS par défaut des nouveaux pools : "
-              "flatcar (défaut) | ubuntu | rocky10. Modifiable ensuite : "
-              "cetic k8s update --os. Avec --template : celui du template s'il est "
-              "le seul OS de cette clé dans la région, sinon flatcar."),
+        help=tr("OS of the nodes of the initial pool, and default OS of new pools: "
+                "flatcar (default) | ubuntu | rocky10. Can be changed later: "
+                "cetic k8s update --os. With --template: the one of the template if it is "
+                "the only OS of this key in the region, otherwise flatcar."),
         case_sensitive=False,
     ),
     os_template_key: str | None = typer.Option(
         None,
         "--template",
-        help=(
-            "Clé de template OS (ex: kube-v1-34-8). Optionnel : si omis, "
-            "résolu automatiquement depuis --version + --os."
+        help=tr(
+            "OS template key (e.g. kube-v1-34-8). Optional: when omitted, "
+            "resolved automatically from --version + --os."
         ),
     ),
     plan: str | None = typer.Option(
         None,
         "--plan",
-        help=(
-            "Plan du cluster : starter (défaut, gratuit, sans haute disponibilité) | "
-            "standard | pro (haute disponibilité). Limites et prix : "
+        help=tr(
+            "Cluster plan: starter (default, free, without high availability) | "
+            "standard | pro (high availability). Limits and prices: "
             "cetic k8s cluster-plans."
         ),
         case_sensitive=False,
@@ -807,7 +819,7 @@ def create(
     tier: str | None = typer.Option(
         None,
         "--tier",
-        help="DÉPRÉCIÉ, utilisez --plan (dev = starter, prod = standard).",
+        help=tr("DEPRECATED, use --plan (dev = starter, prod = standard)."),
         case_sensitive=False,
     ),
     # Pool initial
@@ -818,40 +830,41 @@ def create(
         None, "--disk-gb",
         help=_DISK_HELP,
     ),
-    pool_min: int | None = typer.Option(None, "--pool-min", help="Active l'autoscaler"),
+    pool_min: int | None = typer.Option(None, "--pool-min", help=tr("Enables the autoscaler")),
     pool_max: int | None = typer.Option(None, "--pool-max"),
     # Autoscaler timers
-    scale_down_delay: str = typer.Option("10m", "--scale-down-delay", help="Délai avant scale-down post scale-up"),
-    scale_down_unneeded: str = typer.Option("10m", "--scale-down-unneeded", help="Temps avant suppression nœud inutile"),
+    scale_down_delay: str = typer.Option(
+        "10m", "--scale-down-delay", help=tr("Delay before scale-down after a scale-up")),
+    scale_down_unneeded: str = typer.Option(
+        "10m", "--scale-down-unneeded", help=tr("Time before an unneeded node is removed")),
     # Ingress controller
-    no_ingress: bool = typer.Option(False, "--no-ingress", help="Désactiver l'ingress controller"),
+    no_ingress: bool = typer.Option(
+        False, "--no-ingress", help=tr("Disable the ingress controller")),
     ingress_scope: str = typer.Option("internal", "--ingress-scope", help="internal | external"),
     ingress_class: str = typer.Option("incluster", "--ingress-class", help="incluster | managed"),
-    ingress_ip_id: str | None = typer.Option(None, "--ingress-ip", help="UUID d'une IP publique pré-réservée pour l'ingress"),
+    ingress_ip_id: str | None = typer.Option(
+        None, "--ingress-ip", help=tr("UUID of a public IP reserved beforehand for the ingress")),
     ingress_internal_ip: str | None = typer.Option(None, "--ingress-internal-ip"),
     # API server
-    apiserver_ip_id: str | None = typer.Option(None, "--apiserver-ip", help="UUID d'une IP publique pour l'apiserver"),
+    apiserver_ip_id: str | None = typer.Option(
+        None, "--apiserver-ip", help=tr("UUID of a public IP for the apiserver")),
     apiserver_internal_ip: str | None = typer.Option(None, "--apiserver-internal-ip"),
 ) -> None:
-    """Crée un cluster K8s (provisioning ~5-15 min, asynchrone)."""
     plan_norm = _normalize_plan(plan) if plan is not None else None
     if tier is not None:
         tier_norm = tier.lower()
         if tier_norm not in VALID_TIERS:
-            rprint(
-                f"[red]--tier invalide : '{tier}'. "
-                f"Valeurs autorisées : {', '.join(VALID_TIERS)}.[/red]"
-            )
+            rprint("[red]" + tr("Invalid {option}: '{value}'. Allowed values: {values}.").format(
+                option="--tier", value=tier, values=", ".join(VALID_TIERS)) + "[/red]")
             raise typer.Exit(1)
         if plan_norm is not None and _TIER_FROM_PLAN[plan_norm] != tier_norm:
-            rprint(
-                f"[red]--plan {plan_norm} et --tier {tier_norm} (déprécié) en "
-                "désaccord : ne passez que --plan.[/red]"
-            )
+            rprint("[red]" + tr("--plan {plan} and --tier {tier} (deprecated) "
+                                "disagree: pass --plan only.").format(
+                plan=plan_norm, tier=tier_norm) + "[/red]")
             raise typer.Exit(1)
         if plan_norm is None:
             plan_norm = _PLAN_FROM_TIER[tier_norm]
-        _warn(f"--tier est déprécié : utilisez --plan {plan_norm}.")
+        _warn(tr("--tier is deprecated: use --plan {plan}.").format(plan=plan_norm))
 
     os_norm = _normalize_os(os_image) if os_image else None
 
@@ -886,32 +899,35 @@ def create(
             entree = next((t for t in entrees if (t.get("os") or "flatcar") == os_norm), None)
             if entree is None and entrees:
                 dispo = ", ".join(sorted(_fmt_os(t.get("os") or "flatcar") for t in entrees))
-                rprint(f"[red]Le template {os_template_key} n'existe pas en {_fmt_os(os_norm)} "
-                       f"dans la région {region} (disponible : {dispo}). "
-                       "Choisissez --os en conséquence.[/red]")
+                rprint("[red]" + tr("Template {template} does not exist in {os} "
+                                    "in region {region} (available: {available}). "
+                                    "Choose --os accordingly.").format(
+                    template=os_template_key, os=_fmt_os(os_norm), region=region,
+                    available=dispo) + "[/red]")
                 raise typer.Exit(1)
             if k8s_version is None:
                 if entree is None:
                     # Liste vide (région sans prérequis CCKS, liste illisible)
                     # ou clé absente : la version ne peut pas être lue.
-                    rprint(f"[red]Template inconnu dans la région {region} : {os_template_key}, "
-                           "sa version ne peut pas être lue. Passez --version, ou voir : "
-                           f"cetic k8s templates --region {region}.[/red]")
+                    rprint("[red]" + tr("Unknown template in region {region}: {template}, "
+                                        "its version cannot be read. Pass --version, or see: "
+                                        "cetic k8s templates --region {region}.").format(
+                        region=region, template=os_template_key) + "[/red]")
                     raise typer.Exit(1)
                 k8s_version = (entree.get("k8s_version") or "").lstrip("vV") or None
                 if k8s_version is None:
-                    rprint(f"[red]Le template {os_template_key} n'indique pas sa version : "
-                           "passez --version.[/red]")
+                    rprint("[red]" + tr("Template {template} does not state its version: "
+                                        "pass --version.").format(
+                        template=os_template_key) + "[/red]")
                     raise typer.Exit(1)
         if os_norm is None:
             os_norm = "flatcar"
         if k8s_version is None:
             k8s_version = _derniere_version(templates, region=region, os_slug=os_norm)
             if k8s_version is None:
-                rprint(
-                    f"[red]Aucun template {_fmt_os(os_norm)} disponible pour la région "
-                    f"{region}. Voir : cetic k8s versions --region {region}.[/red]"
-                )
+                rprint("[red]" + tr("No {os} template available for region "
+                                    "{region}. See: cetic k8s versions --region {region}.").format(
+                    os=_fmt_os(os_norm), region=region) + "[/red]")
                 raise typer.Exit(1)
     # L'API refuse le préfixe « v » à la création d'un cluster (422), alors que
     # les pools et `upgrade-version` le retirent.
@@ -921,11 +937,10 @@ def create(
             templates, region=region, k8s_version=k8s_version, os_slug=os_norm
         )
         if not resolved_template_key:
-            rprint(
-                f"[red]Aucun template {_fmt_os(os_norm)} en {k8s_version} "
-                f"disponible pour la région {region}. "
-                f"Voir : cetic k8s templates --region {region}.[/red]"
-            )
+            rprint("[red]" + tr("No {os} template in {version} "
+                                "available for region {region}. "
+                                "See: cetic k8s templates --region {region}.").format(
+                os=_fmt_os(os_norm), version=k8s_version, region=region) + "[/red]")
             raise typer.Exit(1)
 
     if pool_version is not None:
@@ -986,46 +1001,51 @@ def create(
     except client.APIError as e:
         _fail(e)
     rprint(
-        f"[green]✓[/green] Cluster créé : [bold]{c['id']}[/bold] "
-        f"(plan : {_cluster_plan(c) or plan_norm or 'starter'}, status: {c.get('status', '?')})"
+        "[green]✓[/green] " + tr("Cluster created: [bold]{id}[/bold] "
+                                 "(plan: {plan}, status: {status})").format(
+            id=c["id"], plan=_cluster_plan(c) or plan_norm or "starter",
+            status=c.get("status", "?"))
     )
-    rprint("[dim]Le provisioning prend 5-15 min. Suivre avec : cetic k8s get {id}[/dim]")
+    rprint("[dim]" + tr("Provisioning takes 5-15 min. Follow with: cetic k8s get <ID>")
+           + "[/dim]")
 
 
-@app.command(name="set-plan")
+@app.command(name="set-plan", help=tr(
+    "Change the plan of the cluster.\n\n"
+    "Standard ↔ Pro: live (the control plane goes from 2 to 3 replicas, or "
+    "the reverse). Starter ↔ Standard/Pro: refused, the cluster must be recreated. "
+    "A downgrade is refused if the nodes of the pools exceed the limit of the target "
+    "plan. The price of the plan applies as soon as it changes."
+))
 def set_plan(
     cluster_id: str = typer.Argument(...),
     plan: str = typer.Option(
         ..., "--plan", "-p",
-        help="Plan visé : starter | standard | pro (cf. cetic k8s cluster-plans).",
+        help=tr("Target plan: starter | standard | pro (see cetic k8s cluster-plans)."),
         case_sensitive=False,
     ),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Change le plan du cluster.
-
-    Standard ↔ Pro : à chaud (le plan de contrôle passe de 2 à 3 réplicas, ou
-    l'inverse). Starter ↔ Standard/Pro : refusé, il faut recréer le cluster.
-    Une descente est refusée si les nœuds des pools dépassent la limite du plan
-    visé. Le prix du plan s'applique dès le changement.
-    """
     plan_norm = _normalize_plan(plan)
     try:
         actuel = _cluster_plan(client.get(f"/v1/k8s/clusters/{cluster_id}"))
     except client.APIError as e:
         _fail(e)
     if actuel == plan_norm:
-        rprint(f"[yellow]Le cluster est déjà au plan {plan_norm} : rien à changer.[/yellow]")
+        rprint("[yellow]" + tr("The cluster is already on plan {plan}: nothing to "
+                               "change.").format(plan=plan_norm) + "[/yellow]")
         raise typer.Exit(0)
     if actuel and (actuel == "starter") != (plan_norm == "starter"):
         # Même refus que l'API (409), avant toute confirmation.
-        rprint(f"[red]Passer de {actuel} à {plan_norm} demande de recréer le "
-               "cluster.[/red]", file=sys.stderr)
+        rprint("[red]" + tr("Moving from {current} to {plan} requires recreating the "
+                            "cluster.").format(current=actuel, plan=plan_norm) + "[/red]",
+               file=sys.stderr)
         rprint(f"[dim]{_recreation_hint(plan_norm)}[/dim]", file=sys.stderr)
         raise typer.Exit(1)
     if not yes and not typer.confirm(
-        f"Passer le cluster {cluster_id} du plan {actuel or '?'} au plan {plan_norm} ? "
-        "Le prix du plan s'applique dès le changement.",
+        tr("Move cluster {cluster} from plan {current} to plan {plan}? "
+           "The price of the plan applies as soon as it changes.").format(
+            cluster=cluster_id, current=actuel or "?", plan=plan_norm),
         err=True,
     ):
         raise typer.Abort()
@@ -1034,31 +1054,30 @@ def set_plan(
     except client.APIError as e:
         _fail(e)
     rprint(
-        f"[green]✓[/green] Plan du cluster : [bold]{_cluster_plan(c) or plan_norm}[/bold] "
-        f"(status : {c.get('status', '?')})"
+        "[green]✓[/green] " + tr("Cluster plan: [bold]{plan}[/bold] (status: {status})").format(
+            plan=_cluster_plan(c) or plan_norm, status=c.get("status", "?"))
     )
 
 
-@app.command(name="update")
+@app.command(name="update", help=tr(
+    "Modify a cluster: default OS of new pools (`--os`).\n\n"
+    "A pool created without `--os` takes the default OS of the cluster. Changing it "
+    "touches no node: the pools that inherited it are first pinned to "
+    "their current OS. Refused (422) if the OS has no template for the version of the "
+    "cluster in its region, or if the chart of the cluster does not render it."
+))
 def update_cluster(
     cluster_id: str = typer.Argument(...),
     os_image: str | None = typer.Option(
         None, "--os",
-        help=("OS par défaut des nouveaux pools : flatcar | ubuntu | rocky10. Les "
-              "pools existants gardent leur OS."),
+        help=tr("Default OS of new pools: flatcar | ubuntu | rocky10. The "
+                "existing pools keep their OS."),
         case_sensitive=False,
     ),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Modifie un cluster : OS par défaut des nouveaux pools (`--os`).
-
-    Un pool créé sans `--os` prend l'OS par défaut du cluster. Le changer ne
-    touche à aucun nœud : les pools qui en héritaient sont d'abord fixés sur
-    leur OS actuel. Refusé (422) si l'OS n'a pas de template pour la version du
-    cluster dans sa région, ou si le chart du cluster ne le rend pas.
-    """
     if os_image is None:
-        rprint("[yellow]Aucun paramètre à modifier (--os).[/yellow]", file=sys.stderr)
+        rprint("[yellow]" + tr("No parameter to modify (--os).") + "[/yellow]", file=sys.stderr)
         raise typer.Exit(0)
     os_norm = _normalize_os(os_image)
     try:
@@ -1067,19 +1086,23 @@ def update_cluster(
         _fail(e)
     actuel = c.get("os_image")
     if actuel == os_norm:
-        rprint(f"[yellow]OS par défaut des nouveaux pools déjà {_fmt_os(os_norm)} : "
-               "rien à changer.[/yellow]", file=sys.stderr)
+        rprint("[yellow]" + tr("Default OS of new pools already {os}: "
+                               "nothing to change.").format(os=_fmt_os(os_norm)) + "[/yellow]",
+               file=sys.stderr)
         raise typer.Exit(0)
     heritiers = [p.get("name") or p.get("id") or "?" for p in c.get("node_pools") or []
                  if isinstance(p, dict) and not p.get("os_image")]
-    rprint(f"OS par défaut des nouveaux pools du cluster {c.get('name', cluster_id)} : "
-           f"{_fmt_os(actuel)} → {_fmt_os(os_norm)}.", file=sys.stderr)
+    rprint(tr("Default OS of new pools of cluster {cluster}: {current} → {new}.").format(
+               cluster=c.get("name", cluster_id), current=_fmt_os(actuel), new=_fmt_os(os_norm)),
+           file=sys.stderr)
     if heritiers:
-        rprint(f"Pools fixés sur {_fmt_os(actuel)} (ils en héritaient) : "
-               f"{', '.join(heritiers)}. Aucun nœud ne change.", file=sys.stderr)
+        rprint(tr("Pools pinned to {os} (they inherited it): "
+                  "{pools}. No node changes.").format(os=_fmt_os(actuel),
+                                                      pools=", ".join(heritiers)),
+               file=sys.stderr)
     else:
-        rprint("Les pools existants gardent leur OS : aucun nœud ne change.", file=sys.stderr)
-    if not yes and not typer.confirm("Appliquer ?", err=True):
+        rprint(tr("The existing pools keep their OS: no node changes."), file=sys.stderr)
+    if not yes and not typer.confirm(tr("Apply?"), err=True):
         raise typer.Abort()
     try:
         c = client.patch(f"/v1/k8s/clusters/{cluster_id}", json={"os_image": os_norm})
@@ -1088,35 +1111,36 @@ def update_cluster(
     # Une API antérieure à cetic-cloud-platform#2155 ignore `os_image` dans le
     # PATCH et renvoie l'OS inchangé : c'est un échec, pas un succès.
     if c.get("os_image") != os_norm:
-        rprint(f"[red]Erreur : la plateforme n'a pas appliqué le changement "
-               f"(OS par défaut toujours {_fmt_os(c.get('os_image'))}). Cette "
-               "modification demande l'API de cetic-cloud-platform#2155.[/red]",
+        rprint("[red]" + tr("Error: the platform did not apply the change "
+                            "(default OS still {os}). This "
+                            "change requires the API of cetic-cloud-platform#2155.").format(
+                   os=_fmt_os(c.get("os_image"))) + "[/red]",
                file=sys.stderr)
         raise typer.Exit(1)
     if _emit_machine(c):
         return
-    rprint(f"[green]✓[/green] OS par défaut des nouveaux pools : "
-           f"[bold]{_fmt_os(os_norm)}[/bold]")
+    rprint("[green]✓[/green] " + tr("Default OS of new pools: [bold]{os}[/bold]").format(
+        os=_fmt_os(os_norm)))
 
 
-@app.command(name="upgrade-version")
+@app.command(name="upgrade-version", help=tr(
+    "Upgrade the CONTROL PLANE only (one minor at a time).\n\n"
+    "The pools do not move: those that inherited the version of the control "
+    "plane are pinned to the old one. Then upgrade them one by "
+    "one (`cetic k8s pool upgrade`). For a simple patch, control plane and "
+    "pools at once: `cetic k8s upgrade-patch`. Refused (422) if a pool "
+    "would stay more than 3 minors behind."
+))
 def upgrade_version(
     cluster_id: str = typer.Argument(...),
-    k8s_version: str = typer.Option(..., "--version", "-v", help="Ex: v1.32.0"),
+    k8s_version: str = typer.Option(..., "--version", "-v", help=tr("E.g. v1.32.0")),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Met à niveau le PLAN DE CONTRÔLE seul (une mineure à la fois).
-
-    Les pools ne bougent pas : ceux qui héritaient de la version du plan de
-    contrôle sont épinglés sur l'ancienne. Mettez-les ensuite à niveau un par
-    un (`cetic k8s pool upgrade`). Pour un simple patch, plan de contrôle et
-    pools en une fois : `cetic k8s upgrade-patch`. Refusé (422) si un pool
-    resterait à plus de 3 mineures de retard.
-    """
     _validate_k8s_version(k8s_version)
     if not yes and not typer.confirm(
-        f"Mettre à niveau le plan de contrôle du cluster {cluster_id} vers "
-        f"{k8s_version} (les pools restent sur leur version) ?",
+        tr("Upgrade the control plane of cluster {cluster} to "
+           "{version} (the pools stay on their version)?").format(
+            cluster=cluster_id, version=k8s_version),
         err=True,
     ):
         raise typer.Abort()
@@ -1126,8 +1150,8 @@ def upgrade_version(
     except client.APIError as e:
         _fail(e)
     rprint(
-        f"[green]✓[/green] Plan de contrôle → {c.get('k8s_version', k8s_version)} "
-        f"(status : {c.get('status', '?')})"
+        "[green]✓[/green] " + tr("Control plane → {version} (status: {status})").format(
+            version=c.get("k8s_version", k8s_version), status=c.get("status", "?"))
     )
     cible = c.get("k8s_version") or k8s_version
     restants = [
@@ -1135,10 +1159,10 @@ def upgrade_version(
         if _norm_version(p.get("k8s_version") or cible) != _norm_version(cible)
     ]
     if restants:
-        rprint("Pools restés sur leur version, à mettre à niveau un par un :")
+        rprint(tr("Pools left on their version, to upgrade one by one:"))
         for p in restants:
             rprint(
-                f"  {p.get('name', p.get('id'))} ({p.get('k8s_version')}) : "
+                f"  {p.get('name', p.get('id'))} ({p.get('k8s_version')}): "
                 f"cetic k8s pool upgrade {cluster_id} {p.get('id')} --version {cible}"
             )
 
@@ -1147,36 +1171,34 @@ def _norm_version(v: str | None) -> str:
     return (v or "").lstrip("vV")
 
 
-@app.command(name="upgrade", hidden=True)
+@app.command(name="upgrade", hidden=True, help=tr(
+    "DEPRECATED: alias of `cetic k8s upgrade-version` (control plane only)."))
 def upgrade_deprecated(
     cluster_id: str = typer.Argument(...),
     k8s_version: str = typer.Option(..., "--version", "-v"),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """DÉPRÉCIÉ : alias de `cetic k8s upgrade-version` (plan de contrôle seul)."""
-    _warn("`cetic k8s upgrade` est déprécié : utilisez `cetic k8s upgrade-version` "
-          "(plan de contrôle seul).")
+    _warn(tr("`cetic k8s upgrade` is deprecated: use `cetic k8s upgrade-version` "
+             "(control plane only)."))
     upgrade_version(cluster_id=cluster_id, k8s_version=k8s_version, yes=yes)
 
 
-@app.command(name="upgrade-patch")
+@app.command(name="upgrade-patch", help=tr(
+    "Apply the available patch in one go: control plane then pools.\n\n"
+    "A PATCH upgrade that is paused (maintenance window over) is "
+    "offered for immediate resumption. A paused upgrade of another type "
+    "(control plane, pool, minor) is not resumed here: cancel it with "
+    "`cetic k8s upgrade-cancel`.\n\n"
+    "The target is the patch shown by `cetic k8s get` (`patch_disponible`): "
+    "control plane first, then each pool of the same minor, one after "
+    "the other (progressive replacement of the nodes, with drain). The pools of "
+    "another minor are not touched. If the available patch changes between "
+    "the display and the request, the API refuses (409): run the command again."
+))
 def upgrade_patch(
     cluster_id: str = typer.Argument(...),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Applique le patch disponible en un geste : plan de contrôle puis pools.
-
-    Une mise à niveau de PATCH en pause (fenêtre de maintenance terminée) est
-    proposée à la reprise immédiate. Une mise à niveau en pause d'un autre type
-    (plan de contrôle, pool, mineure) n'est pas reprise ici : annulez-la avec
-    `cetic k8s upgrade-cancel`.
-
-    La cible est le patch affiché par `cetic k8s get` (`patch_disponible`) :
-    plan de contrôle d'abord, puis chaque pool de la même mineure, l'un après
-    l'autre (remplacement progressif des nœuds, avec drain). Les pools d'une
-    autre mineure ne sont pas touchés. Si le patch disponible change entre
-    l'affichage et l'envoi, l'API refuse (409) : relancez la commande.
-    """
     try:
         c = client.get(f"/v1/k8s/clusters/{cluster_id}")
     except client.APIError as e:
@@ -1185,14 +1207,15 @@ def upgrade_patch(
     if op_courante and op_courante.get("statut") == "en_pause":
         if op_courante.get("type") != "patch":
             # L'API refuse (409) : seule une opération de patch se reprend ici.
-            rprint(f"[red]Mise à niveau en pause d'un autre type : "
-                   f"{_fmt_upgrade(op_courante)}.[/red]", file=sys.stderr)
-            rprint("[dim]Elle n'est pas reprise par la mise à jour de patch : annulez-la "
-                   f"d'abord (cetic k8s upgrade-cancel {cluster_id}).[/dim]", file=sys.stderr)
+            rprint("[red]" + tr("Paused upgrade of another type: {upgrade}.").format(
+                       upgrade=_fmt_upgrade(op_courante)) + "[/red]", file=sys.stderr)
+            rprint("[dim]" + tr("It is not resumed by the patch update: cancel it "
+                                "first (cetic k8s upgrade-cancel {cluster}).").format(
+                       cluster=cluster_id) + "[/dim]", file=sys.stderr)
             raise typer.Exit(1)
         if not yes and not typer.confirm(
-            f"Mise à niveau en pause : {_fmt_upgrade(op_courante)}. La reprendre "
-            "maintenant ?",
+            tr("Paused upgrade: {upgrade}. Resume it now?").format(
+                upgrade=_fmt_upgrade(op_courante)),
             err=True,
         ):
             raise typer.Abort()
@@ -1203,28 +1226,33 @@ def upgrade_patch(
             _fail(e)
         if _emit_machine(c):
             return
-        rprint(f"[green]✓[/green] Mise à niveau reprise (status : {c.get('status', '?')}).")
-        rprint(f"[dim]Suivre avec : cetic k8s upgrades {cluster_id}[/dim]")
+        rprint("[green]✓[/green] " + tr("Upgrade resumed (status: {status}).").format(
+            status=c.get("status", "?")))
+        rprint("[dim]" + tr("Follow with: cetic k8s upgrades {cluster}").format(
+            cluster=cluster_id) + "[/dim]")
         return
     patch = c.get("patch_disponible")
     if not patch:
         en_cours = _fmt_upgrade(c.get("upgrade_en_cours"))
         if en_cours:
-            rprint(f"[yellow]Mise à niveau déjà en cours : {en_cours}.[/yellow]",
+            rprint("[yellow]" + tr("Upgrade already in progress: {upgrade}.").format(
+                       upgrade=en_cours) + "[/yellow]",
                    file=sys.stderr)
         else:
-            rprint("[yellow]Aucun patch disponible pour ce cluster.[/yellow]",
+            rprint("[yellow]" + tr("No patch available for this cluster.") + "[/yellow]",
                    file=sys.stderr)
         raise typer.Exit(0)
     version = patch.get("version")
     if not version or not _K8S_VERSION_RE.match(version):
-        rprint(f"[red]Patch disponible illisible : {patch!r}.[/red]", file=sys.stderr)
+        rprint("[red]" + tr("Unreadable available patch: {patch}.").format(
+            patch=repr(patch)) + "[/red]", file=sys.stderr)
         raise typer.Exit(1)
     if patch.get("templates_ok") is False:
-        _warn(f"Aucun template {version} n'est prêt pour l'OS d'au moins un pool : "
-              "l'API refusera la mise à niveau.")
+        _warn(tr("No {version} template is ready for the OS of at least one pool: "
+                 "the API will refuse the upgrade.").format(version=version))
     if not yes and not typer.confirm(
-        f"Appliquer le patch {_fmt_patch_disponible(patch)} au cluster {cluster_id} ?",
+        tr("Apply patch {patch} to cluster {cluster}?").format(
+            patch=_fmt_patch_disponible(patch), cluster=cluster_id),
         err=True,
     ):
         raise typer.Abort()
@@ -1235,11 +1263,13 @@ def upgrade_patch(
         _fail(e)
     if _emit_machine(c):
         return
-    rprint(f"[green]✓[/green] Patch {version} lancé (status : {c.get('status', '?')}).")
+    rprint("[green]✓[/green] " + tr("Patch {version} started (status: {status}).").format(
+        version=version, status=c.get("status", "?")))
     op = _fmt_upgrade(c.get("upgrade_en_cours"))
     if op:
         rprint(f"[dim]{op}[/dim]")
-        rprint(f"[dim]Suivre avec : cetic k8s upgrades {cluster_id}[/dim]")
+        rprint("[dim]" + tr("Follow with: cetic k8s upgrades {cluster}").format(
+            cluster=cluster_id) + "[/dim]")
 
 
 def _emit_machine(c: dict) -> bool:
@@ -1252,19 +1282,18 @@ def _emit_machine(c: dict) -> bool:
     return True
 
 
-@app.command(name="upgrade-cancel")
+@app.command(name="upgrade-cancel", help=tr(
+    "Cancel the remaining steps of a PAUSED upgrade.\n\n"
+    "The pending steps become « cancelled » and the version they were to "
+    "set is restored; the steps already completed stay in place (no "
+    "rollback). A step in progress always finishes: only a paused "
+    "upgrade can be cancelled. A pool left on an older minor can "
+    "no longer create a node until it is upgraded."
+))
 def upgrade_cancel(
     cluster_id: str = typer.Argument(...),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Annule les étapes restantes d'une mise à niveau EN PAUSE.
-
-    Les étapes en attente passent « annulée » et la version qu'elles devaient
-    poser est restaurée ; les étapes déjà terminées restent en place (aucun
-    retour arrière). Une étape en cours se termine toujours : seule une mise à
-    niveau en pause s'annule. Un pool laissé sur une mineure plus ancienne ne
-    peut plus créer de nœud avant d'être mis à niveau.
-    """
     try:
         c = client.get(f"/v1/k8s/clusters/{cluster_id}")
     except client.APIError as e:
@@ -1273,79 +1302,86 @@ def upgrade_cancel(
     if not op or op.get("statut") != "en_pause":
         if op:
             statut = _UPGRADE_STATUT.get(op.get("statut", ""), op.get("statut") or "?")
-            rprint(f"[red]Mise à niveau {statut}, pas en pause : {_fmt_upgrade(op)}.[/red]",
+            rprint("[red]" + tr("Upgrade {status}, not paused: {upgrade}.").format(
+                       status=statut, upgrade=_fmt_upgrade(op)) + "[/red]",
                    file=sys.stderr)
-            rprint("[dim]Une étape en cours se termine toujours ; seule une mise à niveau "
-                   "en pause s'annule.[/dim]", file=sys.stderr)
+            rprint("[dim]" + tr("A step in progress always finishes; only a paused "
+                                "upgrade can be cancelled.") + "[/dim]", file=sys.stderr)
         else:
-            rprint("[red]Aucune mise à niveau en attente sur ce cluster.[/red]",
+            rprint("[red]" + tr("No pending upgrade on this cluster.") + "[/red]",
                    file=sys.stderr)
         raise typer.Exit(1)
     restantes = [
         (e.get("pool_name") or e.get("pool_id") or "pool") if e.get("type") == "pool"
-        else "plan de contrôle"
+        else tr("control plane")
         for e in op.get("etapes") or [] if e.get("statut") == "en_attente"
     ]
     rprint(
-        f"Mise à niveau en pause : "
-        f"{_UPGRADE_TYPE.get(op.get('type', ''), op.get('type') or '?')} vers "
-        f"{op.get('version_cible', '?')} ({op.get('origine') or '?'}).\n"
-        f"Étapes annulées : {', '.join(restantes) or 'aucune'} ; les étapes terminées "
-        "restent en place.",
+        tr("Paused upgrade: {type} to {version} ({origin}).\n"
+           "Cancelled steps: {steps}; the completed steps "
+           "stay in place.").format(
+            type=_UPGRADE_TYPE.get(op.get("type", ""), op.get("type") or "?"),
+            version=op.get("version_cible", "?"), origin=op.get("origine") or "?",
+            steps=", ".join(restantes) or tr("none")),
         file=sys.stderr,
     )
-    if not yes and not typer.confirm("Annuler cette mise à niveau ?", err=True):
+    if not yes and not typer.confirm(tr("Cancel this upgrade?"), err=True):
         raise typer.Abort()
     try:
         c = client.post(f"/v1/k8s/clusters/{cluster_id}/upgrade-cancel")
     except client.APIError as e:
         if e.status_code == 409:
-            rprint(f"[red]Erreur : {e.detail}[/red]", file=sys.stderr)
-            rprint("[dim]Seule une mise à niveau en pause s'annule ; état actuel : "
-                   f"cetic k8s upgrades {cluster_id}.[/dim]", file=sys.stderr)
+            rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]",
+                   file=sys.stderr)
+            rprint("[dim]" + tr("Only a paused upgrade can be cancelled; current state: "
+                                "cetic k8s upgrades {cluster}.").format(cluster=cluster_id)
+                   + "[/dim]", file=sys.stderr)
             raise typer.Exit(1) from None
         _fail(e)
     if _emit_machine(c):
         return
-    rprint(f"[green]✓[/green] Mise à niveau annulée (version du plan de contrôle : "
-           f"{c.get('k8s_version', '?')}, status : {c.get('status', '?')}).")
-    rprint(f"[dim]Historique : cetic k8s upgrades {cluster_id}[/dim]")
+    rprint("[green]✓[/green] " + tr("Upgrade cancelled (control plane version: "
+                                    "{version}, status: {status}).").format(
+        version=c.get("k8s_version", "?"), status=c.get("status", "?")))
+    rprint("[dim]" + tr("History: cetic k8s upgrades {cluster}").format(cluster=cluster_id)
+           + "[/dim]")
 
 
-@app.command(name="upgrades")
+@app.command(name="upgrades", help=tr(
+    "Upgrade history of the cluster (manual and automatic)."))
 def list_upgrades(
     cluster_id: str = typer.Argument(...),
     limit: int = typer.Option(50, "--limit", "-l", min=1, max=200),
 ) -> None:
-    """Historique des mises à niveau du cluster (manuelles et automatiques)."""
     try:
         items = client.get(f"/v1/k8s/clusters/{cluster_id}/upgrades",
                            params={"limit": limit})
     except client.APIError as e:
         _fail(e)
     if not _is_table():
-        render_list(items, title="Mises à niveau", columns=[])
+        render_list(items, title=tr("Upgrades"), columns=[])
         return
     rows = []
     for op in items:
         etapes = op.get("etapes") or []
         faites = sum(1 for e in etapes if e.get("statut") == "terminee")
         rows.append({
-            "date": (op.get("created_at") or "")[:16].replace("T", " ") or "—",
+            "date": (op.get("created_at") or "")[:16].replace("T", " ") or "-",
             "type": _UPGRADE_TYPE.get(op.get("type", ""), op.get("type")),
             "origine": op.get("origine"),
             "versions": f"{op.get('version_depart') or '?'} → {op.get('version_cible', '?')}",
             "statut": _UPGRADE_STATUT.get(op.get("statut", ""), op.get("statut")),
             "etapes": (f"{faites}/{len(etapes)}"
-                       + (f" ({_etapes_annulees(etapes)} annulée(s))"
-                          if _etapes_annulees(etapes) else "")) if etapes else "—",
-            "fin": (op.get("termine_at") or "")[:16].replace("T", " ") or "—",
+                       + (" (" + tr("{n} cancelled").format(n=_etapes_annulees(etapes)) + ")"
+                          if _etapes_annulees(etapes) else "")) if etapes else "-",
+            "fin": (op.get("termine_at") or "")[:16].replace("T", " ") or "-",
             "erreur": op.get("error_message"),
         })
-    render_list(rows, title=f"Mises à niveau du cluster {cluster_id[:8]} ({len(rows)})",
-                columns=[("date", "Date"), ("type", "Type"), ("origine", "Origine"),
-                         ("versions", "Versions"), ("statut", "Statut"),
-                         ("etapes", "Étapes"), ("fin", "Fin"), ("erreur", "Erreur")])
+    render_list(rows, title=tr("Upgrades of cluster {cluster} ({n})").format(
+                    cluster=cluster_id[:8], n=len(rows)),
+                columns=[("date", "Date"), ("type", "Type"), ("origine", tr("Origin")),
+                         ("versions", "Versions"), ("statut", tr("Status")),
+                         ("etapes", tr("Steps")), ("fin", tr("End")), ("erreur", tr("Error"))])
 
 
 # ── Maintenance (mise à jour automatique) ─────────────────────────────────
@@ -1354,6 +1390,8 @@ _JOURS = ("lun", "mar", "mer", "jeu", "ven", "sam", "dim")
 _JOURS_COMPLETS = ("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche")
 # Abréviations exactes ou noms complets, rien d'autre (`jeuxyz` est refusé).
 _JOURS_NOMS = {n: i + 1 for noms in (_JOURS, _JOURS_COMPLETS) for i, n in enumerate(noms)}
+# Abréviations affichées (`maintenance get`), dans la langue de la CLI.
+_JOURS_AFFICHES = (tr("Mon"), tr("Tue"), tr("Wed"), tr("Thu"), tr("Fri"), tr("Sat"), tr("Sun"))
 _HEURE_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
@@ -1366,7 +1404,8 @@ def _parse_jours(raw: str) -> list[int]:
         if re.fullmatch(r"[1-7]-[1-7]", part):
             a, b = (int(x) for x in part.split("-"))
             if a > b:
-                raise typer.BadParameter(f"Plage de jours inversée : '{part}'.")
+                raise typer.BadParameter(
+                    tr("Reversed day range: '{range}'.").format(range=part))
             jours.update(range(a, b + 1))
         elif re.fullmatch(r"[1-7]", part):
             jours.add(int(part))
@@ -1374,11 +1413,11 @@ def _parse_jours(raw: str) -> list[int]:
             jours.add(_JOURS_NOMS[part])
         else:
             raise typer.BadParameter(
-                f"Jour invalide : '{part}'. Attendu 1-7 (1 = lundi), lun…dim ou "
-                "lundi…dimanche."
+                tr("Invalid day: '{day}'. Expected 1-7 (1 = Monday), lun…dim or "
+                   "lundi…dimanche.").format(day=part)
             )
     if not jours:
-        raise typer.BadParameter("--jours : au moins un jour.")
+        raise typer.BadParameter(tr("--jours: at least one day."))
     return sorted(jours)
 
 
@@ -1391,21 +1430,24 @@ def _parse_gel(raw: str) -> dict[str, str]:
         debut, fin = date.fromisoformat(debut_s.strip()), date.fromisoformat(fin_s.strip())
     except ValueError:
         raise typer.BadParameter(
-            f"Période de gel invalide : '{raw}'. Format : AAAA-MM-JJ:AAAA-MM-JJ."
+            tr("Invalid freeze period: '{period}'. Format: YYYY-MM-DD:YYYY-MM-DD.").format(
+                period=raw)
         ) from None
     if fin < debut:
-        raise typer.BadParameter(f"Période de gel inversée : '{raw}'.")
+        raise typer.BadParameter(tr("Reversed freeze period: '{period}'.").format(period=raw))
     if (fin - debut).days + 1 > 31:
-        raise typer.BadParameter(f"Période de gel de plus de 31 jours : '{raw}'.")
+        raise typer.BadParameter(
+            tr("Freeze period longer than 31 days: '{period}'.").format(period=raw))
     return {"debut": debut.isoformat(), "fin": fin.isoformat()}
 
 
 def _fmt_fenetre(f: dict | None) -> str | None:
     if not f:
         return None
-    jours = ", ".join(_JOURS[j - 1] for j in f.get("jours") or [] if 1 <= j <= 7)
-    return (f"{jours} à {f.get('heure_debut', '?')}, {f.get('duree_heures', '?')} h "
-            f"({f.get('fuseau', '?')})")
+    jours = ", ".join(_JOURS_AFFICHES[j - 1] for j in f.get("jours") or [] if 1 <= j <= 7)
+    return tr("{days} at {start}, {hours} h ({tz})").format(
+        days=jours, start=f.get("heure_debut", "?"), hours=f.get("duree_heures", "?"),
+        tz=f.get("fuseau", "?"))
 
 
 def _fmt_prevue(p: dict | None) -> str | None:
@@ -1413,18 +1455,19 @@ def _fmt_prevue(p: dict | None) -> str | None:
         return None
     cibles = []
     if p.get("plan_de_controle"):
-        cibles.append("plan de contrôle")
+        cibles.append(tr("control plane"))
     if p.get("pools"):
-        cibles.append(f"{len(p['pools'])} pool(s)")
+        cibles.append(tr("{n} pool(s)").format(n=len(p["pools"])))
     txt = f"{p.get('type', '?')} {p.get('version', '?')}"
     if cibles:
         txt += f" ({' + '.join(cibles)})"
     if p.get("debut_prevu"):
-        txt += f", prévue le {str(p['debut_prevu'])[:16].replace('T', ' ')}"
+        txt += tr(", planned on {date}").format(
+            date=str(p["debut_prevu"])[:16].replace("T", " "))
     if p.get("force"):
-        txt += ", forcée"
+        txt += tr(", forced")
     if p.get("motif"):
-        txt += f" — {p['motif']}"
+        txt += f": {p['motif']}"
     return txt
 
 
@@ -1434,7 +1477,7 @@ def _render_maintenance(m: dict, cluster_id: str) -> None:
         return
 
     def _oui(v: Any) -> str:
-        return "oui" if v else "non"
+        return tr("yes") if v else tr("no")
 
     gels = ", ".join(f"{g.get('debut')} → {g.get('fin')}" for g in m.get("dates_gel") or [])
     view = {
@@ -1452,17 +1495,17 @@ def _render_maintenance(m: dict, cluster_id: str) -> None:
         "upgrade_en_cours": _fmt_upgrade(m.get("upgrade_en_cours")),
         "notifications": len(m.get("notifications") or []),
     }
-    render_one(view, title=f"Maintenance du cluster {cluster_id[:8]}")
+    render_one(view, title=tr("Maintenance of cluster {cluster}").format(
+        cluster=cluster_id[:8]))
 
 
-@maintenance_app.command(name="get")
+@maintenance_app.command(name="get", help=tr(
+    "Show the automatic update settings and the next run.\n\n"
+    "Defaults: automatic patch enabled, minor and major disabled, window "
+    "Tuesday→Thursday 02:00 for 4 h (Europe/Paris). A patch is applied by force "
+    "30 days after the release of its template, even without auto-patch."
+))
 def maintenance_get(cluster_id: str = typer.Argument(...)) -> None:
-    """Affiche les réglages de mise à jour automatique et la prochaine exécution.
-
-    Défauts : patch automatique activé, mineure et majeure désactivées, fenêtre
-    mardi→jeudi 02:00 pendant 4 h (Europe/Paris). Un patch est appliqué de force
-    30 jours après la sortie de son template, même sans auto-patch.
-    """
     try:
         m = client.get(f"/v1/k8s/clusters/{cluster_id}/maintenance")
     except client.APIError as e:
@@ -1470,39 +1513,42 @@ def maintenance_get(cluster_id: str = typer.Argument(...)) -> None:
     _render_maintenance(m, cluster_id)
 
 
-@maintenance_app.command(name="set")
+@maintenance_app.command(name="set", help=tr(
+    "Modify the automatic update settings (omitted field = unchanged).\n\n"
+    "The omitted window options keep the current window."
+))
 def maintenance_set(
     cluster_id: str = typer.Argument(...),
     auto_patch: bool | None = typer.Option(
-        None, "--auto-patch/--no-auto-patch", help="Patchs appliqués automatiquement."),
+        None, "--auto-patch/--no-auto-patch", help=tr("Patches applied automatically.")),
     auto_mineure: bool | None = typer.Option(
         None, "--auto-mineure/--no-auto-mineure",
-        help="Montées de mineure (1.31 → 1.32) automatiques."),
+        help=tr("Automatic minor upgrades (1.31 → 1.32).")),
     auto_majeure: bool | None = typer.Option(
-        None, "--auto-majeure/--no-auto-majeure", help="Montées de majeure automatiques."),
+        None, "--auto-majeure/--no-auto-majeure", help=tr("Automatic major upgrades.")),
     jours: str | None = typer.Option(
         None, "--jours",
-        help="Jours de la fenêtre : 2,3,4 | 2-4 | mar,mer,jeu (1 = lundi)."),
-    heure_debut: str | None = typer.Option(None, "--heure-debut", help="Début, HH:MM."),
+        help=tr("Days of the window: 2,3,4 | 2-4 | mar,mer,jeu (1 = Monday).")),
+    heure_debut: str | None = typer.Option(None, "--heure-debut", help=tr("Start, HH:MM.")),
     duree_heures: int | None = typer.Option(
-        None, "--duree-heures", min=4, max=24, help="Durée de la fenêtre (4 à 24 h)."),
-    fuseau: str | None = typer.Option(None, "--fuseau", help="Fuseau IANA (Europe/Paris)."),
+        None, "--duree-heures", min=4, max=24, help=tr("Duration of the window (4 to 24 h).")),
+    fuseau: str | None = typer.Option(
+        None, "--fuseau", help=tr("IANA time zone (Europe/Paris).")),
     gels: list[str] | None = typer.Option(
         None, "--gel",
-        help=("Période sans mise à jour AAAA-MM-JJ:AAAA-MM-JJ (répétable, 31 jours "
-              "au plus chacune, 12 au plus). Remplace la liste existante."),
+        help=tr("Period without updates YYYY-MM-DD:YYYY-MM-DD (repeatable, 31 days "
+                "at most each, 12 at most). Replaces the existing list."),
     ),
-    sans_gel: bool = typer.Option(False, "--sans-gel", help="Vide la liste des périodes de gel."),
+    sans_gel: bool = typer.Option(
+        False, "--sans-gel", help=tr("Empty the list of freeze periods.")),
 ) -> None:
-    """Modifie les réglages de mise à jour automatique (champ omis = inchangé).
-
-    Les options de fenêtre omises reprennent la fenêtre actuelle.
-    """
     if gels and sans_gel:
-        rprint("[red]--gel et --sans-gel sont incompatibles.[/red]")
+        rprint("[red]" + tr("{a} and {b} are incompatible.").format(
+            a="--gel", b="--sans-gel") + "[/red]")
         raise typer.Exit(1)
     if heure_debut is not None and not _HEURE_RE.match(heure_debut):
-        rprint(f"[red]--heure-debut invalide : '{heure_debut}' (HH:MM attendu).[/red]")
+        rprint("[red]" + tr("Invalid --heure-debut: '{value}' (HH:MM expected).").format(
+            value=heure_debut) + "[/red]")
         raise typer.Exit(1)
     body: dict[str, Any] = {}
     for key, val in (("auto_patch", auto_patch), ("auto_mineure", auto_mineure),
@@ -1511,7 +1557,7 @@ def maintenance_set(
             body[key] = val
     if gels:
         if len(gels) > 12:
-            rprint("[red]12 périodes de gel au plus.[/red]")
+            rprint("[red]" + tr("12 freeze periods at most.") + "[/red]")
             raise typer.Exit(1)
         body["dates_gel"] = [_parse_gel(g) for g in gels]
     elif sans_gel:
@@ -1536,13 +1582,13 @@ def maintenance_set(
             "fuseau": fuseau if fuseau is not None else actuelle.get("fuseau"),
         }
     if not body:
-        rprint("[yellow]Aucun paramètre à modifier.[/yellow]")
+        rprint("[yellow]" + tr("No parameter to modify.") + "[/yellow]")
         raise typer.Exit(0)
     try:
         m = client.put(f"/v1/k8s/clusters/{cluster_id}/maintenance", json=body)
     except client.APIError as e:
         _fail(e)
-    rprint("[green]✓[/green] Réglages de maintenance enregistrés.", file=sys.stderr)
+    rprint("[green]✓[/green] " + tr("Maintenance settings saved."), file=sys.stderr)
     _render_maintenance(m, cluster_id)
 
 
@@ -1563,7 +1609,7 @@ def _fmt_ca(pem: str | None) -> str | None:
     if not pem:
         return None
     n = pem.count("-----BEGIN CERTIFICATE-----")
-    return f"{n} certificat(s) PEM, {len(pem)} caractères"
+    return tr("{n} PEM certificate(s), {size} characters").format(n=n, size=len(pem))
 
 
 def _read_ca_file(path: Path) -> str:
@@ -1571,24 +1617,26 @@ def _read_ca_file(path: Path) -> str:
     try:
         pem = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
-        rprint(f"[red]--ca-file illisible ({path}) : {exc.__class__.__name__}. "
-               "Attendu un fichier PEM texte (un certificat DER doit être converti : "
-               "openssl x509 -inform der -in ca.der -out ca.pem).[/red]", file=sys.stderr)
+        rprint("[red]" + tr("Unreadable --ca-file ({path}): {error}. "
+                            "Expected a text PEM file (a DER certificate must be converted: "
+                            "openssl x509 -inform der -in ca.der -out ca.pem).").format(
+                   path=path, error=exc.__class__.__name__) + "[/red]", file=sys.stderr)
         raise typer.Exit(1) from None
     if "-----BEGIN CERTIFICATE-----" not in pem:
-        rprint(f"[red]--ca-file : {path} ne contient aucun certificat PEM "
-               "(-----BEGIN CERTIFICATE-----).[/red]", file=sys.stderr)
+        rprint("[red]" + tr("--ca-file: {path} contains no PEM certificate "
+                            "(-----BEGIN CERTIFICATE-----).").format(path=path) + "[/red]",
+               file=sys.stderr)
         raise typer.Exit(1)
     if len(pem) > _CA_PEM_MAX:
-        rprint(f"[red]--ca-file : {len(pem)} caractères, {_CA_PEM_MAX} au plus.[/red]",
+        rprint("[red]" + tr("--ca-file: {size} characters, {max} at most.").format(
+                   size=len(pem), max=_CA_PEM_MAX) + "[/red]",
                file=sys.stderr)
         raise typer.Exit(1)
     return pem
 
 
-@oidc_app.command(name="get")
+@oidc_app.command(name="get", help=tr("Show the SSO (OIDC) configuration of the cluster."))
 def oidc_get(cluster_id: str = typer.Argument(...)) -> None:
-    """Affiche la configuration SSO (OIDC) du cluster."""
     try:
         c = client.get(f"/v1/k8s/clusters/{cluster_id}")
     except client.APIError as e:
@@ -1603,62 +1651,65 @@ def oidc_get(cluster_id: str = typer.Argument(...)) -> None:
             print(json.dumps(o, ensure_ascii=False, indent=2))
         return
     if not o:
-        rprint("[yellow]SSO non configuré sur ce cluster (cetic k8s oidc set).[/yellow]")
+        rprint("[yellow]" + tr("SSO not configured on this cluster (cetic k8s oidc set).")
+               + "[/yellow]")
         return
     vue = dict(o)
     vue["ca_pem"] = _fmt_ca(o.get("ca_pem"))
-    render_one(vue, title=f"SSO du cluster {c.get('name', cluster_id)}")
+    render_one(vue, title=tr("SSO of cluster {cluster}").format(
+        cluster=c.get("name", cluster_id)))
 
 
-@oidc_app.command(name="set")
+@oidc_app.command(name="set", help=tr(
+    "Configure the SSO of the cluster on your identity provider (OIDC).\n\n"
+    "The omitted options keep their current value (CA and scopes included), or "
+    "their default if the SSO is not configured yet. The confirmation lists what "
+    "changes. The apiserver restarts if the configuration changes (brief "
+    "API outage on the Starter plan). Then: `cetic k8s kubeconfig <ID> "
+    "--mode sso` (or `--mode sso-private` through the private endpoint), and "
+    "(Cluster)RoleBinding on your prefixed groups (e.g. `oidc:admins`)."
+))
 def oidc_set(
     cluster_id: str = typer.Argument(...),
     issuer_url: str | None = typer.Option(
         None, "--issuer-url",
-        help=("URL de l'émetteur OIDC (https, port 443, joignable publiquement). "
-              "Requise si le SSO n'est pas encore configuré.")),
+        help=tr("URL of the OIDC issuer (https, port 443, publicly reachable). "
+                "Required if the SSO is not configured yet.")),
     client_id: str | None = typer.Option(
         None, "--client-id",
-        help="Identifiant du client OIDC. Requis si le SSO n'est pas encore configuré."),
+        help=tr("Identifier of the OIDC client. Required if the SSO is not configured yet.")),
     username_claim: str | None = typer.Option(None, "--username-claim",
-                                              help="Défaut : email."),
+                                              help=tr("Default: email.")),
     username_prefix: str | None = typer.Option(None, "--username-prefix",
-                                               help="Défaut : oidc:."),
+                                               help=tr("Default: oidc:.")),
     groups_claim: str | None = typer.Option(
-        None, "--groups-claim", help="Claim des groupes (défaut : groups ; cf. --no-groups)."),
+        None, "--groups-claim",
+        help=tr("Claim of the groups (default: groups; see --no-groups).")),
     no_groups: bool = typer.Option(
-        False, "--no-groups", help="Ne lit aucun claim de groupes."),
+        False, "--no-groups", help=tr("Read no groups claim.")),
     groups_prefix: str | None = typer.Option(None, "--groups-prefix",
-                                             help="Défaut : oidc:."),
+                                             help=tr("Default: oidc:.")),
     extra_scopes: list[str] | None = typer.Option(
         None, "--scope",
-        help="Scope OIDC supplémentaire (répétable, 10 au plus). Remplace la liste."),
-    no_scopes: bool = typer.Option(False, "--no-scopes", help="Vide la liste des scopes."),
+        help=tr("Additional OIDC scope (repeatable, 10 at most). Replaces the list.")),
+    no_scopes: bool = typer.Option(False, "--no-scopes", help=tr("Empty the list of scopes.")),
     ca_file: Path | None = typer.Option(
         None, "--ca-file", dir_okay=False,
-        help="CA (PEM) de l'émetteur s'il n'est pas signé par une autorité publique."),
-    no_ca: bool = typer.Option(False, "--no-ca", help="Retire la CA configurée."),
+        help=tr("CA (PEM) of the issuer if it is not signed by a public authority.")),
+    no_ca: bool = typer.Option(False, "--no-ca", help=tr("Remove the configured CA.")),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Configure le SSO du cluster sur votre fournisseur d'identité (OIDC).
-
-    Les options omises gardent la valeur actuelle (CA et scopes compris), ou
-    leur défaut si le SSO n'est pas encore configuré. La confirmation liste ce
-    qui change. L'apiserver redémarre si la configuration change (coupure
-    brève de l'API sur le plan Starter). Ensuite : `cetic k8s kubeconfig <ID>
-    --mode sso` (ou `--mode sso-private` par l'endpoint privé), et des
-    (Cluster)RoleBinding sur vos groupes préfixés (ex. `oidc:admins`).
-    """
-    for a, b, msg in ((groups_claim, no_groups, "--groups-claim et --no-groups"),
-                      (extra_scopes, no_scopes, "--scope et --no-scopes"),
-                      (ca_file, no_ca, "--ca-file et --no-ca")):
+    for a, b, opts in ((groups_claim, no_groups, ("--groups-claim", "--no-groups")),
+                       (extra_scopes, no_scopes, ("--scope", "--no-scopes")),
+                       (ca_file, no_ca, ("--ca-file", "--no-ca"))):
         if a and b:
-            rprint(f"[red]{msg} sont incompatibles.[/red]", file=sys.stderr)
+            rprint("[red]" + tr("{a} and {b} are incompatible.").format(
+                a=opts[0], b=opts[1]) + "[/red]", file=sys.stderr)
             raise typer.Exit(1)
     if issuer_url is not None:
         issuer_url = issuer_url.strip()
     if issuer_url is not None and not issuer_url.lower().startswith("https://"):
-        rprint("[red]--issuer-url doit être en https://.[/red]", file=sys.stderr)
+        rprint("[red]" + tr("--issuer-url must use https://.") + "[/red]", file=sys.stderr)
         raise typer.Exit(1)
     ca_pem = _read_ca_file(ca_file) if ca_file else None
     try:
@@ -1684,58 +1735,63 @@ def oidc_set(
     manquants = [f"--{k.replace('_', '-')}" for k in ("issuer_url", "client_id")
                  if not body[k]]
     if manquants:
-        rprint(f"[red]SSO non configuré : {' et '.join(manquants)} requis.[/red]",
+        rprint("[red]" + tr("SSO not configured: {options} required.").format(
+                   options=tr(" and ").join(manquants)) + "[/red]",
                file=sys.stderr)
         raise typer.Exit(1)
 
     def _montre(k: str, v: Any) -> str:
         if k == "ca_pem":
-            return _fmt_ca(v) or "aucune"
+            return _fmt_ca(v) or tr("none")
         if isinstance(v, list):
-            return ", ".join(v) or "aucun"
-        return "aucun" if v is None else str(v)
+            return ", ".join(v) or tr("none")
+        return tr("none") if v is None else str(v)
 
     if actuelle:
-        changes = [f"  {k} : {_montre(k, base[k])} → {_montre(k, body[k])}"
+        changes = [f"  {k}: {_montre(k, base[k])} → {_montre(k, body[k])}"
                    for k in _OIDC_CLES if base[k] != body[k]]
         if not changes:
-            rprint("[yellow]Configuration SSO identique : rien à changer.[/yellow]")
+            rprint("[yellow]" + tr("Identical SSO configuration: nothing to change.")
+                   + "[/yellow]")
             raise typer.Exit(0)
     else:
-        changes = [f"  {k} : {_montre(k, body[k])}" for k in _OIDC_CLES]
-    entete = "Modifications du SSO" if actuelle else "Nouvelle configuration SSO"
-    rprint(f"{entete} du cluster {cluster_id} :\n" + "\n".join(changes), file=sys.stderr)
+        changes = [f"  {k}: {_montre(k, body[k])}" for k in _OIDC_CLES]
+    entete = (tr("SSO changes of cluster {cluster}:") if actuelle
+              else tr("New SSO configuration of cluster {cluster}:")).format(cluster=cluster_id)
+    rprint(entete + "\n" + "\n".join(changes), file=sys.stderr)
     if not yes and not typer.confirm(
-        "Appliquer ? L'apiserver redémarre.", err=True,
+        tr("Apply? The apiserver restarts."), err=True,
     ):
         raise typer.Abort()
     try:
         client.put(f"/v1/k8s/clusters/{cluster_id}/oidc", json=body)
     except client.APIError as e:
         _fail(e)
-    rprint("[green]✓[/green] SSO configuré.")
-    rprint(f"[dim]Kubeconfig : cetic k8s kubeconfig {cluster_id} --mode sso "
-           "(ou --mode sso-private depuis le VPN ou le VNet)[/dim]")
-    rprint(f"[dim]Droits : kubectl create clusterrolebinding … "
-           f"--group={body['groups_prefix']}<groupe>[/dim]")
+    rprint("[green]✓[/green] " + tr("SSO configured."))
+    rprint("[dim]" + tr("Kubeconfig: cetic k8s kubeconfig {cluster} --mode sso "
+                        "(or --mode sso-private from the VPN or the VNet)").format(
+        cluster=cluster_id) + "[/dim]")
+    rprint("[dim]" + tr("Rights: kubectl create clusterrolebinding … "
+                        "--group={prefix}<group>").format(prefix=body["groups_prefix"])
+           + "[/dim]")
 
 
-@oidc_app.command(name="delete")
+@oidc_app.command(name="delete", help=tr(
+    "Remove the SSO of the cluster (idempotent; the apiserver restarts if it was "
+    "configured). The certificate kubeconfig remains the administrator access."))
 def oidc_delete(
     cluster_id: str = typer.Argument(...),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Retire le SSO du cluster (idempotent ; l'apiserver redémarre s'il était
-    configuré). Le kubeconfig par certificat reste l'accès administrateur."""
     if not yes and not typer.confirm(
-        f"Retirer le SSO du cluster {cluster_id} ?", err=True
+        tr("Remove the SSO of cluster {cluster}?").format(cluster=cluster_id), err=True
     ):
         raise typer.Abort()
     try:
         client.delete(f"/v1/k8s/clusters/{cluster_id}/oidc")
     except client.APIError as e:
         _fail(e)
-    rprint("[green]✓[/green] SSO retiré.")
+    rprint("[green]✓[/green] " + tr("SSO removed."))
 
 
 # ── DNS personnalisé et DNS privé (cetic-cloud-platform#2181) ─────────────
@@ -1747,32 +1803,32 @@ _DNS_LABEL = r"(?!-)[a-z0-9_-]{1,63}(?<!-)"
 _DNS_FQDN_RE = re.compile(rf"^{_DNS_LABEL}(\.{_DNS_LABEL})*$")
 
 _DNS_STATUTS = {
-    "applied": "appliqué",
-    "pending": "en attente",
-    "error": "erreur",
-    "unsupported": "non pris en charge",
+    "applied": tr("applied"),
+    "pending": tr("pending"),
+    "error": tr("error"),
+    "unsupported": tr("not supported"),
 }
 _DNS_MOTIFS = {
-    "resolver_not_ready": "résolveur DNS du VPC pas encore prêt",
-    "resolver_unavailable": "résolveur DNS du VPC indisponible",
-    "suspended": "suspendu par la plateforme",
-    "nodes_outside_subnet": "nœuds hors du sous-réseau du résolveur",
-    "cluster_unreachable": "cluster injoignable",
-    "client_coredns_config_invalid": "configuration coredns-custom invalide",
-    "platform_render_suspended": "rendu suspendu par la plateforme",
-    "resolver_address_invalid": "adresse du résolveur invalide",
-    "denylisted": "domaine réservé",
-    "cluster_domain": "domaine du cluster",
-    "cluster_range": "plage du cluster",
-    "client_conflict": "déclaré dans votre coredns-custom",
-    "invalid_name": "nom invalide",
-    "custom_dns_conflict": "porté par le DNS personnalisé",
-    "invalid_server": "serveur refusé",
+    "resolver_not_ready": tr("VPC DNS resolver not ready yet"),
+    "resolver_unavailable": tr("VPC DNS resolver unavailable"),
+    "suspended": tr("suspended by the platform"),
+    "nodes_outside_subnet": tr("nodes outside the subnet of the resolver"),
+    "cluster_unreachable": tr("cluster unreachable"),
+    "client_coredns_config_invalid": tr("invalid coredns-custom configuration"),
+    "platform_render_suspended": tr("rendering suspended by the platform"),
+    "resolver_address_invalid": tr("invalid resolver address"),
+    "denylisted": tr("reserved domain"),
+    "cluster_domain": tr("cluster domain"),
+    "cluster_range": tr("cluster range"),
+    "client_conflict": tr("declared in your coredns-custom"),
+    "invalid_name": tr("invalid name"),
+    "custom_dns_conflict": tr("handled by the custom DNS"),
+    "invalid_server": tr("server refused"),
 }
 
 
 def _dns_statut(s: str | None) -> str:
-    return _DNS_STATUTS.get(s or "", s or "—")
+    return _DNS_STATUTS.get(s or "", s or "-")
 
 
 def _dns_motif(m: str | None) -> str:
@@ -1819,27 +1875,34 @@ def _parse_custom_dns(valeurs: list[str]) -> list[dict[str, Any]]:
         domaine = _normaliser_domaine(domaine)
         if not sep or not domaine:
             raise typer.BadParameter(
-                f"'{brut}' : forme attendue DOMAINE=IP[,IP] (ex. corp.example=10.0.1.10).")
+                tr("'{value}': expected form DOMAIN=IP[,IP] (e.g. "
+                   "corp.example=10.0.1.10).").format(value=brut))
         if not _domaine_valide(domaine):
-            raise typer.BadParameter(f"'{domaine}' : nom de domaine invalide.")
+            raise typer.BadParameter(
+                tr("'{domain}': invalid domain name.").format(domain=domaine))
         if _domaine_reserve(domaine):
             raise typer.BadParameter(
-                f"'{domaine}' : domaine réservé au cluster (cluster.local, local, arpa).")
+                tr("'{domain}': domain reserved for the cluster (cluster.local, local, "
+                   "arpa).").format(domain=domaine))
         if domaine in vus:
-            raise typer.BadParameter(f"'{domaine}' : domaine saisi deux fois.")
+            raise typer.BadParameter(
+                tr("'{domain}': domain entered twice.").format(domain=domaine))
         ips = [s.strip() for s in serveurs.split(",") if s.strip()]
         if not 1 <= len(ips) <= _DNS_SERVEURS_MAX:
             raise typer.BadParameter(
-                f"'{domaine}' : indiquez 1 ou 2 adresses de serveur DNS.")
+                tr("'{domain}': give 1 or 2 DNS server addresses.").format(domain=domaine))
         if len(set(ips)) != len(ips):
-            raise typer.BadParameter(f"'{domaine}' : la même adresse est saisie deux fois.")
+            raise typer.BadParameter(
+                tr("'{domain}': the same address is entered twice.").format(domain=domaine))
         for ip in ips:
             if not _ipv4_unicast(ip):
-                raise typer.BadParameter(f"'{ip}' : adresse IPv4 unicast attendue.")
+                raise typer.BadParameter(
+                    tr("'{ip}': unicast IPv4 address expected.").format(ip=ip))
         vus.add(domaine)
         entrees.append({"domain": domaine, "servers": ips})
     if len(entrees) > CUSTOM_DNS_MAX:
-        raise typer.BadParameter(f"{CUSTOM_DNS_MAX} domaines au plus ({len(entrees)} saisis).")
+        raise typer.BadParameter(tr("{max} domains at most ({n} entered).").format(
+            max=CUSTOM_DNS_MAX, n=len(entrees)))
     return entrees
 
 
@@ -1858,17 +1921,17 @@ def _fmt_private_dns(pd: dict | None) -> str | None:
     statut = _dns_statut(pd.get("status"))
     zones = pd.get("zones") or []
     domaines = pd.get("custom_domains") or []
-    parts = [f"{len(zones)} zone(s) du VPC"]
+    parts = [tr("{n} VPC zone(s)").format(n=len(zones))]
     if domaines:
-        parts.append(f"{len(domaines)} domaine(s) personnalisé(s)")
+        parts.append(tr("{n} custom domain(s)").format(n=len(domaines)))
     if pd.get("excluded"):
-        parts.append(f"{len(pd['excluded'])} exclue(s)")
+        parts.append(tr("{n} excluded").format(n=len(pd["excluded"])))
     detail = ""
     if pd.get("status") == "error":
-        detail = f" : {pd.get('error') or _dns_motif(pd.get('error_code')) or '?'}"
+        detail = f": {pd.get('error') or _dns_motif(pd.get('error_code')) or '?'}"
     elif pd.get("pending_reason"):
         detail = f" ({_dns_motif(pd['pending_reason'])})"
-    return f"{statut}{detail} — {', '.join(parts)}"
+    return f"{statut}{detail}; {', '.join(parts)}"
 
 
 def _private_dns_view(c: dict) -> dict[str, Any]:
@@ -1882,27 +1945,28 @@ def _private_dns_view(c: dict) -> dict[str, Any]:
         etat = etats.get(e.get("domain"))
         if etat:
             txt += f" ({_dns_statut(etat.get('status'))}"
-            txt += f" : {_dns_motif(etat['reason'])})" if etat.get("reason") else ")"
+            txt += f": {_dns_motif(etat['reason'])})" if etat.get("reason") else ")"
         return txt
 
     vue: dict[str, Any] = {
-        "DNS personnalisé": " ; ".join(_ligne(e) for e in c.get("custom_dns") or []) or None,
-        "État": _dns_statut(pd.get("status")) if pd else "aucun DNS privé ni personnalisé",
+        tr("Custom DNS"): " ; ".join(_ligne(e) for e in c.get("custom_dns") or []) or None,
+        tr("State"): (_dns_statut(pd.get("status")) if pd
+                      else tr("no private or custom DNS")),
     }
     if pd.get("pending_reason"):
-        vue["En attente"] = _dns_motif(pd["pending_reason"])
+        vue[tr("Pending")] = _dns_motif(pd["pending_reason"])
     if pd.get("error") or pd.get("error_code"):
-        vue["Erreur"] = pd.get("error") or _dns_motif(pd.get("error_code"))
+        vue[tr("Error")] = pd.get("error") or _dns_motif(pd.get("error_code"))
     if pd:
-        vue["Résolveur du VPC"] = pd.get("resolver_ip")
-        vue["Zones du VPC"] = " ; ".join(
+        vue[tr("VPC resolver")] = pd.get("resolver_ip")
+        vue[tr("VPC zones")] = " ; ".join(
             f"{z.get('name')} ({_dns_statut(z.get('status'))})"
             for z in pd.get("zones") or []) or None
         if pd.get("excluded"):
-            vue["Zones exclues"] = " ; ".join(
+            vue[tr("Excluded zones")] = " ; ".join(
                 f"{x.get('zone')} ({_dns_motif(x.get('reason'))})" for x in pd["excluded"])
-        vue["Appliqué le"] = pd.get("applied_at")
-        vue["Vérifié le"] = pd.get("checked_at")
+        vue[tr("Applied on")] = pd.get("applied_at")
+        vue[tr("Checked on")] = pd.get("checked_at")
     return vue
 
 
@@ -1915,15 +1979,15 @@ def _render_dns(c: dict, cluster_id: str) -> None:
         else:
             print(json.dumps(brut, ensure_ascii=False, indent=2, default=str))
         return
-    render_one(_private_dns_view(c), title=f"DNS du cluster {c.get('name', cluster_id)}")
+    render_one(_private_dns_view(c), title=tr("DNS of cluster {cluster}").format(
+        cluster=c.get("name", cluster_id)))
 
 
-@dns_app.command(name="get")
+@dns_app.command(name="get", help=tr(
+    "Show the custom DNS and the state of the private DNS of the cluster.\n\n"
+    "Private DNS: the private DNS zones of the VPC are added automatically to the CoreDNS "
+    "of the cluster; the custom DNS forwards domains to your servers."))
 def dns_get(cluster_id: str = typer.Argument(...)) -> None:
-    """Affiche le DNS personnalisé et l'état du DNS privé du cluster.
-
-    DNS privé : les zones DNS privées du VPC sont ajoutées d'office au CoreDNS
-    du cluster ; le DNS personnalisé renvoie des domaines vers vos serveurs."""
     try:
         c = client.get(f"/v1/k8s/clusters/{cluster_id}")
     except client.APIError as e:
@@ -1939,21 +2003,20 @@ def _put_custom_dns(cluster_id: str, entrees: list[dict[str, Any]]) -> dict:
         _fail(e)
 
 
-@dns_app.command(name="set")
+@dns_app.command(name="set", help=tr(
+    "Set the custom DNS of the cluster (replaces the whole list).\n\n"
+    "Example: `cetic k8s dns set <ID> -d corp.example=10.0.1.10,10.0.1.11`. "
+    "No restart: CoreDNS reloads its configuration, active within 2 minutes at "
+    "most. To remove everything: `cetic k8s dns clear <ID>`."))
 def dns_set(
     cluster_id: str = typer.Argument(...),
     domain: list[str] = typer.Option(
         ..., "--domain", "-d",
-        help=("DOMAINE=IP[,IP] : domaine résolu par 1 ou 2 de vos serveurs DNS (le "
-              "second en secours), dans un sous-réseau du VPC du cluster, port 53. "
-              f"Répétable, {CUSTOM_DNS_MAX} au plus.")),
+        help=tr("DOMAIN=IP[,IP]: domain resolved by 1 or 2 of your DNS servers (the "
+                "second as a fallback), in a subnet of the VPC of the cluster, port 53. "
+                "Repeatable, {max} at most.").format(max=CUSTOM_DNS_MAX)),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Définit le DNS personnalisé du cluster (remplace toute la liste).
-
-    Exemple : `cetic k8s dns set <ID> -d corp.example=10.0.1.10,10.0.1.11`.
-    Sans redémarrage : CoreDNS recharge sa configuration, active en 2 minutes au
-    plus. Pour tout retirer : `cetic k8s dns clear <ID>`."""
     entrees = _parse_custom_dns(domain)
     try:
         c = client.get(f"/v1/k8s/clusters/{cluster_id}")
@@ -1962,91 +2025,95 @@ def dns_set(
     actuelle = c.get("custom_dns") or []
     if [{"domain": e.get("domain"), "servers": list(e.get("servers") or [])}
             for e in actuelle] == entrees:
-        rprint("[yellow]DNS personnalisé identique : rien à changer.[/yellow]", file=sys.stderr)
+        rprint("[yellow]" + tr("Identical custom DNS: nothing to change.") + "[/yellow]",
+               file=sys.stderr)
         if not _is_table():
             _render_dns(c, cluster_id)
         raise typer.Exit(0)
-    rprint(f"DNS personnalisé du cluster {cluster_id} :\n"
-           f"  actuel  : {_fmt_custom_dns(actuelle) or 'aucun'}\n"
-           f"  nouveau : {_fmt_custom_dns(entrees)}", file=sys.stderr)
-    if not yes and not typer.confirm("Appliquer ?", err=True):
+    rprint(tr("Custom DNS of cluster {cluster}:\n"
+              "  current: {current}\n"
+              "  new    : {new}").format(cluster=cluster_id,
+                                         current=_fmt_custom_dns(actuelle) or tr("none"),
+                                         new=_fmt_custom_dns(entrees)), file=sys.stderr)
+    if not yes and not typer.confirm(tr("Apply?"), err=True):
         raise typer.Abort()
     c = _put_custom_dns(cluster_id, entrees)
     if not _is_table():
         _render_dns(c, cluster_id)
         return
-    rprint("[green]✓[/green] DNS personnalisé enregistré (actif en 2 minutes au plus).")
-    rprint(f"[dim]Suivi : cetic k8s dns get {cluster_id}[/dim]")
+    rprint("[green]✓[/green] " + tr("Custom DNS saved (active within 2 minutes at most)."))
+    rprint("[dim]" + tr("Follow-up: cetic k8s dns get {cluster}").format(cluster=cluster_id)
+           + "[/dim]")
 
 
-@dns_app.command(name="clear")
+@dns_app.command(name="clear", help=tr(
+    "Empty the custom DNS of the cluster (idempotent). The private DNS zones "
+    "of the VPC, added automatically, stay in place."))
 def dns_clear(
     cluster_id: str = typer.Argument(...),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Vide le DNS personnalisé du cluster (idempotent). Les zones DNS privées
-    du VPC, ajoutées d'office, restent en place."""
     if not yes and not typer.confirm(
-        f"Retirer tout le DNS personnalisé du cluster {cluster_id} ?", err=True
+        tr("Remove all the custom DNS of cluster {cluster}?").format(cluster=cluster_id),
+        err=True
     ):
         raise typer.Abort()
     c = _put_custom_dns(cluster_id, [])
     if not _is_table():
         _render_dns(c, cluster_id)
         return
-    rprint("[green]✓[/green] DNS personnalisé retiré.")
+    rprint("[green]✓[/green] " + tr("Custom DNS removed."))
 
 
-@app.command(name="attach-ip")
+@app.command(name="attach-ip", help=tr("Attach a public IP to the apiserver of the cluster."))
 def attach_ip(
     cluster_id: str = typer.Argument(...),
-    public_ip_id: str = typer.Option(..., "--ip", help="UUID d'une IP publique du tenant"),
+    public_ip_id: str = typer.Option(..., "--ip", help=tr("UUID of a public IP of the tenant")),
 ) -> None:
-    """Attache une IP publique à l'apiserver du cluster."""
     try:
         c = client.post(f"/v1/k8s/clusters/{cluster_id}/attach-ip",
                         json={"public_ip_id": public_ip_id})
     except client.APIError as e:
         _fail(e)
-    rprint(f"[green]✓[/green] IP attachée. Apiserver : {c.get('public_ip_address', '?')}")
+    rprint("[green]✓[/green] " + tr("IP attached. Apiserver: {address}").format(
+        address=c.get("public_ip_address", "?")))
 
 
-@app.command(name="detach-ip")
+@app.command(name="detach-ip", help=tr("Detach the public IP from the apiserver of the cluster."))
 def detach_ip(
     cluster_id: str = typer.Argument(...),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Détache l'IP publique de l'apiserver du cluster."""
-    if not yes and not typer.confirm(f"Détacher l'IP publique du cluster {cluster_id} ?"):
+    if not yes and not typer.confirm(
+            tr("Detach the public IP of cluster {cluster}?").format(cluster=cluster_id)):
         raise typer.Abort()
     try:
         client.post(f"/v1/k8s/clusters/{cluster_id}/detach-ip")
     except client.APIError as e:
         _fail(e)
-    rprint("[green]✓[/green] IP détachée.")
+    rprint("[green]✓[/green] " + tr("IP detached."))
 
 
-@app.command()
+@app.command(help=tr("Delete a cluster (cascade nodes + namespaces)."))
 def delete(
     cluster_id: str = typer.Argument(...),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Supprime un cluster (cascade nodes + namespaces)."""
-    if not yes and not typer.confirm(f"Supprimer le cluster {cluster_id} (CASCADE) ?"):
+    if not yes and not typer.confirm(
+            tr("Delete cluster {cluster} (CASCADE)?").format(cluster=cluster_id)):
         raise typer.Abort()
     try:
         client.delete(f"/v1/k8s/clusters/{cluster_id}")
     except client.APIError as e:
         _fail(e)
-    rprint("[green]✓[/green] Cluster en cours de suppression.")
+    rprint("[green]✓[/green] " + tr("Cluster being deleted."))
 
 
 # ── Node pools ────────────────────────────────────────────────────────────
 
 
-@pool_app.command(name="list")
+@pool_app.command(name="list", help=tr("List the node pools of a cluster."))
 def list_pools(cluster_id: str = typer.Argument(...)) -> None:
-    """Liste les node pools d'un cluster."""
     try:
         items = client.get(f"/v1/k8s/clusters/{cluster_id}/node-pools")
     except client.APIError as e:
@@ -2061,21 +2128,26 @@ def list_pools(cluster_id: str = typer.Argument(...)) -> None:
     rows = [
         {"id": p["id"], "name": p["name"], "plan": p["plan"],
          "replicas": p["replicas"],
-         "version": _fmt_pool_version(p.get("k8s_version"), cp_version),
-         "disk": f"{p['disk_gb']} Go" if p.get("disk_gb") else "(plan)",
-         "min": p.get("min_size") or "—",
-         "max": p.get("max_size") or "—",
+         # json/yaml : valeurs d'avant la traduction, lues par des scripts (#2540).
+         "version": shown(_fmt_pool_version(p.get("k8s_version"), cp_version),
+                          _legacy_pool_version(p.get("k8s_version"), cp_version)),
+         "disk": (shown(tr("{size} GB").format(size=p["disk_gb"]),
+                        f"{p['disk_gb']} Go")  # i18n: keep
+                  if p.get("disk_gb") else "(plan)"),
+         "min": p.get("min_size") or "-",
+         "max": p.get("max_size") or "-",
          "status": p["status"]}
         for p in items
     ]
-    render_list(rows, title=f"Pools du cluster {cluster_id[:8]} ({len(rows)})",
-                columns=[("id", "ID"), ("name", "Nom"), ("plan", "Plan"),
+    render_list(rows, title=tr("Pools of cluster {cluster} ({n})").format(
+                    cluster=cluster_id[:8], n=len(rows)),
+                columns=[("id", "ID"), ("name", tr("Name")), ("plan", "Plan"),
                          ("replicas", "Replicas"), ("version", "Version"),
-                         ("disk", "Disque"), ("min", "Min"), ("max", "Max"),
-                         ("status", "Statut")])
+                         ("disk", tr("Disk")), ("min", "Min"), ("max", "Max"),
+                         ("status", tr("Status"))])
 
 
-@pool_app.command()
+@pool_app.command(help=tr("Create a node pool."))
 def create(
     cluster_id: str = typer.Argument(...),
     name: str = typer.Option(..., "--name", "-n"),
@@ -2087,26 +2159,26 @@ def create(
     ),
     k8s_version: str | None = typer.Option(
         None, "--version",
-        help=(
-            "Version Kubernetes (workers) du pool (ex: 1.34.8). Omis = hérite du "
-            "control plane. Doit être ≤ celle du control plane (le backend re-valide)."
+        help=tr(
+            "Kubernetes version (workers) of the pool (e.g. 1.34.8). Omitted = inherits the "
+            "control plane one. Must be ≤ the control plane one (the backend re-validates)."
         ),
     ),
-    min_size: int | None = typer.Option(None, "--min", help="Active autoscaler"),
+    min_size: int | None = typer.Option(None, "--min", help=tr("Enables the autoscaler")),
     max_size: int | None = typer.Option(None, "--max"),
     labels: list[str] | None = typer.Option(
         None, "--label",
-        help="Label nœud au format key=value (répétable). Ex: --label env=prod --label zone=fr"
+        help=tr("Node label in key=value format (repeatable). "
+                "E.g. --label env=prod --label zone=fr")
     ),
     taints: list[str] | None = typer.Option(
         None, "--taint",
-        help=(
-            "Taint nœud au format key=value:effect ou key:effect (répétable). "
+        help=tr(
+            "Node taint in key=value:effect or key:effect format (repeatable). "
             "effect ∈ NoSchedule|PreferNoSchedule|NoExecute"
         ),
     ),
 ) -> None:
-    """Crée un node pool."""
     if k8s_version is not None:
         _validate_k8s_version(k8s_version)
     body: dict = {"name": name, "plan": plan, "replicas": replicas}
@@ -2127,54 +2199,55 @@ def create(
         p = client.post(f"/v1/k8s/clusters/{cluster_id}/node-pools", json=body)
     except client.APIError as e:
         _fail(e)
-    rprint(f"[green]✓[/green] Pool créé : [bold]{p['id']}[/bold]")
+    rprint("[green]✓[/green] " + tr("Pool created: [bold]{id}[/bold]").format(id=p["id"]))
 
 
-@pool_app.command()
+@pool_app.command(help=tr("Modify a pool (replicas, autoscaler bounds, labels, taints)."))
 def update(
     cluster_id: str = typer.Argument(...),
     pool_id: str = typer.Argument(...),
     replicas: int | None = typer.Option(None, "--replicas"),
     k8s_version: str | None = typer.Option(
         None, "--version",
-        help=(
-            "Pin/upgrade la version Kubernetes (workers) du pool (ex: 1.34.8). "
-            "Doit être ≤ celle du control plane (le backend re-valide → 422). "
-            "Pour une mise à niveau suivie : cetic k8s pool upgrade."
+        help=tr(
+            "Pin/upgrade the Kubernetes version (workers) of the pool (e.g. 1.34.8). "
+            "Must be ≤ the control plane one (the backend re-validates → 422). "
+            "For a tracked upgrade: cetic k8s pool upgrade."
         ),
     ),
     min_size: int | None = typer.Option(None, "--min"),
     max_size: int | None = typer.Option(None, "--max"),
     labels: list[str] | None = typer.Option(
         None, "--label",
-        help=(
-            "Label nœud au format key=value (répétable). "
-            "Remplace l'ensemble des labels existants si au moins un est passé."
+        help=tr(
+            "Node label in key=value format (repeatable). "
+            "Replaces all the existing labels if at least one is passed."
         ),
     ),
     taints: list[str] | None = typer.Option(
         None, "--taint",
-        help=(
-            "Taint nœud au format key=value:effect ou key:effect (répétable). "
-            "Remplace l'ensemble des taints existants si au moins un est passé. "
+        help=tr(
+            "Node taint in key=value:effect or key:effect format (repeatable). "
+            "Replaces all the existing taints if at least one is passed. "
             "effect ∈ NoSchedule|PreferNoSchedule|NoExecute"
         ),
     ),
     labels_clear: bool = typer.Option(
         False, "--labels-clear",
-        help="Vide tous les labels du pool (incompatible avec --label).",
+        help=tr("Empty all the labels of the pool (incompatible with --label)."),
     ),
     taints_clear: bool = typer.Option(
         False, "--taints-clear",
-        help="Vide tous les taints du pool (incompatible avec --taint).",
+        help=tr("Empty all the taints of the pool (incompatible with --taint)."),
     ),
 ) -> None:
-    """Modifie un pool (replicas, bornes autoscaler, labels, taints)."""
     if labels and labels_clear:
-        rprint("[red]--label et --labels-clear sont incompatibles.[/red]")
+        rprint("[red]" + tr("{a} and {b} are incompatible.").format(
+            a="--label", b="--labels-clear") + "[/red]")
         raise typer.Exit(1)
     if taints and taints_clear:
-        rprint("[red]--taint et --taints-clear sont incompatibles.[/red]")
+        rprint("[red]" + tr("{a} and {b} are incompatible.").format(
+            a="--taint", b="--taints-clear") + "[/red]")
         raise typer.Exit(1)
     if k8s_version is not None:
         _validate_k8s_version(k8s_version)
@@ -2197,35 +2270,36 @@ def update(
     elif taints_clear:
         body["taints"] = []
     if not body:
-        rprint("[yellow]Aucun paramètre à modifier.[/yellow]")
+        rprint("[yellow]" + tr("No parameter to modify.") + "[/yellow]")
         raise typer.Exit(0)
     try:
         p = client.patch(f"/v1/k8s/clusters/{cluster_id}/node-pools/{pool_id}", json=body)
     except client.APIError as e:
         _fail(e)
-    rprint(f"[green]✓[/green] Pool mis à jour : {p.get('name', pool_id)} → replicas={p.get('replicas', '?')}")
+    rprint("[green]✓[/green] " + tr("Pool updated: {name} → replicas={replicas}").format(
+        name=p.get("name", pool_id), replicas=p.get("replicas", "?")))
 
 
-@pool_app.command(name="upgrade")
+@pool_app.command(name="upgrade", help=tr(
+    "Upgrade the nodes of ONE pool (progressive replacement with drain).\n\n"
+    "To do after `cetic k8s upgrade-version`, pool by pool. Refused if another "
+    "upgrade is active on the cluster or if the pool is not active."
+))
 def upgrade_pool(
     cluster_id: str = typer.Argument(...),
     pool_id: str = typer.Argument(...),
     k8s_version: str = typer.Option(
         ..., "--version", "-v",
-        help=("Version visée (ex: v1.32.4) : > version du pool, ≤ plan de contrôle, "
-              "même mineure que le plan de contrôle."),
+        help=tr("Target version (e.g. v1.32.4): > version of the pool, ≤ control plane, "
+                "same minor as the control plane."),
     ),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Met à niveau les nœuds d'UN pool (remplacement progressif avec drain).
-
-    À faire après `cetic k8s upgrade-version`, pool par pool. Refusé si une
-    autre mise à niveau est active sur le cluster ou si le pool n'est pas actif.
-    """
     _validate_k8s_version(k8s_version)
     if not yes and not typer.confirm(
-        f"Mettre à niveau le pool {pool_id} vers {k8s_version} ? "
-        "Ses nœuds sont remplacés un par un (drain).",
+        tr("Upgrade pool {pool} to {version}? "
+           "Its nodes are replaced one by one (drain).").format(pool=pool_id,
+                                                                version=k8s_version),
         err=True,
     ):
         raise typer.Abort()
@@ -2235,18 +2309,18 @@ def upgrade_pool(
     except client.APIError as e:
         _fail(e)
     rprint(
-        f"[green]✓[/green] Pool {p.get('name', pool_id)} → "
-        f"{p.get('k8s_version') or k8s_version} (status : {p.get('status', '?')})"
+        "[green]✓[/green] " + tr("Pool {name} → {version} (status: {status})").format(
+            name=p.get("name", pool_id), version=p.get("k8s_version") or k8s_version,
+            status=p.get("status", "?"))
     )
 
 
-@pool_app.command()
+@pool_app.command(help=tr("Change the number of replicas of a pool."))
 def scale(
     cluster_id: str = typer.Argument(...),
     pool_id: str = typer.Argument(...),
     replicas: int = typer.Option(..., "--replicas", "-n"),
 ) -> None:
-    """Change le nombre de replicas d'un pool."""
     try:
         # Le backend n'expose pas de route /scale ; le scaling passe par le
         # PATCH du node pool avec `replicas` (cf. pool update).
@@ -2257,17 +2331,16 @@ def scale(
     rprint(f"[green]✓[/green] Scale → {replicas}.")
 
 
-@pool_app.command()
+@pool_app.command(help=tr("Delete a pool."))
 def delete(
     cluster_id: str = typer.Argument(...),
     pool_id: str = typer.Argument(...),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Supprime un pool."""
-    if not yes and not typer.confirm(f"Supprimer le pool {pool_id} ?"):
+    if not yes and not typer.confirm(tr("Delete pool {pool}?").format(pool=pool_id)):
         raise typer.Abort()
     try:
         client.delete(f"/v1/k8s/clusters/{cluster_id}/node-pools/{pool_id}")
     except client.APIError as e:
         _fail(e)
-    rprint("[green]✓[/green] Pool supprimé.")
+    rprint("[green]✓[/green] " + tr("Pool deleted."))

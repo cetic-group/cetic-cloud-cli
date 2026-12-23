@@ -31,17 +31,18 @@ from cetic._secrets import (
     save_admin_password,
 )
 from cetic.commands._registry_cleanup import cleanup_app
-from cetic.commands._render import render_list, render_one
+from cetic.commands._render import render_list, render_one, shown
 from cetic._auth_hint import NON_AUTHENTIFIE
+from cetic.i18n import tr
 
 _err = Console(stderr=True)
 
 REGISTRIES_PATH = "/v1/registries"
 
-app = typer.Typer(help="CETIC Container Registry — registries Docker/OCI managées")
-user_app = typer.Typer(help="Comptes utilisateurs additionnels (CI, robots, équipiers)")
-acl_app = typer.Typer(help="Listes de contrôle d'accès (user × repo × actions)")
-tag_app = typer.Typer(help="Tags d'images (manifests OCI)")
+app = typer.Typer(help=tr("CETIC Container Registry: managed Docker/OCI registries"))
+user_app = typer.Typer(help=tr("Additional user accounts (CI, robots, teammates)"))
+acl_app = typer.Typer(help=tr("Access control lists (user × repo × actions)"))
+tag_app = typer.Typer(help=tr("Image tags (OCI manifests)"))
 app.add_typer(user_app, name="user")
 app.add_typer(acl_app, name="acl")
 app.add_typer(tag_app, name="tag")
@@ -79,26 +80,26 @@ def _format_api_error(e: client.APIError) -> str:
     if e.status_code == 401:
         return NON_AUTHENTIFIE
     if e.status_code == 403:
-        return "Accès refusé — droits insuffisants pour cette opération."
+        return tr("Access denied: insufficient permissions for this operation.")
     if e.status_code == 404:
-        return "Ressource introuvable."
+        return tr("Resource not found.")
     if e.status_code == 409:
         # Conflict : peut être un doublon ou un quota max_registries=2 atteint.
         detail = (e.detail or "").lower()
         if "max_registries" in detail or "quota" in detail or "limit" in detail:
-            return (
-                "Quota atteint — limite de registries dépassée pour ce tenant. "
-                "Demandez une augmentation via `cetic quota request`."
+            return tr(
+                "Quota reached: registry limit exceeded for this tenant. "
+                "Request an increase with `cetic quota request`."
             )
-        return f"Conflit : {e.detail}"
+        return tr("Conflict: {detail}").format(detail=e.detail)
     if e.status_code >= 500:
-        return f"Erreur serveur ({e.status_code}). Réessayez plus tard."
-    return e.detail or f"Erreur HTTP {e.status_code}"
+        return tr("Server error ({status}). Try again later.").format(status=e.status_code)
+    return e.detail or tr("HTTP error {status}").format(status=e.status_code)
 
 
 def _bail(e: client.APIError) -> typer.Exit:
     """Affiche le message localisé puis renvoie un Exit(1) à propager."""
-    rprint(f"[red]Erreur : {_format_api_error(e)}[/red]")
+    rprint("[red]" + tr("Error: {message}").format(message=_format_api_error(e)) + "[/red]")
     return typer.Exit(1)
 
 
@@ -133,7 +134,7 @@ def _resoudre_utilisateur(rid: str, user: str) -> tuple[str, str]:
         # UUID sans tenir compte de la casse ; nom d'utilisateur exact.
         if user == u.get("username") or str(u.get("id", "")).lower() == user.strip().lower():
             return u["id"], u["username"]
-    rprint(f"[red]Utilisateur introuvable dans cette registry : {user}[/red]")
+    rprint("[red]" + tr("User not found in this registry: {user}").format(user=user) + "[/red]")
     raise typer.Exit(1)
 
 
@@ -142,42 +143,40 @@ def _resoudre_utilisateur(rid: str, user: str) -> tuple[str, str]:
 # ---------------------------------------------------------------------------
 
 
-@app.command()
+@app.command(help=tr(
+    "Create a new registry (Distribution + cesanta JWT auth).\n\n"
+    "Exposure is chosen with `--public` / `--private` (at least one of them "
+    "must be enabled). No network resource (VPC/VNet/IP) is required: routing "
+    "relies on the platform Gateways and a unique hostname "
+    "`<slug>-<id8>.registry-<region>.cloud.cetic-group.com`.\n\n"
+    "The auto-generated admin password is shown ONLY ONCE and can be saved in "
+    "the system keyring."
+))
 def create(
-    name: str = typer.Option(..., "--name", "-n", help="Nom de la registry (slug)"),
+    name: str = typer.Option(..., "--name", "-n", help=tr("Registry name (slug)")),
     region: str = typer.Option(..., "--region", "-r"),
     public: bool = typer.Option(
         False, "--public/--no-public",
-        help="Expose la registry sur Internet via le Gateway public (défaut: désactivé)",
+        help=tr("Expose the registry on the Internet through the public Gateway (default: disabled)"),
     ),
     private: bool = typer.Option(
         True, "--private/--no-private",
-        help="Expose la registry sur le LAN privé via le Gateway privé (défaut: activé)",
+        help=tr("Expose the registry on the private LAN through the private Gateway (default: enabled)"),
     ),
     image_tag: str | None = typer.Option(
         None, "--image-tag",
-        help="Tag de l'image Distribution à déployer (default: laisser le serveur choisir)",
+        help=tr("Tag of the Distribution image to deploy (default: let the server choose)"),
     ),
     storage_gb: int | None = typer.Option(
         None, "--storage-gb",
-        help="Taille du volume de stockage (Go) ; défaut serveur si omis, extensible ensuite.",
+        help=tr("Storage volume size (GB); server default if omitted, can be grown later."),
     ),
-    tags: list[str] = typer.Option([], "--tag", help="Tag (répéter)"),
+    tags: list[str] = typer.Option([], "--tag", help=tr("Tag (repeat)")),
 ) -> None:
-    """Crée une nouvelle registry (Distribution + auth JWT cesanta).
-
-    L'exposition se choisit via `--public` / `--private` (au moins l'un des
-    deux doit être activé). Aucune ressource réseau (VPC/VNet/IP) n'est
-    requise — le routage s'appuie sur les Gateways de la plateforme et un
-    hostname unique `<slug>-<id8>.registry-<region>.cloud.cetic-group.com`.
-
-    Le mot de passe admin auto-généré est affiché UNE SEULE FOIS et peut être
-    sauvegardé dans le trousseau système.
-    """
     if not public and not private:
         rprint(
-            "[red]Au moins une exposition doit être activée : "
-            "utilisez `--public` et/ou `--private`.[/red]"
+            "[red]" + tr("At least one exposure must be enabled: "
+                         "use `--public` and/or `--private`.") + "[/red]"
         )
         raise typer.Exit(1)
     body: dict[str, Any] = {
@@ -197,45 +196,45 @@ def create(
     except client.APIError as e:
         raise _bail(e) from e
     rprint(
-        f"[green]✓[/green] Registry créée : [bold]{reg['id']}[/bold] "
-        f"({reg.get('url') or '— url en cours de provisionnement'})"
+        "[green]✓[/green] " + tr("Registry created: {id} ({url})").format(
+            id=f"[bold]{reg['id']}[/bold]",
+            url=reg.get("url") or tr("URL being provisioned"))
     )
     pwd = reg.get("admin_password")
     admin_user = reg.get("admin_username", "admin")
     if pwd:
         rprint(
-            "\n[bold yellow]Mot de passe admin (affiché une seule fois) :[/bold yellow]"
+            "\n[bold yellow]" + tr("Admin password (shown only once):") + "[/bold yellow]"
         )
-        rprint(f"  utilisateur : [bold]{admin_user}[/bold]")
-        rprint(f"  mot de passe: [bold]{pwd}[/bold]")
+        rprint("  " + tr("user:") + f" [bold]{admin_user}[/bold]")
+        rprint("  " + tr("password:") + f" [bold]{pwd}[/bold]")
         offer_save_password(reg["id"], admin_user, pwd)
 
 
-@app.command()
+@app.command(help=tr(
+    "Update an existing registry: toggle exposure or edit the tags.\n\n"
+    "At least one of `--public/--no-public`, `--private/--no-private`, `--tags` "
+    "must be given. Replaces the former `attach-ip` / `detach-ip` endpoints."
+))
 def update(
     id_or_name: str = typer.Argument(..., metavar="ID|NAME"),
     public: bool | None = typer.Option(
         None, "--public/--no-public",
-        help="Active/désactive l'exposition publique (toggle à chaud)",
+        help=tr("Enable/disable public exposure (live toggle)"),
     ),
     private: bool | None = typer.Option(
         None, "--private/--no-private",
-        help="Active/désactive l'exposition privée (toggle à chaud)",
+        help=tr("Enable/disable private exposure (live toggle)"),
     ),
     tags: str | None = typer.Option(
         None, "--tags",
-        help="Liste de tags CSV `prod,team-core` (remplace les tags existants ; vide pour tout retirer)",
+        help=tr("CSV list of tags `prod,team-core` (replaces the existing tags; empty to remove all)"),
     ),
 ) -> None:
-    """Modifie une registry existante : toggle expose ou édite les tags.
-
-    Au moins un de `--public/--no-public`, `--private/--no-private`, `--tags`
-    doit être fourni. Remplace les anciens endpoints `attach-ip` / `detach-ip`.
-    """
     if public is None and private is None and tags is None:
         rprint(
-            "[red]Aucune modification demandée. Fournissez `--public`/"
-            "`--no-public`, `--private`/`--no-private`, ou `--tags`.[/red]"
+            "[red]" + tr("No change requested. Pass `--public`/"
+                         "`--no-public`, `--private`/`--no-private`, or `--tags`.") + "[/red]"
         )
         raise typer.Exit(1)
     body: dict[str, Any] = {}
@@ -250,33 +249,34 @@ def update(
         reg = client.patch(f"{REGISTRIES_PATH}/{rid}", json=body)
     except client.APIError as e:
         raise _bail(e) from e
-    rprint(f"[green]✓[/green] Registry mise à jour : [bold]{reg.get('name', rid)}[/bold]")
+    rprint("[green]✓[/green] " + tr("Registry updated: {name}").format(
+        name=f"[bold]{reg.get('name', rid)}[/bold]"))
     render_one(_redact(reg), title=f"Registry {reg.get('name', rid)}")
 
 
-@app.command(name="attach-ip", hidden=True)
+@app.command(name="attach-ip", hidden=True,
+             help=tr("[DEPRECATED] Use `cetic registry update <id> --public`."))
 def attach_ip_deprecated(
     id_or_name: str = typer.Argument(..., metavar="ID|NAME"),
 ) -> None:
-    """[DÉPRÉCIÉ] Utilisez `cetic registry update <id> --public`."""
     _ = id_or_name
     rprint(
-        "[red]La commande `attach-ip` a été supprimée dans v0.7.0.[/red]\n"
-        "Utilisez plutôt :\n"
+        "[red]" + tr("The `{command}` command was removed in v0.7.0.").format(command="attach-ip")
+        + "[/red]\n" + tr("Use instead:") + "\n"
         f"  [bold]cetic registry update {id_or_name} --public[/bold]"
     )
     raise typer.Exit(2)
 
 
-@app.command(name="detach-ip", hidden=True)
+@app.command(name="detach-ip", hidden=True,
+             help=tr("[DEPRECATED] Use `cetic registry update <id> --no-public`."))
 def detach_ip_deprecated(
     id_or_name: str = typer.Argument(..., metavar="ID|NAME"),
 ) -> None:
-    """[DÉPRÉCIÉ] Utilisez `cetic registry update <id> --no-public`."""
     _ = id_or_name
     rprint(
-        "[red]La commande `detach-ip` a été supprimée dans v0.7.0.[/red]\n"
-        "Utilisez plutôt :\n"
+        "[red]" + tr("The `{command}` command was removed in v0.7.0.").format(command="detach-ip")
+        + "[/red]\n" + tr("Use instead:") + "\n"
         f"  [bold]cetic registry update {id_or_name} --no-public[/bold]"
     )
     raise typer.Exit(2)
@@ -287,19 +287,18 @@ def _format_expose(reg: dict[str, Any]) -> str:
     pub = bool(reg.get("expose_public"))
     priv = bool(reg.get("expose_private"))
     if pub and priv:
-        return "Internet+Privé"
+        return shown(tr("Internet+Private"), "Internet+Privé")  # i18n: keep
     if pub:
         return "Internet"
     if priv:
-        return "Privé"
-    return "—"
+        return shown(tr("Private"), "Privé")  # i18n: keep
+    return "-"
 
 
-@app.command(name="list")
+@app.command(name="list", help=tr("List the tenant registries."))
 def list_registries(
     region: str | None = typer.Option(None, "--region", "-r"),
 ) -> None:
-    """Liste les registries du tenant."""
     try:
         items = client.get(
             REGISTRIES_PATH, params={"region": region} if region else None
@@ -310,14 +309,15 @@ def list_registries(
         {
             "id": r["id"],
             "name": r["name"],
-            "region": r.get("region", "—"),
+            "region": r.get("region", "-"),
             "expose": _format_expose(r),
-            "status": r.get("status", "—"),
-            "url": r.get("url") or "—",
+            "status": r.get("status", "-"),
+            "url": r.get("url") or "-",
             "storage": (
-                f"{r['storage_used_gb']} Go" if r.get("storage_used_gb") is not None else "—"
+                shown(tr("{size} GB"), "{size} Go").format(size=r["storage_used_gb"])
+                if r.get("storage_used_gb") is not None else "-"
             ),
-            "last_push": (r.get("last_push_at") or "—")[:10],
+            "last_push": (r.get("last_push_at") or "-")[:10],
         }
         for r in items
     ]
@@ -326,30 +326,28 @@ def list_registries(
         title=f"Registries ({len(rows)})",
         columns=[
             ("id", "ID"),
-            ("name", "Nom"),
-            ("region", "Région"),
-            ("expose", "Exposition"),
-            ("status", "Statut"),
+            ("name", tr("Name")),
+            ("region", tr("Region")),
+            ("expose", tr("Exposure")),
+            ("status", tr("Status")),
             ("url", "URL"),
-            ("storage", "Stockage"),
-            ("last_push", "Dernier push"),
+            ("storage", tr("Storage")),
+            ("last_push", tr("Last push")),
         ],
     )
 
 
-@app.command()
+# L'API ne renvoie aucun secret ici : le mot de passe admin n'est affiché
+# qu'à la création. `--reveal-secrets` est gardé, masqué, pour compatibilité
+# (il était sans effet).
+@app.command(help=tr("Registry details."))
 def get(
     id_or_name: str = typer.Argument(..., metavar="ID|NAME"),
     reveal_secrets: bool = typer.Option(
         False, "--reveal-secrets", hidden=True,
-        help="Révèle les secrets (password admin, clés S3) — masqués par défaut",
+        help=tr("Reveal the secrets (admin password, S3 keys), masked by default"),
     ),
 ) -> None:
-    """Détails d'une registry.
-
-    L'API ne renvoie aucun secret ici : le mot de passe admin n'est affiché
-    qu'à la création. `--reveal-secrets` est gardé, masqué, pour compatibilité
-    (il était sans effet)."""
     rid = _resolve_registry(id_or_name)
     try:
         reg = client.get(f"{REGISTRIES_PATH}/{rid}")
@@ -359,36 +357,36 @@ def get(
     render_one(payload, title=f"Registry {reg.get('name', rid)}")
 
 
-@app.command(name="resize-disk")
+@app.command(name="resize-disk", help=tr("Resize the storage of a registry (growing only)."))
 def resize_disk(
     id_or_name: str = typer.Argument(..., metavar="ID|NAME"),
     storage_gb: int = typer.Option(
-        ..., "--storage-gb", help="Nouvelle taille du volume de stockage (Go) — agrandissement uniquement."
+        ..., "--storage-gb", help=tr("New size of the storage volume (GB), growing only.")
     ),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Redimensionne le stockage d'une registry (agrandissement uniquement)."""
     rid = _resolve_registry(id_or_name)
     if not yes and not typer.confirm(
-        f"Redimensionner le stockage de la registry {id_or_name} à {storage_gb} Go ?"
+        tr("Resize the storage of registry {name} to {size} GB?").format(
+            name=id_or_name, size=storage_gb)
     ):
         raise typer.Abort()
     try:
         reg = client.post(f"{REGISTRIES_PATH}/{rid}/resize-disk", json={"storage_gb": storage_gb})
     except client.APIError as e:
         raise _bail(e) from e
-    rprint(f"[green]✓[/green] Redimensionnement demandé. Nouveau statut : {reg.get('status', '—')}")
+    rprint("[green]✓[/green] " + tr("Resize requested. New status: {status}").format(
+        status=reg.get("status", "-")))
 
 
-@app.command()
+@app.command(help=tr("Delete a registry (and all its repos/tags). This cannot be undone."))
 def delete(
     id_or_name: str = typer.Argument(..., metavar="ID|NAME"),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Supprime une registry (et tous ses repos/tags). Action irréversible."""
     rid = _resolve_registry(id_or_name)
     if not yes and not typer.confirm(
-        f"Supprimer la registry {id_or_name} ? Cette action est irréversible."
+        tr("Delete registry {name}? This cannot be undone.").format(name=id_or_name)
     ):
         raise typer.Abort()
     try:
@@ -397,7 +395,7 @@ def delete(
         raise _bail(e) from e
     # Best-effort : supprime aussi le mot de passe stocké localement.
     delete_admin_password(rid, "admin")
-    rprint("[green]✓[/green] Registry supprimée.")
+    rprint("[green]✓[/green] " + tr("Registry deleted."))
 
 
 # ---------------------------------------------------------------------------
@@ -405,19 +403,18 @@ def delete(
 # ---------------------------------------------------------------------------
 
 
-@app.command()
+@app.command(help=tr("`docker login` to the registry, using the keyring or a prompt."))
 def login(
     id_or_name: str = typer.Argument(..., metavar="ID|NAME"),
     username: str = typer.Option(
         "admin", "--username", "-u",
-        help="Nom d'utilisateur (default: admin)",
+        help=tr("User name (default: admin)"),
     ),
 ) -> None:
-    """`docker login` sur la registry — utilise le trousseau ou prompt."""
     if shutil.which("docker") is None:
         rprint(
-            "[red]docker non trouvé sur le PATH. "
-            "Installez Docker, ou définissez DOCKER_HOST pour Podman.[/red]"
+            "[red]" + tr("docker not found on the PATH. "
+                         "Install Docker, or set DOCKER_HOST for Podman.") + "[/red]"
         )
         raise typer.Exit(1)
     rid = _resolve_registry(id_or_name)
@@ -430,12 +427,14 @@ def login(
     url = reg.get("url")
     hostname = url.replace("https://", "").replace("http://", "").rstrip("/") if url else None
     if not hostname:
-        rprint("[red]Registry sans URL — provisioning peut-être en cours.[/red]")
+        rprint("[red]" + tr("Registry without URL: provisioning may still be in progress.")
+               + "[/red]")
         raise typer.Exit(1)
     pwd = get_admin_password(rid, username)
     if pwd is None:
-        rprint(f"[yellow]Aucun mot de passe enregistré pour {username}@{hostname}.[/yellow]")
-        pwd = prompt_password(f"Mot de passe pour {username}")
+        rprint("[yellow]" + tr("No password saved for {user}@{host}.").format(
+            user=username, host=hostname) + "[/yellow]")
+        pwd = prompt_password(tr("Password for {user}").format(user=username))
     try:
         proc = subprocess.run(
             ["docker", "login", hostname, "-u", username, "--password-stdin"],
@@ -445,12 +444,14 @@ def login(
             check=False,
         )
     except FileNotFoundError:
-        rprint("[red]docker introuvable — installation manquante.[/red]")
+        rprint("[red]" + tr("docker not found: it is not installed.") + "[/red]")
         raise typer.Exit(1) from None
     if proc.returncode != 0:
-        rprint(f"[red]Échec docker login : {proc.stderr.strip() or proc.stdout.strip()}[/red]")
+        rprint("[red]" + tr("docker login failed: {output}").format(
+            output=proc.stderr.strip() or proc.stdout.strip()) + "[/red]")
         raise typer.Exit(proc.returncode)
-    rprint(f"[green]✓[/green] Connecté à [bold]{hostname}[/bold] en tant que [bold]{username}[/bold].")
+    rprint("[green]✓[/green] " + tr("Logged in to {host} as {user}.").format(
+        host=f"[bold]{hostname}[/bold]", user=f"[bold]{username}[/bold]"))
 
 
 # ---------------------------------------------------------------------------
@@ -460,15 +461,15 @@ def login(
 
 _GC_TERMINAUX = ("succeeded", "failed", "refused")
 _GC_LIBELLES = {
-    "pending": "en attente", "running": "en cours", "succeeded": "réussi",
-    "failed": "échoué", "refused": "refusé",
+    "pending": tr("pending"), "running": tr("running"), "succeeded": tr("succeeded"),
+    "failed": tr("failed"), "refused": tr("refused"),
 }
 
 
 _GC_CONNUS = ("pending", "running", *_GC_TERMINAUX)
-_GC_SANS_SUIVI = (
-    "L'API ne publie pas le statut du nettoyage (plateforme antérieure) : "
-    "son issue ne peut pas être suivie ici."
+_GC_SANS_SUIVI = tr(
+    "The API does not publish the cleanup status (older platform): "
+    "its outcome cannot be followed here."
 )
 
 
@@ -480,34 +481,35 @@ def _afficher_statut_gc(reg: dict[str, Any]) -> None:
         return
     statut = reg.get("gc_last_status")
     if not statut:
-        rprint("Aucun nettoyage demandé pour cette registry.")
+        rprint(tr("No cleanup requested for this registry."))
         return
     couleur = {"succeeded": "green", "failed": "red", "refused": "yellow"}.get(statut, "white")
     quand = _short_dt(reg.get("gc_last_status_at"))
-    rprint(f"Dernier nettoyage : [{couleur}]{_GC_LIBELLES.get(statut, statut)}[/] ({quand})")
+    rprint(tr("Last cleanup: {status} ({when})").format(
+        status=f"[{couleur}]{_GC_LIBELLES.get(statut, statut)}[/]", when=quand))
     if reg.get("gc_last_error"):
         rprint(f"  {reg['gc_last_error']}")
 
 
-@app.command()
+@app.command(help=tr(
+    "Request a cleanup (garbage collection) of the registry.\n\n"
+    "The cleanup only starts if the registry content is read in full; "
+    "otherwise it is refused and nothing is deleted. Follow its outcome with "
+    "`--wait` or `cetic registry gc-status`."
+))
 def gc(
     id_or_name: str = typer.Argument(..., metavar="ID|NAME"),
-    wait: bool = typer.Option(False, "--wait", help="Attend l'issue du nettoyage"),
-    poll_interval: float = typer.Option(5.0, "--poll-interval", help="Secondes entre 2 lectures"),
-    timeout: float = typer.Option(3600.0, "--timeout", help="Attente maximale (secondes)"),
+    wait: bool = typer.Option(False, "--wait", help=tr("Wait for the cleanup outcome")),
+    poll_interval: float = typer.Option(5.0, "--poll-interval",
+                                        help=tr("Seconds between 2 reads")),
+    timeout: float = typer.Option(3600.0, "--timeout", help=tr("Maximum wait (seconds)")),
 ) -> None:
-    """Demande un nettoyage (garbage collection) de la registry.
-
-    Le nettoyage n'est lancé que si le contenu de la registry est lu
-    entièrement ; sinon il est refusé et rien n'est supprimé. Son issue se
-    suit avec `--wait` ou `cetic registry gc-status`.
-    """
     rid = _resolve_registry(id_or_name)
     try:
         client.post(f"{REGISTRIES_PATH}/{rid}/garbage-collect")
     except client.APIError as e:
         raise _bail(e) from e
-    rprint("[green]✓[/green] Nettoyage demandé.")
+    rprint("[green]✓[/green] " + tr("Cleanup requested."))
     if not wait:
         return
     deadline = time.monotonic() + timeout
@@ -528,16 +530,16 @@ def gc(
                 raise typer.Exit(code=1)
             return
         if statut is not None and statut not in _GC_CONNUS:
-            rprint(f"[red]Statut de nettoyage inconnu : {statut}.[/red]")
+            rprint("[red]" + tr("Unknown cleanup status: {status}.").format(status=statut)
+                   + "[/red]")
             raise typer.Exit(code=1)
         time.sleep(poll_interval)
-    rprint("[yellow]Délai dépassé : le nettoyage est peut-être encore en cours.[/yellow]")
+    rprint("[yellow]" + tr("Timed out: the cleanup may still be running.") + "[/yellow]")
     raise typer.Exit(code=1)
 
 
-@app.command(name="gc-status")
+@app.command(name="gc-status", help=tr("Outcome of the last cleanup (status, date, message)."))
 def gc_status(id_or_name: str = typer.Argument(..., metavar="ID|NAME")) -> None:
-    """Issue du dernier nettoyage (statut, date, message)."""
     rid = _resolve_registry(id_or_name)
     try:
         reg = client.get(f"{REGISTRIES_PATH}/{rid}")
@@ -546,7 +548,7 @@ def gc_status(id_or_name: str = typer.Argument(..., metavar="ID|NAME")) -> None:
     if config.get_output() in ("json", "yaml"):
         render_one({k: reg.get(k) for k in
                     ("gc_last_status", "gc_last_error", "gc_last_status_at", "gc_last_run_at")},
-                   title="Nettoyage")
+                   title=tr("Cleanup"))
         return
     _afficher_statut_gc(reg)
 
@@ -556,32 +558,31 @@ def gc_status(id_or_name: str = typer.Argument(..., metavar="ID|NAME")) -> None:
 # ---------------------------------------------------------------------------
 
 
-@user_app.command(name="add")
+@user_app.command(name="add", help=tr("Create an additional user account. Password shown once."))
 def user_add(
     id_or_name: str = typer.Argument(..., metavar="ID|NAME"),
-    username: str = typer.Option(..., "--username", help="Nom d'utilisateur à créer"),
+    username: str = typer.Option(..., "--username", help=tr("User name to create")),
 ) -> None:
-    """Crée un compte utilisateur additionnel. Mot de passe affiché 1×."""
     rid = _resolve_registry(id_or_name)
     try:
         u = client.post(f"{REGISTRIES_PATH}/{rid}/users", json={"username": username})
     except client.APIError as e:
         raise _bail(e) from e
-    rprint(f"[green]✓[/green] Utilisateur créé : [bold]{u['username']}[/bold]")
+    rprint("[green]✓[/green] " + tr("User created: {user}").format(
+        user=f"[bold]{u['username']}[/bold]"))
     pwd = u.get("password")
     if pwd:
-        rprint("\n[bold yellow]Mot de passe (à copier maintenant) :[/bold yellow]")
+        rprint("\n[bold yellow]" + tr("Password (copy it now):") + "[/bold yellow]")
         rprint(f"  [bold]{pwd}[/bold]")
-        if typer.confirm("Sauvegarder dans le trousseau système ?", default=False):
+        if typer.confirm(tr("Save it in the system keyring?"), default=False):
             save_admin_password(rid, username, pwd)
-            rprint("[green]✓[/green] Mot de passe enregistré.")
+            rprint("[green]✓[/green] " + tr("Password saved."))
 
 
-@user_app.command(name="list")
+@user_app.command(name="list", help=tr("List the users of a registry."))
 def user_list(
     id_or_name: str = typer.Argument(..., metavar="ID|NAME"),
 ) -> None:
-    """Liste les utilisateurs d'une registry."""
     rid = _resolve_registry(id_or_name)
     try:
         items = client.get(f"{REGISTRIES_PATH}/{rid}/users")
@@ -591,33 +592,34 @@ def user_list(
         {
             "id": u["id"],
             "username": u["username"],
-            "created": (u.get("created_at") or "—")[:10],
-            "last_login": (u.get("last_login_at") or "—")[:10],
+            "created": (u.get("created_at") or "-")[:10],
+            "last_login": (u.get("last_login_at") or "-")[:10],
         }
         for u in items
     ]
     render_list(
         rows,
-        title=f"Utilisateurs ({len(rows)})",
+        title=tr("Users ({count})").format(count=len(rows)),
         columns=[
             ("id", "ID"),
-            ("username", "Utilisateur"),
-            ("created", "Créé le"),
-            ("last_login", "Dernière connexion"),
+            ("username", tr("User")),
+            ("created", tr("Created on")),
+            ("last_login", tr("Last login")),
         ],
     )
 
 
-@user_app.command(name="reset")
+@user_app.command(name="reset",
+                  help=tr("Reset the password of a user. New password shown once."))
 def user_reset(
     id_or_name: str = typer.Argument(..., metavar="ID|NAME"),
-    username: str = typer.Argument(..., help="Utilisateur (nom ou UUID) dont le mot de passe est réinitialisé"),
+    username: str = typer.Argument(
+        ..., help=tr("User (name or UUID) whose password is reset")),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Réinitialise le mot de passe d'un utilisateur. Nouveau mdp affiché 1×."""
     rid = _resolve_registry(id_or_name)
     if not yes and not typer.confirm(
-        f"Réinitialiser le mot de passe de {username} ?"
+        tr("Reset the password of {user}?").format(user=username)
     ):
         raise typer.Abort()
     try:
@@ -627,22 +629,22 @@ def user_reset(
         raise _bail(e) from e
     pwd = u.get("password")
     if pwd:
-        rprint(f"[green]✓[/green] Mot de passe réinitialisé pour [bold]{username}[/bold].")
-        rprint("\n[bold yellow]Nouveau mot de passe (1×) :[/bold yellow]")
+        rprint("[green]✓[/green] " + tr("Password reset for {user}.").format(
+            user=f"[bold]{username}[/bold]"))
+        rprint("\n[bold yellow]" + tr("New password (shown once):") + "[/bold yellow]")
         rprint(f"  [bold]{pwd}[/bold]")
-        if typer.confirm("Mettre à jour le trousseau système ?", default=True):
+        if typer.confirm(tr("Update the system keyring?"), default=True):
             save_admin_password(rid, username, pwd)
 
 
-@user_app.command(name="delete")
+@user_app.command(name="delete", help=tr("Delete a user account."))
 def user_delete(
     id_or_name: str = typer.Argument(..., metavar="ID|NAME"),
-    username: str = typer.Argument(..., help="Utilisateur (nom ou UUID)"),
+    username: str = typer.Argument(..., help=tr("User (name or UUID)")),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Supprime un compte utilisateur."""
     rid = _resolve_registry(id_or_name)
-    if not yes and not typer.confirm(f"Supprimer l'utilisateur {username} ?"):
+    if not yes and not typer.confirm(tr("Delete user {user}?").format(user=username)):
         raise typer.Abort()
     try:
         uid, username = _resoudre_utilisateur(rid, username)
@@ -650,7 +652,7 @@ def user_delete(
     except client.APIError as e:
         raise _bail(e) from e
     delete_admin_password(rid, username)
-    rprint("[green]✓[/green] Utilisateur supprimé.")
+    rprint("[green]✓[/green] " + tr("User deleted."))
 
 
 # ---------------------------------------------------------------------------
@@ -658,23 +660,23 @@ def user_delete(
 # ---------------------------------------------------------------------------
 
 
-@acl_app.command(name="set")
+@acl_app.command(name="set",
+                 help=tr("Create or update the ACL rule of (user, pattern), idempotent."))
 def acl_set(
     id_or_name: str = typer.Argument(..., metavar="ID|NAME"),
-    repo: str = typer.Option(..., "--repo", help="Pattern repo (ex: myapp/*)"),
+    repo: str = typer.Option(..., "--repo", help=tr("Repo pattern (e.g. myapp/*)")),
     actions: str = typer.Option(
         ..., "--actions",
-        help="Actions séparées par virgule : pull, push, all",
+        help=tr("Comma-separated actions: pull, push, all"),
     ),
     user: str | None = typer.Option(
-        None, "--user", help="Utilisateur ciblé (nom ou UUID) ; sans --user : règle globale"
+        None, "--user", help=tr("Target user (name or UUID); without --user: global rule")
     ),
 ) -> None:
-    """Crée ou met à jour la règle ACL de (utilisateur, motif) — idempotent."""
     rid = _resolve_registry(id_or_name)
     actions_list = [a.strip() for a in actions.split(",") if a.strip()]
     if not actions_list:
-        rprint("[red]--actions ne peut pas être vide.[/red]")
+        rprint("[red]" + tr("--actions cannot be empty.") + "[/red]")
         raise typer.Exit(1)
     # Contrat de l'API : POST (pas de PUT), `repo_pattern` et `user_id`
     # (`repo`/`username` en PUT étaient refusés).
@@ -695,22 +697,23 @@ def acl_set(
             for doublon in memes[1:]:
                 client.delete(f"{REGISTRIES_PATH}/{rid}/acls/{doublon['id']}")
             if len(memes) > 1:
-                rprint(f"[yellow]{len(memes) - 1} règle(s) en double pour ce motif supprimée(s).[/yellow]")
+                rprint("[yellow]" + tr("{count} duplicate rule(s) for this pattern deleted.").format(
+                    count=len(memes) - 1) + "[/yellow]")
         else:
             a = client.post(f"{REGISTRIES_PATH}/{rid}/acls", json=body)
     except client.APIError as e:
         raise _bail(e) from e
     rprint(
-        f"[green]✓[/green] ACL appliquée : "
-        f"[bold]{a.get('username') or 'tous les utilisateurs'}[/bold] → {repo} ({','.join(actions_list)})"
+        "[green]✓[/green] " + tr("ACL applied: {user} → {repo} ({actions})").format(
+            user=f"[bold]{a.get('username') or tr('all users')}[/bold]",
+            repo=repo, actions=",".join(actions_list))
     )
 
 
-@acl_app.command(name="list")
+@acl_app.command(name="list", help=tr("List the ACLs of a registry."))
 def acl_list(
     id_or_name: str = typer.Argument(..., metavar="ID|NAME"),
 ) -> None:
-    """Liste les ACL d'une registry."""
     rid = _resolve_registry(id_or_name)
     try:
         items = client.get(f"{REGISTRIES_PATH}/{rid}/acls")
@@ -719,8 +722,8 @@ def acl_list(
     rows = [
         {
             "id": a["id"],
-            "username": a.get("username") or "—",
-            "repo": a.get("repo_pattern", "—"),
+            "username": a.get("username") or "-",
+            "repo": a.get("repo_pattern", "-"),
             "actions": ",".join(a.get("actions", [])),
         }
         for a in items
@@ -730,28 +733,27 @@ def acl_list(
         title=f"ACL ({len(rows)})",
         columns=[
             ("id", "ID"),
-            ("username", "Utilisateur"),
+            ("username", tr("User")),
             ("repo", "Repo"),
             ("actions", "Actions"),
         ],
     )
 
 
-@acl_app.command(name="remove")
+@acl_app.command(name="remove", help=tr("Delete an ACL rule."))
 def acl_remove(
     id_or_name: str = typer.Argument(..., metavar="ID|NAME"),
-    acl_id: str = typer.Argument(..., help="UUID de la règle ACL"),
+    acl_id: str = typer.Argument(..., help=tr("UUID of the ACL rule")),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Supprime une règle ACL."""
     rid = _resolve_registry(id_or_name)
-    if not yes and not typer.confirm(f"Supprimer l'ACL {acl_id} ?"):
+    if not yes and not typer.confirm(tr("Delete ACL {id}?").format(id=acl_id)):
         raise typer.Abort()
     try:
         client.delete(f"{REGISTRIES_PATH}/{rid}/acls/{acl_id}")
     except client.APIError as e:
         raise _bail(e) from e
-    rprint("[green]✓[/green] ACL supprimée.")
+    rprint("[green]✓[/green] " + tr("ACL deleted."))
 
 
 # ---------------------------------------------------------------------------
@@ -795,7 +797,7 @@ def _fetch_repos_page(
 def _human_size(value: Any) -> str:
     """Taille en octets → texte lisible (unités décimales, comme docker)."""
     if value is None or value == "":
-        return "—"
+        return "-"
     try:
         n = float(value)
     except (TypeError, ValueError):
@@ -813,7 +815,7 @@ def _short_dt(value: Any) -> str:
     Une date sans fuseau est supposée UTC (format des réponses de l'API).
     """
     if not value:
-        return "—"
+        return "-"
     from datetime import datetime, timezone
 
     try:
@@ -827,19 +829,18 @@ def _short_dt(value: Any) -> str:
 
 def _syncing_notice() -> None:
     typer.echo(
-        "Indexation du registre en cours : la liste peut être incomplète, "
-        "relancez la commande dans quelques secondes.",
+        tr("Registry indexing in progress: the list may be incomplete, "
+           "run the command again in a few seconds."),
         err=True,
     )
 
 
-@app.command()
+@app.command(help=tr("List the image repositories of the registry (Distribution v2 paging)."))
 def repos(
     id_or_name: str = typer.Argument(..., metavar="ID|NAME"),
-    limit: int = typer.Option(100, "--limit", help="Taille de page (default 100)"),
-    all_pages: bool = typer.Option(False, "--all", help="Boucle sur toutes les pages"),
+    limit: int = typer.Option(100, "--limit", help=tr("Page size (default 100)")),
+    all_pages: bool = typer.Option(False, "--all", help=tr("Loop over all the pages")),
 ) -> None:
-    """Liste les dépôts d'images de la registry (paginé Distribution v2)."""
     rid = _resolve_registry(id_or_name)
     collected: list[dict[str, Any]] = []
     syncing = False
@@ -865,14 +866,14 @@ def repos(
     rows: list[dict[str, Any]] = []
     for it in collected:
         if isinstance(it, str):
-            rows.append({"name": it, "tags": "—", "size": "—", "pushed": "—"})
+            rows.append({"name": it, "tags": "-", "size": "-", "pushed": "-"})
         else:
             # `tags_count` est le nom renvoyé par l'API ; `tag_count` reste lu
             # pour les versions antérieures.
             count = it.get("tags_count", it.get("tag_count"))
             rows.append({
-                "name": it.get("name", "—"),
-                "tags": "—" if count is None else str(count),
+                "name": it.get("name", "-"),
+                "tags": "-" if count is None else str(count),
                 "size": it.get("size_human") or _human_size(it.get("size")),
                 "pushed": _short_dt(it.get("last_pushed")),
             })
@@ -885,17 +886,16 @@ def repos(
     render_list(
         rows,
         title=f"Repositories ({len(rows)})",
-        columns=[("name", "Repo"), ("tags", "Tags"), ("size", "Taille"),
-                 ("pushed", "Dernier push")],
+        columns=[("name", "Repo"), ("tags", "Tags"), ("size", tr("Size")),
+                 ("pushed", tr("Last push"))],
     )
 
 
-@app.command()
+@app.command(help=tr("List the tags of an image repository."))
 def tags(
     id_or_name: str = typer.Argument(..., metavar="ID|NAME"),
-    repo: str = typer.Argument(..., help="Nom du dépôt (ex: myapp/api)"),
+    repo: str = typer.Argument(..., help=tr("Repository name (e.g. myapp/api)")),
 ) -> None:
-    """Liste les tags d'un dépôt d'images."""
     rid = _resolve_registry(id_or_name)
     try:
         data = client.get(f"{REGISTRIES_PATH}/{rid}/repositories/{repo}/tags")
@@ -911,39 +911,39 @@ def tags(
     rows: list[dict[str, Any]] = []
     for t in items:
         if isinstance(t, str):
-            rows.append({"tag": t, "digest": "—", "pushed": "—", "size": "—"})
+            rows.append({"tag": t, "digest": "-", "pushed": "-", "size": "-"})
         else:
             rows.append({
-                "tag": t.get("name", "—"),
-                "digest": (t.get("digest") or "—")[:19],
+                "tag": t.get("name", "-"),
+                "digest": (t.get("digest") or "-")[:19],
                 "pushed": _short_dt(t.get("pushed_at")),
                 "size": t.get("size_human") or _human_size(t.get("size")),
             })
     render_list(
         rows,
-        title=f"Tags de {repo} ({len(rows)})",
+        title=tr("Tags of {repo} ({count})").format(repo=repo, count=len(rows)),
         columns=[
             ("tag", "Tag"),
             ("digest", "Digest"),
-            ("pushed", "Poussé le"),
-            ("size", "Taille"),
+            ("pushed", tr("Pushed on")),
+            ("size", tr("Size")),
         ],
     )
 
 
-@tag_app.command(name="delete")
+@tag_app.command(name="delete", help=tr(
+    "Delete a tag (the blob is reclaimed at the next GC).\n\n"
+    "The image the tag points to is deleted: the other tags pointing to the "
+    "same image disappear too."
+))
 def tag_delete(
     id_or_name: str = typer.Argument(..., metavar="ID|NAME"),
-    repo: str = typer.Argument(..., help="Nom du dépôt"),
-    tag: str = typer.Argument(..., help="Tag à supprimer"),
+    repo: str = typer.Argument(..., help=tr("Repository name")),
+    tag: str = typer.Argument(..., help=tr("Tag to delete")),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Supprime un tag (le blob est récupéré au prochain GC).
-
-    L'image désignée par le tag est supprimée : les autres tags qui pointent
-    sur la même image disparaissent aussi."""
     rid = _resolve_registry(id_or_name)
-    if not yes and not typer.confirm(f"Supprimer le tag {repo}:{tag} ?"):
+    if not yes and not typer.confirm(tr("Delete tag {repo}:{tag}?").format(repo=repo, tag=tag)):
         raise typer.Abort()
     # Avertissement seulement : l'index des tags est rafraîchi toutes les
     # 5 min, il peut dater. Le digest supprimé est lu par l'API AUPRÈS DU
@@ -953,8 +953,8 @@ def tag_delete(
     digest_index = index.get(tag)
     autres = sorted(n for n, d in index.items() if d and d == digest_index and n != tag)
     if autres and not yes and not typer.confirm(
-        f"D'après l'index (jusqu'à 5 min de retard), les tags {', '.join(autres)} pointent "
-        "sur la même image et seront supprimés aussi. Continuer ?"
+        tr("According to the index (up to 5 min behind), the tags {tags} point "
+           "to the same image and will be deleted too. Continue?").format(tags=", ".join(autres))
     ):
         raise typer.Abort()
     try:
@@ -965,12 +965,13 @@ def tag_delete(
     except client.APIError as e:
         raise _bail(e) from e
     digest = rep.get("digest") if isinstance(rep, dict) else None
-    rprint("[green]✓[/green] Tag supprimé"
+    rprint("[green]✓[/green] " + tr("Tag deleted")
            + (f" (image {digest[:19]}…)" if digest else "")
-           + ". Le blob sera recyclé au prochain GC.")
+           + ". " + tr("The blob will be reclaimed at the next GC."))
     if digest and digest_index and digest != digest_index:
-        _err.print("[yellow]L'index des tags était en retard : la suppression a porté sur "
-                   "l'image actuelle du tag, pas sur celle de l'index.[/yellow]")
+        _err.print("[yellow]" + tr("The tag index was behind: the deletion applied to "
+                                   "the current image of the tag, not the one in the index.")
+                   + "[/yellow]")
 
 
 def _index_des_tags(rid: str, repo: str) -> dict[str, str | None]:

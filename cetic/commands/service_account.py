@@ -30,13 +30,14 @@ from cetic._secrets import (
 )
 from cetic.commands._render import render_list, render_one
 from cetic._auth_hint import NON_AUTHENTIFIE
+from cetic.i18n import tr
 
 _err = Console(stderr=True)
 
 
 SA_PATH = "/v1/service-accounts"
 
-app = typer.Typer(help="Service Accounts CETIC Cloud (tokens ccp_sa_)")
+app = typer.Typer(help=tr("CETIC Cloud service accounts (ccp_sa_ tokens)"))
 
 
 # ---------------------------------------------------------------------------
@@ -48,20 +49,20 @@ def _format_api_error(e: client.APIError) -> str:
     if e.status_code == 401:
         return NON_AUTHENTIFIE
     if e.status_code == 403:
-        return "Accès refusé — droits insuffisants (admin requis)."
+        return tr("Access denied: insufficient rights (admin required).")
     if e.status_code == 404:
-        return "Service account introuvable."
+        return tr("Service account not found.")
     if e.status_code == 409:
-        return f"Conflit : {e.detail}"
+        return tr("Conflict: {detail}").format(detail=e.detail)
     if e.status_code == 422:
-        return f"Données invalides : {e.detail}"
+        return tr("Invalid data: {detail}").format(detail=e.detail)
     if e.status_code >= 500:
-        return f"Erreur serveur ({e.status_code}). Réessayez plus tard."
-    return e.detail or f"Erreur HTTP {e.status_code}"
+        return tr("Server error ({status}). Try again later.").format(status=e.status_code)
+    return e.detail or tr("HTTP error {status}").format(status=e.status_code)
 
 
 def _bail(e: client.APIError) -> typer.Exit:
-    rprint(f"[red]Erreur : {_format_api_error(e)}[/red]")
+    rprint("[red]" + tr("Error: {detail}").format(detail=_format_api_error(e)) + "[/red]")
     return typer.Exit(1)
 
 
@@ -78,15 +79,17 @@ def _reveal_token(sa: dict[str, Any], save_keyring: bool) -> None:
     if not token:
         return
     rprint(
-        "\n[bold yellow]Token (à copier maintenant — ne sera plus jamais affiché) :[/bold yellow]"
+        "\n[bold yellow]" + tr("Token (copy it now, it will never be shown again):")
+        + "[/bold yellow]"
     )
     rprint(f"[bold]{token}[/bold]")
     rprint(
-        f"[dim]Préfixe visible : {sa.get('token_prefix', '—')}[/dim]"
+        "[dim]" + tr("Visible prefix: {prefix}").format(prefix=sa.get("token_prefix", "-"))
+        + "[/dim]"
     )
     if save_keyring:
         if save_sa_token(sa["id"], token):
-            rprint("[green]✓[/green] Token enregistré dans le trousseau.")
+            rprint("[green]✓[/green] " + tr("Token saved in the keyring."))
     else:
         offer_save_sa_token(sa["id"], token)
 
@@ -96,9 +99,8 @@ def _reveal_token(sa: dict[str, Any], save_keyring: bool) -> None:
 # ---------------------------------------------------------------------------
 
 
-@app.command(name="list")
+@app.command(name="list", help=tr("List the service accounts of the current organization."))
 def list_sas() -> None:
-    """Liste les service accounts de l'organisation courante."""
     try:
         items = client.get(SA_PATH)
     except client.APIError as e:
@@ -107,38 +109,37 @@ def list_sas() -> None:
         {
             "id": s["id"],
             "name": s["name"],
-            "prefix": s.get("token_prefix", "—"),
-            "created": (s.get("created_at") or "—")[:10],
-            "last_used": (s.get("last_used_at") or "—")[:10],
-            "expires": (s.get("expires_at") or "—")[:10],
-            "rotated": (s.get("rotated_at") or "—")[:10],
+            "prefix": s.get("token_prefix", "-"),
+            "created": (s.get("created_at") or "-")[:10],
+            "last_used": (s.get("last_used_at") or "-")[:10],
+            "expires": (s.get("expires_at") or "-")[:10],
+            "rotated": (s.get("rotated_at") or "-")[:10],
         }
         for s in items
     ]
     render_list(
         rows,
-        title=f"Service accounts ({len(rows)})",
+        title=tr("Service accounts ({count})").format(count=len(rows)),
         columns=[
             ("id", "ID"),
-            ("name", "Nom"),
-            ("prefix", "Préfixe"),
-            ("created", "Créé"),
-            ("last_used", "Utilisé"),
-            ("expires", "Expire"),
-            ("rotated", "Rotation"),
+            ("name", tr("Name")),
+            ("prefix", tr("Prefix")),
+            ("created", tr("Created")),
+            ("last_used", tr("Last used")),
+            ("expires", tr("Expires")),
+            ("rotated", tr("Rotated")),
         ],
     )
 
 
-@app.command()
+@app.command(help=tr("Details of a service account (never the token: only the prefix is shown)."))
 def get(id_or_name: str = typer.Argument(..., metavar="ID|NAME")) -> None:
-    """Détails d'un service account (jamais le token — seul le préfixe est exposé)."""
     sid = _resolve_sa(id_or_name)
     try:
         sa = client.get(f"{SA_PATH}/{sid}")
     except client.APIError as e:
         raise _bail(e) from e
-    render_one(sa, title=f"Service account {sa.get('name', sid)}")
+    render_one(sa, title=tr("Service account {name}").format(name=sa.get("name", sid)))
 
 
 def _jours_jusqua(date_iso: str) -> int:
@@ -151,42 +152,42 @@ def _jours_jusqua(date_iso: str) -> int:
     try:
         cible = date.fromisoformat(date_iso)
     except ValueError:
-        rprint(f"[red]Date invalide : {date_iso} (format attendu AAAA-MM-JJ, sans heure).[/red]")
+        rprint("[red]" + tr("Invalid date: {date} (expected format YYYY-MM-DD, no time).").format(
+            date=date_iso) + "[/red]")
         raise typer.Exit(1) from None
     jours = (cible - datetime.now(UTC).date()).days
     if not 1 <= jours <= 3650:
-        rprint("[red]La date d'expiration doit être entre demain et 3650 jours.[/red]")
+        rprint("[red]" + tr("The expiration date must be between tomorrow and 3650 days.") + "[/red]")
         raise typer.Exit(1)
     return jours
 
 
-@app.command()
+# `--save-keyring` : Keychain macOS, libsecret Linux, Credential Manager Windows.
+@app.command(help=tr(
+    "Create a service account. The full token is returned ONLY ONCE. Optionally, "
+    "`--save-keyring` stores the token in the system keyring (macOS Keychain, Linux "
+    "libsecret, Windows Credential Manager)."))
 def create(
-    name: str = typer.Option(..., "--name", "-n", help="Nom du service account"),
+    name: str = typer.Option(..., "--name", "-n", help=tr("Name of the service account")),
     description: str | None = typer.Option(None, "--description", "-d"),
     expires_in_days: int | None = typer.Option(
         None, "--expires-in-days",
-        help="Durée de validité en jours (1-3650)",
+        help=tr("Validity in days (1-3650)"),
     ),
     expires_at: str | None = typer.Option(
         None, "--expires-at",
-        help="Date d'expiration AAAA-MM-JJ (jour UTC), convertie en jours pour l'API ; "
-             "l'heure n'est pas acceptée (l'API compte des jours entiers).",
+        help=tr("Expiration date YYYY-MM-DD (UTC day), converted into days for the API; "
+                "a time is not accepted (the API counts whole days)."),
     ),
     save_keyring: bool = typer.Option(
         False, "--save-keyring",
-        help="Stocke le token dans le trousseau système (sans prompt)",
+        help=tr("Store the token in the system keyring (no prompt)"),
     ),
 ) -> None:
-    """Crée un service account. Token complet retourné UNE SEULE FOIS.
-
-    Optionnellement, `--save-keyring` stocke le token dans le trousseau
-    système (Keychain macOS, libsecret Linux, Credential Manager Windows).
-    """
     if expires_in_days is not None and expires_at:
         # L'une des deux, comme l'annonce l'usage : la date était ignorée sans
         # message, même invalide.
-        _err.print("[red]--expires-in-days ou --expires-at, pas les deux.[/red]")
+        _err.print("[red]" + tr("--expires-in-days or --expires-at, not both.") + "[/red]")
         raise typer.Exit(2)
     body: dict[str, Any] = {"name": name}
     if description is not None:
@@ -201,43 +202,38 @@ def create(
         sa = client.post(SA_PATH, json=body)
     except client.APIError as e:
         raise _bail(e) from e
-    rprint(
-        f"[green]✓[/green] Service account créé : [bold]{sa['name']}[/bold] "
-        f"({sa['id']})"
-    )
+    rprint("[green]✓[/green] " + tr("Service account created: [bold]{name}[/bold] ({id})").format(
+        name=sa["name"], id=sa["id"]))
     _reveal_token(sa, save_keyring)
 
 
-@app.command()
+@app.command(help=tr("Regenerate the token (the old one is invalid immediately, no grace period)."))
 def rotate(
     id_or_name: str = typer.Argument(..., metavar="ID|NAME"),
     save_keyring: bool = typer.Option(
         False, "--save-keyring",
-        help="Stocke le nouveau token dans le trousseau système",
+        help=tr("Store the new token in the system keyring"),
     ),
 ) -> None:
-    """Régénère le token (ancien invalide immédiatement, pas de période de grâce)."""
     sid = _resolve_sa(id_or_name)
     try:
         sa = client.post(f"{SA_PATH}/{sid}/rotate")
     except client.APIError as e:
         raise _bail(e) from e
-    rprint(
-        f"[green]✓[/green] Token rotaté pour [bold]{sa.get('name', sid)}[/bold]. "
-        f"L'ancien token est désormais invalide."
-    )
+    rprint("[green]✓[/green] " + tr(
+        "Token rotated for [bold]{name}[/bold]. The old token is now invalid."
+    ).format(name=sa.get("name", sid)))
     _reveal_token(sa, save_keyring)
 
 
-@app.command()
+@app.command(help=tr("Delete a service account (irreversible)."))
 def revoke(
     id_or_name: str = typer.Argument(..., metavar="ID|NAME"),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Supprime un service account (irréversible)."""
     sid = _resolve_sa(id_or_name)
     if not yes and not typer.confirm(
-        f"Supprimer le service account {id_or_name} ? Cette action est irréversible."
+        tr("Delete service account {name}? This cannot be undone.").format(name=id_or_name)
     ):
         raise typer.Abort()
     try:
@@ -245,4 +241,4 @@ def revoke(
     except client.APIError as e:
         raise _bail(e) from e
     delete_sa_token(sid)
-    rprint("[green]✓[/green] Service account supprimé.")
+    rprint("[green]✓[/green] " + tr("Service account deleted."))

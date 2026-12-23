@@ -75,9 +75,9 @@ def test_vnet_list_shows_egress_labels(runner, mock_api) -> None:
     ]))
     result = runner.invoke(app, ["vpc", "vnet", "list", VPC_ID])
     assert result.exit_code == 0, result.output
-    assert "Sortie" in result.output
-    assert "Sortie internet" in result.output
-    assert "Réseau isolé" in result.output
+    assert "Egress" in result.output
+    assert "Internet egress" in result.output
+    assert "Isolated network" in result.output
     # Le jargon `SNAT` ne sort plus côté client.
     assert "SNAT" not in result.output
 
@@ -91,16 +91,16 @@ def test_vnet_list_json_keeps_raw_snat_boolean(runner, monkeypatch, mock_api) ->
     assert result.exit_code == 0, result.output
     data = json.loads(result.stdout)
     assert data[0]["snat"] is False
-    assert data[0]["egress"] == "Réseau isolé"
+    assert data[0]["egress"] == "Réseau isolé"  # valeur json figée (#2540)
 
 
 def test_fmt_egress_labels() -> None:
     from cetic.commands.vpc import fmt_egress
 
-    assert fmt_egress(True) == "Sortie internet"
-    assert fmt_egress(False) == "Réseau isolé"
+    assert fmt_egress(True) == "Internet egress"
+    assert fmt_egress(False) == "Isolated network"
     # `snat` absent de la réponse → on n'annonce pas une sortie qui n'est pas dite.
-    assert fmt_egress(None) == "Réseau isolé"
+    assert fmt_egress(None) == "Isolated network"
 
 
 # ---------------------------------------------------------------------------
@@ -160,7 +160,7 @@ def test_create_dedicated_ignored_by_platform_fails(runner, mock_api) -> None:
         "vpc", "create", "--name", "prod", "--region", "RNN", "--dedicated-egress-ip",
     ])
     assert result.exit_code == 1, result.output
-    assert "pas pris en compte" in _flat(result)
+    assert "did not apply" in _flat(result)
     assert VPC_ID in _flat(result)
 
 
@@ -171,7 +171,7 @@ def test_create_dedicated_409_pool_empty_is_readable(runner, mock_api) -> None:
         "vpc", "create", "--name", "prod", "--region", "RNN", "--dedicated-egress-ip",
     ])
     assert result.exit_code == 1
-    assert "IP de sortie dédiée indisponible" in _flat(result)
+    assert "Dedicated egress IP unavailable" in _flat(result)
     assert "Aucune IP publique n'est disponible" in _flat(result)
 
 
@@ -182,7 +182,7 @@ def test_create_dedicated_422_not_offered_is_readable(runner, mock_api) -> None:
         "vpc", "create", "--name", "prod", "--region", "RNN", "--dedicated-egress-ip",
     ])
     assert result.exit_code == 1
-    assert "IP de sortie dédiée refusée" in _flat(result)
+    assert "Dedicated egress IP refused" in _flat(result)
     assert "ne propose pas" in _flat(result)
 
 
@@ -199,7 +199,7 @@ def test_update_enable_dedicated_egress_ip(runner, mock_api) -> None:
     assert result.exit_code == 0, result.output
     assert captured == {"dedicated_egress_ip": True}
     assert EGRESS_IP in _flat(result)
-    assert "mise en service" in _flat(result)
+    assert "being put in service" in _flat(result)
 
 
 def test_update_disable_asks_confirmation_and_aborts(runner, mock_api) -> None:
@@ -212,8 +212,8 @@ def test_update_disable_asks_confirmation_and_aborts(runner, mock_api) -> None:
     assert result.exit_code != 0
     assert not patch.called
     assert EGRESS_IP in _flat(result)
-    assert "perdue" in _flat(result)
-    assert "ne pourra pas être récupérée" in _flat(result)
+    assert "it is lost" in _flat(result)
+    assert "cannot be recovered" in _flat(result)
 
 
 def test_update_disable_confirmed_sends_false(runner, mock_api) -> None:
@@ -230,7 +230,7 @@ def test_update_disable_confirmed_sends_false(runner, mock_api) -> None:
                            input="y\n")
     assert result.exit_code == 0, result.output
     assert captured == {"dedicated_egress_ip": False}
-    assert "Partagée" in _flat(result)
+    assert "Shared" in _flat(result)
 
 
 def test_update_disable_yes_skips_confirmation(runner, mock_api) -> None:
@@ -241,7 +241,7 @@ def test_update_disable_yes_skips_confirmation(runner, mock_api) -> None:
     result = runner.invoke(app, ["vpc", "update", VPC_ID, "--no-dedicated-egress-ip", "--yes"])
     assert result.exit_code == 0, result.output
     assert not get.called
-    assert "perdue" not in _flat(result)
+    assert "it is lost" not in _flat(result)
 
 
 def test_update_disable_without_ip_held_needs_no_confirmation(runner, mock_api) -> None:
@@ -287,7 +287,7 @@ def test_update_409_inactive_vpc_is_readable(runner, mock_api) -> None:
         "detail": "Ce réseau privé n'est pas exploitable pour le moment."}))
     result = runner.invoke(app, ["vpc", "update", VPC_ID, "--dedicated-egress-ip"])
     assert result.exit_code == 1
-    assert "IP de sortie dédiée indisponible" in _flat(result)
+    assert "Dedicated egress IP unavailable" in _flat(result)
     assert "pas exploitable" in _flat(result)
 
 
@@ -296,7 +296,7 @@ def test_update_422_not_evpn_is_readable(runner, mock_api) -> None:
         "detail": "L'IP de sortie dédiée est réservée aux VPC EVPN."}))
     result = runner.invoke(app, ["vpc", "update", VPC_ID, "--dedicated-egress-ip"])
     assert result.exit_code == 1
-    assert "IP de sortie dédiée refusée" in _flat(result)
+    assert "Dedicated egress IP refused" in _flat(result)
     assert "EVPN" in _flat(result)
 
 
@@ -304,7 +304,7 @@ def test_update_enable_ignored_by_platform_fails(runner, mock_api) -> None:
     mock_api.patch(f"/v1/vpcs/{VPC_ID}").mock(return_value=httpx.Response(200, json=_vpc()))
     result = runner.invoke(app, ["vpc", "update", VPC_ID, "--dedicated-egress-ip"])
     assert result.exit_code == 1
-    assert "pas pris en compte" in _flat(result)
+    assert "did not apply" in _flat(result)
 
 
 def test_list_shows_egress_column(runner, mock_api) -> None:
@@ -315,9 +315,9 @@ def test_list_shows_egress_column(runner, mock_api) -> None:
     ]))
     result = runner.invoke(app, ["vpc", "list"])
     assert result.exit_code == 0, result.output
-    assert "Sortie internet" in _flat(result)
-    assert f"Dédiée {EGRESS_IP} (en service)" in _flat(result)
-    assert "Partagée" in _flat(result)
+    assert "Internet egress" in _flat(result)
+    assert f"Dedicated {EGRESS_IP} (in service)" in _flat(result)
+    assert "Shared" in _flat(result)
 
 
 def test_list_json_keeps_raw_egress_fields(runner, monkeypatch, mock_api) -> None:
@@ -341,8 +341,8 @@ def test_get_shows_egress_label_in_table(runner, mock_api) -> None:
         dedicated=True, ip=EGRESS_IP, status="allocated")))
     result = runner.invoke(app, ["vpc", "get", VPC_ID])
     assert result.exit_code == 0, result.output
-    assert "sortie_internet" in _flat(result)
-    assert f"Dédiée {EGRESS_IP} (réservée, pas encore en service)" in _flat(result)
+    assert "internet_egress" in _flat(result)
+    assert f"Dedicated {EGRESS_IP} (reserved, not in service yet)" in _flat(result)
 
 
 def test_get_json_is_raw_response(runner, monkeypatch, mock_api) -> None:
@@ -357,13 +357,13 @@ def test_get_json_is_raw_response(runner, monkeypatch, mock_api) -> None:
 def test_fmt_vpc_egress_labels() -> None:
     from cetic.commands.vpc import fmt_vpc_egress
 
-    assert fmt_vpc_egress({}) == "Partagée"
-    assert fmt_vpc_egress({"dedicated_egress_ip": False}) == "Partagée"
+    assert fmt_vpc_egress({}) == "Shared"
+    assert fmt_vpc_egress({"dedicated_egress_ip": False}) == "Shared"
     assert fmt_vpc_egress({"dedicated_egress_ip": True}) == (
-        "Dédiée — IP en attente d'attribution")
+        "Dedicated, IP awaiting allocation")
     assert fmt_vpc_egress({"dedicated_egress_ip": True, "egress_ip": EGRESS_IP,
-                           "egress_ip_status": "error"}) == f"Dédiée {EGRESS_IP} (en erreur)"
+                           "egress_ip_status": "error"}) == f"Dedicated {EGRESS_IP} (in error)"
     # Désactivée, IP pas encore rendue : on le montre.
     assert fmt_vpc_egress({"dedicated_egress_ip": False, "egress_ip": EGRESS_IP,
                            "egress_ip_status": "detaching"}) == (
-        f"Partagée (IP {EGRESS_IP} : retour au pool en cours)")
+        f"Shared (IP {EGRESS_IP}: returning to the pool)")

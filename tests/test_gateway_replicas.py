@@ -47,7 +47,7 @@ def test_legacy_api_ignoring_single_shows_created_id(runner, mock_api, service, 
     result = runner.invoke(app, args)
     assert result.exit_code == 1
     assert "keep-created-id" in result.output
-    assert "n'a pas appliqué" in result.output
+    assert "did not apply" in result.output
 
 
 @pytest.mark.parametrize("service", ["appgw", "lb"])

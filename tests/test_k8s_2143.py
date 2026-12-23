@@ -138,20 +138,20 @@ def test_create_plan_pro_sent(runner, mock_api):
     assert cap["body"]["plan"] == "pro"
     # `tier` cohérent joint : une API antérieure à #2143 ne lit que lui.
     assert cap["body"]["tier"] == "prod"
-    assert "plan : pro" in result.stdout
+    assert "plan: pro" in result.stdout
 
 
 def test_create_plan_invalid_rejected(runner, mock_api):
     result = runner.invoke(app, _create_args("--plan", "gold"))
     assert result.exit_code == 1
-    assert "--plan invalide" in result.stdout
+    assert "Invalid --plan" in result.stdout
     assert _no_call(mock_api, "POST")
 
 
 def test_create_plan_and_tier_disagree_rejected(runner, mock_api):
     result = runner.invoke(app, _create_args("--plan", "starter", "--tier", "prod"))
     assert result.exit_code == 1
-    assert "désaccord" in result.stdout
+    assert "disagree" in result.stdout
     assert _no_call(mock_api, "POST")
 
 
@@ -160,7 +160,7 @@ def test_create_plan_pro_with_tier_prod_accepted(runner, mock_api):
     result = runner.invoke(app, _create_args("--plan", "pro", "--tier", "prod"))
     assert result.exit_code == 0, result.output
     assert cap["body"]["plan"] == "pro"
-    assert "déprécié" in result.stderr
+    assert "deprecated" in result.stderr
 
 
 def test_create_node_limit_error_explained(runner, mock_api):
@@ -172,7 +172,7 @@ def test_create_node_limit_error_explained(runner, mock_api):
     assert result.exit_code == 1
     err = _flat(result.stderr)
     assert "Le plan Starter admet 10 nœuds." in err
-    assert "10 nœuds au plus, 12 demandés" in err
+    assert "at most 10 nodes, 12 requested" in err
     assert "cetic k8s set-plan" in err
     assert result.stdout == ""
 
@@ -185,7 +185,7 @@ def test_create_ip_block_error_explained(runner, mock_api):
     result = runner.invoke(app, _create_args("--plan", "pro"))
     assert result.exit_code == 1
     assert "Bloc plein." in result.stderr
-    assert "Bloc d'adresses des nœuds : 16, il en faut 176" in _flat(result.stderr)
+    assert "Node address block: 16, 176 needed" in _flat(result.stderr)
 
 
 def test_create_tier_dev_sent_with_plan_for_old_api(runner, mock_api):
@@ -197,15 +197,15 @@ def test_create_tier_dev_sent_with_plan_for_old_api(runner, mock_api):
     assert cap["body"]["tier"] == "dev"
     assert cap["body"]["plan"] == "starter"
     # Réponse sans `plan` (API ancienne) : plan déduit du tier.
-    assert "plan : starter" in result.stdout
+    assert "plan: starter" in result.stdout
 
 
 def test_create_help_documents_plan_and_disk_default(runner):
     aide = _aide(runner, "k8s", "create")
     assert "--plan" in aide
     assert "starter" in aide
-    assert "DÉPRÉCIÉ" in aide
-    assert "20 Go" in aide
+    assert "DEPRECATED" in aide
+    assert "20 GB" in aide
 
 
 # ---------------------------------------------------------------------------
@@ -218,8 +218,8 @@ def test_cluster_plans_table(runner, mock_api):
     result = runner.invoke(app, ["k8s", "cluster-plans"])
     assert result.exit_code == 0, result.output
     out = result.stdout
-    for needle in ("starter", "standard", "pro", "Gratuit", "20.00 EUR/mois",
-                   "60.00 EUR/mois", "150", "3 × 10 Gi", "/24"):
+    for needle in ("starter", "standard", "pro", "Free", "20.00 EUR/month",
+                   "60.00 EUR/month", "150", "3 × 10 Gi", "/24"):
         assert needle in out, needle
 
 
@@ -246,9 +246,9 @@ def test_get_table_shows_plan_limits_and_updates(runner, mock_api):
     assert "standard" in out
     assert "max_nodes" in out and "50" in out
     assert "5 Gi" in out
-    assert "1.31.4 (plan de contrôle + 2 pool(s), ~25 min)" in out
-    assert "patch 1.31.3 → 1.31.4, en cours (manuelle, 1/2 étapes)" in out
-    assert "20 Go" in out
+    assert "1.31.4 (control plane + 2 pool(s), ~25 min)" in out
+    assert "patch 1.31.3 → 1.31.4, in progress (manuelle, 1/2 steps)" in out
+    assert "20 GB" in out
 
 
 def test_get_json_keeps_raw_objects(runner, mock_api, monkeypatch):
@@ -284,8 +284,8 @@ def test_list_update_column(runner, mock_api):
     ]))
     result = runner.invoke(app, ["k8s", "list"])
     assert result.exit_code == 0, result.output
-    assert "patch 1.31.4 disponible" in result.stdout
-    assert "en cours → 1.31.4" in result.stdout
+    assert "patch 1.31.4 available" in result.stdout
+    assert "in progress → 1.31.4" in result.stdout
 
 
 def test_list_json_has_no_human_update_column(runner, mock_api, monkeypatch):
@@ -309,13 +309,13 @@ def test_pool_list_shows_disk(runner, mock_api):
     mock_api.get(BASE).mock(return_value=httpx.Response(200, json=_cluster()))
     result = runner.invoke(app, ["k8s", "pool", "list", CID])
     assert result.exit_code == 0, result.output
-    assert "Disque" in result.stdout
-    assert "20 Go" in result.stdout
+    assert "Disk" in result.stdout
+    assert "20 GB" in result.stdout
     assert "(plan)" in result.stdout
 
 
 def test_pool_create_help_mentions_default_disk(runner):
-    assert "20 Go" in _aide(runner, "k8s", "pool", "create")
+    assert "20 GB" in _aide(runner, "k8s", "pool", "create")
 
 
 # ---------------------------------------------------------------------------
@@ -336,7 +336,7 @@ def test_set_plan_asks_confirmation(runner, mock_api):
     mock_api.get(BASE).mock(return_value=httpx.Response(200, json=_cluster()))
     result = runner.invoke(app, ["k8s", "set-plan", CID, "--plan", "pro"], input="n\n")
     assert result.exit_code != 0
-    assert "du plan standard au plan pro" in result.stderr
+    assert "from plan standard to plan pro" in result.stderr
     assert _no_call(mock_api, "PATCH")
 
 
@@ -344,7 +344,7 @@ def test_set_plan_same_plan_exits_early(runner, mock_api):
     mock_api.get(BASE).mock(return_value=httpx.Response(200, json=_cluster()))
     result = runner.invoke(app, ["k8s", "set-plan", CID, "--plan", "standard"])
     assert result.exit_code == 0
-    assert "déjà au plan standard" in result.stdout
+    assert "already on plan standard" in result.stdout
     assert _no_call(mock_api, "PATCH")
 
 
@@ -367,13 +367,13 @@ def test_set_plan_invalid(runner, mock_api):
     (409, {"code": "ccks_plan_change_requires_recreation", "message": "Recréer.",
            "from": "starter", "to": "pro"}, "--plan pro"),
     (422, {"code": "ccks_node_ip_block_not_extendable", "message": "Bloc plein.",
-           "node_ip_block_size": 100, "required": 176}, "Bloc d'adresses des nœuds : 100"),
+           "node_ip_block_size": 100, "required": 176}, "Node address block: 100"),
     (422, {"code": "ccks_plan_node_limit", "message": "Trop.", "plan": "standard",
-           "max_nodes": 50, "requested_nodes": 60}, "50 nœuds au plus, 60 demandés"),
+           "max_nodes": 50, "requested_nodes": 60}, "at most 50 nodes, 60 requested"),
     (402, {"code": "spend_cap_exceeded", "message": "Plafond.",
-           "action_url": "/billing/caps"}, "relevez-le avant de réessayer (/billing/caps)"),
+           "action_url": "/billing/caps"}, "raise it before trying again (/billing/caps)"),
     (402, {"code": "spend_cap_exceeded", "message": "Plafond."},
-     "relevez-le avant de réessayer (console, Facturation)"),
+     "raise it before trying again (console, Billing)"),
 ])
 def test_set_plan_errors_explained(runner, mock_api, status, detail, needle):
     # Plan actuel inconnu (API ancienne sans `plan` ni `tier`) : seul l'API tranche.
@@ -401,15 +401,15 @@ def test_upgrade_version_posts_control_plane_only(runner, mock_api):
     result = runner.invoke(app, ["k8s", "upgrade-version", CID, "--version", "v1.32.0", "-y"])
     assert result.exit_code == 0, result.output
     assert cap["body"] == {"k8s_version": "v1.32.0"}
-    assert "Plan de contrôle → 1.32.0" in result.stdout
+    assert "Control plane → 1.32.0" in result.stdout
     out = _flat(result.stdout)
-    assert f"default (1.31.3) : cetic k8s pool upgrade {CID} {PID} --version 1.32.0" in out
+    assert f"default (1.31.3): cetic k8s pool upgrade {CID} {PID} --version 1.32.0" in out
     # Pool déjà à la version du plan de contrôle : pas listé.
     assert "deja" not in out
 
 
 def test_upgrade_version_help_says_control_plane_only(runner):
-    assert "PLAN DE CONTRÔLE seul" in _aide(runner, "k8s", "upgrade-version")
+    assert "CONTROL PLANE only" in _aide(runner, "k8s", "upgrade-version")
 
 
 def test_upgrade_version_invalid_version(runner, mock_api):
@@ -423,7 +423,7 @@ def test_upgrade_alias_deprecated(runner, mock_api):
     result = runner.invoke(app, ["k8s", "upgrade", CID, "--version", "v1.32.0", "-y"])
     assert result.exit_code == 0, result.output
     assert cap["body"] == {"k8s_version": "v1.32.0"}
-    assert "déprécié" in result.stderr
+    assert "deprecated" in result.stderr
 
 
 def test_pool_upgrade_posts(runner, mock_api):
@@ -434,7 +434,7 @@ def test_pool_upgrade_posts(runner, mock_api):
                                  "--yes"])
     assert result.exit_code == 0, result.output
     assert cap["body"] == {"k8s_version": "1.32.0"}
-    assert "Pool default → 1.32.0 (status : updating)" in result.stdout
+    assert "Pool default → 1.32.0 (status: updating)" in result.stdout
 
 
 def test_pool_upgrade_conflict(runner, mock_api):
@@ -459,7 +459,7 @@ def test_upgrade_patch_sends_displayed_version(runner, mock_api):
     assert result.exit_code == 0, result.output
     assert cap["params"] == {"version": "1.31.4"}
     assert cap["body"] is None
-    assert "Patch 1.31.4 lancé" in result.stdout
+    assert "Patch 1.31.4 started" in result.stdout
     assert f"cetic k8s upgrades {CID}" in _flat(result.stdout)
 
 
@@ -468,7 +468,7 @@ def test_upgrade_patch_confirmation_shows_scope(runner, mock_api):
         200, json=_cluster(patch_disponible=PATCH)))
     result = runner.invoke(app, ["k8s", "upgrade-patch", CID], input="n\n")
     assert result.exit_code != 0
-    assert "plan de contrôle + 2 pool(s)" in result.output
+    assert "control plane + 2 pool(s)" in result.output
     assert _no_call(mock_api, "POST")
 
 
@@ -480,10 +480,10 @@ def test_upgrade_patch_resumes_paused_operation(runner, mock_api):
                    _cluster(status="updating", upgrade_en_cours=OPERATION))
     result = runner.invoke(app, ["k8s", "upgrade-patch", CID], input="y\n")
     assert result.exit_code == 0, result.output
-    assert "en pause" in result.stderr
+    assert "paused" in result.stderr
     # Reprise : aucune version envoyée.
     assert cap["params"] == {}
-    assert "Mise à niveau reprise" in result.stdout
+    assert "Upgrade resumed" in result.stdout
 
 
 def test_upgrade_patch_paused_declined(runner, mock_api):
@@ -499,7 +499,7 @@ def test_upgrade_patch_none_available(runner, mock_api):
     mock_api.get(BASE).mock(return_value=httpx.Response(200, json=_cluster()))
     result = runner.invoke(app, ["k8s", "upgrade-patch", CID, "--yes"])
     assert result.exit_code == 0
-    assert "Aucun patch disponible" in result.stderr
+    assert "No patch available" in result.stderr
     assert result.stdout == ""
     assert _no_call(mock_api, "POST")
 
@@ -527,7 +527,7 @@ def test_upgrades_history_table(runner, mock_api):
     result = runner.invoke(app, ["k8s", "upgrades", CID, "--limit", "5"])
     assert result.exit_code == 0, result.output
     assert cap["params"] == {"limit": "5"}
-    for needle in ("1.31.3 → 1.31.4", "en cours", "terminée", "automatique",
+    for needle in ("1.31.3 → 1.31.4", "in progress", "completed", "automatique",
                    "2026-11-24 10:00", "1/2"):
         assert needle in result.stdout, needle
 
@@ -556,8 +556,8 @@ def test_maintenance_get_table(runner, mock_api):
     mock_api.get(f"{BASE}/maintenance").mock(return_value=httpx.Response(200, json=MAINT))
     result = runner.invoke(app, ["k8s", "maintenance", "get", CID])
     assert result.exit_code == 0, result.output
-    for needle in ("mar, mer, jeu à 02:00, 4 h (Europe/Paris)", "2026-12-20 → 2027-01-03",
-                   "patch 1.31.4 (plan de contrôle + 1 pool(s)), prévue le 2026-11-25 02:00"):
+    for needle in ("Tue, Wed, Thu at 02:00, 4 h (Europe/Paris)", "2026-12-20 → 2027-01-03",
+                   "patch 1.31.4 (control plane + 1 pool(s)), planned on 2026-11-25 02:00"):
         assert needle in result.stdout, needle
 
 
@@ -622,7 +622,7 @@ def test_maintenance_set_invalid_rejected_locally(runner, mock_api, args):
 def test_maintenance_set_nothing(runner, mock_api):
     result = runner.invoke(app, ["k8s", "maintenance", "set", CID])
     assert result.exit_code == 0
-    assert "Aucun paramètre" in result.stdout
+    assert "No parameter" in result.stdout
     assert _no_call(mock_api, "PUT")
 
 
@@ -671,7 +671,7 @@ def test_oidc_set_body_defaults(runner, mock_api):
         "username_claim": "email", "username_prefix": "oidc:", "groups_claim": "groups",
         "groups_prefix": "oidc:", "extra_scopes": [], "ca_pem": None,
     }
-    assert "Nouvelle configuration SSO" in result.stderr
+    assert "New SSO configuration" in result.stderr
     assert "--mode sso" in _flat(result.stdout)
 
 
@@ -702,8 +702,8 @@ def test_oidc_set_merges_existing_config(runner, mock_api):
     assert result.exit_code == 0, result.output
     assert cap["body"] == dict(OIDC, client_id="kube2")
     err = result.stderr
-    assert "Modifications du SSO" in err
-    assert "client_id : kube → kube2" in err
+    assert "SSO changes" in err
+    assert "client_id: kube → kube2" in err
     # Seul ce qui change est listé.
     assert "issuer_url" not in err and "ca_pem" not in err
 
@@ -712,7 +712,7 @@ def test_oidc_set_identical_config_is_noop(runner, mock_api):
     mock_api.get(BASE).mock(return_value=httpx.Response(200, json=_cluster(oidc=OIDC)))
     result = runner.invoke(app, ["k8s", "oidc", "set", CID, "--client-id", "kube", "-y"])
     assert result.exit_code == 0
-    assert "rien à changer" in result.stdout
+    assert "nothing to change" in result.stdout
     assert _no_call(mock_api, "PUT")
 
 
@@ -746,9 +746,9 @@ def test_oidc_set_options(runner, mock_api, tmp_path):
 
 
 @pytest.mark.parametrize(("contenu", "needle"), [
-    (b"\x30\x82\x03\xff\xa0\x03\x02\x01\x02\xff\xfe", "illisible"),
-    (b"pas un certificat", "aucun certificat PEM"),
-    (b"-----BEGIN CERTIFICATE-----\n" + b"A" * 70000, "65536 au plus"),
+    (b"\x30\x82\x03\xff\xa0\x03\x02\x01\x02\xff\xfe", "Unreadable"),
+    (b"pas un certificat", "contains no PEM certificate"),
+    (b"-----BEGIN CERTIFICATE-----\n" + b"A" * 70000, "65536 at most"),
 ])
 def test_oidc_set_bad_ca_file(runner, mock_api, tmp_path, contenu, needle):
     ca = tmp_path / "ca.der"
@@ -766,7 +766,7 @@ def test_oidc_set_missing_ca_file(runner, mock_api, tmp_path):
                                  "--client-id", "k", "--ca-file", str(tmp_path / "absent"),
                                  "-y"])
     assert result.exit_code == 1
-    assert "illisible" in _flat(result.stderr)
+    assert "Unreadable" in _flat(result.stderr)
 
 
 def test_oidc_set_requires_https(runner, mock_api):
@@ -792,7 +792,7 @@ def test_oidc_delete(runner, mock_api):
     result = runner.invoke(app, ["k8s", "oidc", "delete", CID, "--yes"])
     assert result.exit_code == 0, result.output
     assert route.called
-    assert "SSO retiré" in result.stdout
+    assert "SSO removed" in result.stdout
 
 
 def test_oidc_get(runner, mock_api):
@@ -808,7 +808,7 @@ def test_oidc_get(runner, mock_api):
 def test_oidc_get_table_abbreviates_ca(runner, mock_api):
     mock_api.get(BASE).mock(return_value=httpx.Response(200, json=_cluster(oidc=OIDC)))
     result = runner.invoke(app, ["k8s", "oidc", "get", CID])
-    assert "1 certificat(s) PEM" in result.stdout
+    assert "1 PEM certificate(s)" in result.stdout
     assert "BEGIN CERTIFICATE" not in result.stdout
 
 
@@ -835,7 +835,7 @@ def test_oidc_get_not_configured(runner, mock_api):
     mock_api.get(BASE).mock(return_value=httpx.Response(200, json=_cluster()))
     result = runner.invoke(app, ["k8s", "oidc", "get", CID])
     assert result.exit_code == 0
-    assert "SSO non configuré" in result.stdout
+    assert "SSO not configured" in result.stdout
 
 
 def test_kubeconfig_mode_sso(runner, mock_api):
@@ -886,12 +886,12 @@ def test_upgrade_cancel_shows_operation_and_posts(runner, mock_api):
     result = runner.invoke(app, ["k8s", "upgrade-cancel", CID], input="y\n")
     assert result.exit_code == 0, result.output
     err = _flat(result.stderr)
-    assert "mineure vers 1.32.0 (automatique)" in err
-    assert "Étapes annulées : default, gpu" in err
-    assert "les étapes terminées restent en place" in err
+    assert "minor to 1.32.0 (automatique)" in err
+    assert "Cancelled steps: default, gpu" in err
+    assert "the completed steps stay in place" in err
     # Sans corps.
     assert cap["body"] is None
-    assert "Mise à niveau annulée" in result.stdout
+    assert "Upgrade cancelled" in result.stdout
 
 
 def test_upgrade_cancel_declined(runner, mock_api):
@@ -913,9 +913,9 @@ def test_upgrade_cancel_yes_skips_prompt(runner, mock_api):
 
 
 @pytest.mark.parametrize(("op", "needle"), [
-    (None, "Aucune mise à niveau en attente"),
-    (OPERATION, "Mise à niveau en cours, pas en pause"),
-    (dict(OPERATION, statut="en_attente"), "Mise à niveau en attente, pas en pause"),
+    (None, "No pending upgrade"),
+    (OPERATION, "Upgrade in progress, not paused"),
+    (dict(OPERATION, statut="en_attente"), "Upgrade pending, not paused"),
 ])
 def test_upgrade_cancel_refused_locally_when_not_paused(runner, mock_api, op, needle):
     mock_api.get(BASE).mock(return_value=httpx.Response(
@@ -936,14 +936,14 @@ def test_upgrade_cancel_conflict_explained(runner, mock_api):
     assert result.exit_code == 1
     err = _flat(result.stderr)
     assert "Aucune mise à niveau en attente." in err
-    assert "Seule une mise à niveau en pause s'annule" in err
+    assert "Only a paused upgrade can be cancelled" in err
     assert f"cetic k8s upgrades {CID}" in err
     assert result.stdout == ""
 
 
 def test_upgrade_cancel_help(runner):
     aide = _flat(_aide(runner, "k8s", "upgrade-cancel"))
-    assert "EN PAUSE" in aide
+    assert "PAUSED" in aide
     assert "--yes" in aide
 
 
@@ -969,8 +969,8 @@ def test_upgrades_history_shows_cancelled(runner, mock_api):
     result = runner.invoke(app, ["k8s", "upgrades", CID])
     assert result.exit_code == 0, result.output
     out = _flat(result.stdout)
-    assert "annulée" in out
-    assert "1/3 (2 annulée(s))" in out
+    assert "cancelled" in out
+    assert "1/3 (2 cancelled)" in out
     assert "Annulée par le client." in out
 
 
@@ -982,7 +982,7 @@ def test_get_shows_cancelled_status(runner, mock_api):
         200, json=_cluster(upgrade_en_cours=annulee)))
     result = runner.invoke(app, ["k8s", "get", CID])
     assert result.exit_code == 0, result.output
-    assert ("mineure 1.31.4 → 1.32.0, annulée (automatique, 1/3 étapes, 2 annulée(s))"
+    assert ("minor 1.31.4 → 1.32.0, cancelled (automatique, 1/3 steps, 2 cancelled)"
             in _flat(result.stdout))
 
 
@@ -997,7 +997,7 @@ def test_upgrade_patch_still_resumes_paused_patch(runner, mock_api):
     result = runner.invoke(app, ["k8s", "upgrade-patch", CID, "--yes"])
     assert result.exit_code == 0, result.output
     assert cap["params"] == {}
-    assert "Mise à niveau reprise" in result.stdout
+    assert "Upgrade resumed" in result.stdout
 
 
 def test_upgrade_cancel_json_output(runner, mock_api, monkeypatch):

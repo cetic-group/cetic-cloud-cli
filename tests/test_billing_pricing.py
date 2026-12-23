@@ -78,7 +78,7 @@ def test_pricing_survit_a_une_ligne_sans_prix_mensuel(runner, mock_api) -> None:
 
     assert res.exit_code == 0, res.output
     assert "36.50 €" in res.output, "la ligne horaire garde son prix mensuel"
-    assert "0.01 € / unité" in res.output, (
+    assert "0.01 € / unit" in res.output, (
         "le prix unitaire remplace le mensuel absent — un tiret ferait "
         "disparaître une information qui existe"
     )
@@ -97,7 +97,7 @@ def test_pricing_v2_survit_aussi(runner, mock_api) -> None:
     res = runner.invoke(app, ["billing", "pricing", "--v2"])
 
     assert res.exit_code == 0, res.output
-    assert "0.01 € / unité" in res.output
+    assert "0.01 € / unit" in res.output
 
 
 def test_estimate_survit_a_un_mensuel_nul(runner, mock_api) -> None:
@@ -119,7 +119,7 @@ def test_estimate_survit_a_un_mensuel_nul(runner, mock_api) -> None:
     res = runner.invoke(app, ["billing", "estimate", "object_egress"])
 
     assert res.exit_code == 0, res.output
-    assert "0.01 € / unité" in res.output
+    assert "0.01 € / unit" in res.output
 
 
 def test_un_prix_sub_centime_garde_ses_decimales(runner, mock_api) -> None:
@@ -170,7 +170,7 @@ def test_commit_list_n_affiche_pas_trois_ans_comme_mensuel(runner, mock_api) -> 
     res = runner.invoke(app, ["billing", "commit", "list"])
 
     assert res.exit_code == 0, res.output
-    assert "Mensuel" not in res.output, (
+    assert "Monthly" not in res.output, (
         "un engagement de trois ans à -30 % affiché « Mensuel » est un mensonge"
     )
-    assert "3 ans" in res.output or "ans" in res.output
+    assert "3 years" in res.output or "years" in res.output

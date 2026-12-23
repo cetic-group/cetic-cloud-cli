@@ -72,7 +72,7 @@ def test_create_sends_correct_body(runner, mock_api) -> None:
         "vpc_a_id": VPC_A_ID,
         "vpc_b_id": VPC_B_ID,
     }
-    assert "créé" in result.output
+    assert "created" in result.output
 
 
 def test_delete_with_yes_flag(runner, mock_api) -> None:
@@ -81,7 +81,7 @@ def test_delete_with_yes_flag(runner, mock_api) -> None:
     )
     result = runner.invoke(app, ["vpc-peering", "delete", PEERING_ID, "--yes"])
     assert result.exit_code == 0, result.output
-    assert "supprimé" in result.output
+    assert "deleted" in result.output
 
 
 def test_list_columns(runner, mock_api) -> None:
@@ -93,4 +93,4 @@ def test_list_columns(runner, mock_api) -> None:
     # Verify column headers are present
     assert "VPC A" in result.output
     assert "VPC B" in result.output
-    assert "Statut" in result.output
+    assert "Status" in result.output

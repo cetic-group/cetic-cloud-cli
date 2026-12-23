@@ -23,6 +23,7 @@ import typer
 from rich import print as rprint
 
 from cetic import client
+from cetic.i18n import tr
 
 # Statuts de bastion considérés comme utilisables.
 _USABLE_STATUS = (None, "active", "running")
@@ -93,7 +94,7 @@ def _resolve_bastion_host(explicit: str | None, target: str) -> str:
     try:
         bastions = client.get("/v1/bastions")
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1) from e
 
     usable = [
@@ -104,11 +105,11 @@ def _resolve_bastion_host(explicit: str | None, target: str) -> str:
         usable = [b for b in bastions if b.get("endpoint_host")]
 
     if not usable:
-        rprint(
-            "[red]Aucun bastion disponible.[/red] Créez-en un avec "
-            "[cyan]cetic bastion create --name <nom> --region <région> "
-            "--vpc <vpc>[/cyan], ou précisez un hôte via [cyan]--bastion[/cyan]."
-        )
+        rprint(tr(
+            "[red]No bastion available.[/red] Create one with "
+            "[cyan]cetic bastion create --name <name> --region <region> "
+            "--vpc <vpc>[/cyan], or give a host with [cyan]--bastion[/cyan]."
+        ))
         raise typer.Exit(1)
 
     if len(usable) == 1:
@@ -122,19 +123,19 @@ def _resolve_bastion_host(explicit: str | None, target: str) -> str:
             matching = [b for b in usable if _bastion_vpc_ids(b) & target_vpcs]
             if matching:
                 return matching[0]["endpoint_host"]
-            rprint(
-                f"[red]Aucun bastion ne dessert le VPC de la cible {target}.[/red]\n"
-                "Créez un bastion dans ce VPC, ajoutez ce VPC à un bastion "
-                "existant, ou précisez [cyan]--bastion <hôte>[/cyan]."
-            )
+            rprint(tr(
+                "[red]No bastion serves the VPC of target {target}.[/red]\n"
+                "Create a bastion in this VPC, add this VPC to an existing "
+                "bastion, or pass [cyan]--bastion <host>[/cyan]."
+            ).format(target=target))
             raise typer.Exit(1)
 
     hosts = ", ".join(b["endpoint_host"] for b in usable)
-    rprint(
-        f"[red]Plusieurs bastions disponibles et impossible de déterminer "
-        f"lequel atteint « {target} ».[/red]\n"
-        f"Précisez [cyan]--bastion <hôte>[/cyan]. Bastions : {hosts}"
-    )
+    rprint(tr(
+        "[red]Several bastions are available and none can be identified as "
+        "reaching \"{target}\".[/red]\n"
+        "Pass [cyan]--bastion <host>[/cyan]. Bastions: {hosts}"
+    ).format(target=target, hosts=hosts))
     raise typer.Exit(1)
 
 
@@ -142,7 +143,8 @@ def _resolve_bastion_host(explicit: str | None, target: str) -> str:
 def _require_bin(name: str) -> str:
     found = shutil.which(name)
     if not found:
-        rprint(f"[red]Erreur : `{name}` est introuvable dans le PATH.[/red]")
+        rprint("[red]" + tr("Error: `{name}` was not found in the PATH.").format(name=name)
+               + "[/red]")
         raise typer.Exit(1)
     return found
 
@@ -166,7 +168,7 @@ def _mint_ephemeral_cert(
     )
     if gen.returncode != 0:
         rprint(
-            "[red]Erreur : impossible de générer la clé éphémère.[/red]\n"
+            "[red]" + tr("Error: could not generate the ephemeral key.") + "[/red]\n"
             f"[dim]{gen.stderr.strip()}[/dim]"
         )
         raise typer.Exit(1)
@@ -180,12 +182,13 @@ def _mint_ephemeral_cert(
             "ttl_seconds": ttl,
         })
     except client.APIError as e:
-        rprint(f"[red]Erreur : signature du certificat refusée — {e.detail}[/red]")
+        rprint("[red]" + tr("Error: certificate signature refused: {detail}").format(
+            detail=e.detail) + "[/red]")
         raise typer.Exit(1) from e
 
     certificate = signed.get("certificate")
     if not certificate:
-        rprint("[red]Erreur : la plateforme n'a pas renvoyé de certificat.[/red]")
+        rprint("[red]" + tr("Error: the platform returned no certificate.") + "[/red]")
         raise typer.Exit(1)
     cert_path.write_text(
         certificate if certificate.endswith("\n") else certificate + "\n",
@@ -197,42 +200,43 @@ def _mint_ephemeral_cert(
 def _serie(serial: int | None) -> str:
     """Numéro de série du certificat, à passer à `cetic bastion revoke
     --serial` : il n'était affiché nulle part."""
-    return f", n° de série {serial}" if serial is not None else ""
+    return tr(", serial number {serial}").format(serial=serial) if serial is not None else ""
 
 
 # ── cetic ssh ────────────────────────────────────────────────────────────────
+SSH_HELP = tr(
+    "Open a secure SSH session to a private target through the bastion.\n\n"
+    "An ephemeral key pair is generated locally, signed by the platform "
+    "(short-lived certificate), then used to connect through the bastion. "
+    "No static key is deployed.\n\n"
+    "Examples:\n\n"
+    "    cetic ssh 10.0.1.42\n\n"
+    "    cetic ssh web-01 --login ubuntu --ttl 600\n\n"
+    "    cetic ssh 10.0.1.42 --bastion bastion.par.cloud.cetic-group.com"
+)
+
+
 def ssh(  # noqa: PLR0913
     target: str = typer.Argument(
         ...,
         metavar="TARGET",
-        help="Adresse IP privée de l'instance à atteindre (accès bastion activé). "
-             "Le certificat n'est valable que pour cette adresse.",
+        help=tr("Private IP address of the instance to reach (bastion access enabled). "
+                "The certificate is only valid for this address."),
     ),
     login: str = typer.Option(
-        "root", "--login", "-l", help="Utilisateur de connexion sur la cible."
+        "root", "--login", "-l", help=tr("Login user on the target.")
     ),
     bastion: str | None = typer.Option(
         None, "--bastion", "-b",
-        help="Hôte du bastion à emprunter. Par défaut, le bastion qui dessert "
-             "le VPC de la cible.",
+        help=tr("Bastion host to go through. Defaults to the bastion that serves "
+                "the VPC of the target."),
     ),
     ttl: int = typer.Option(
-        300, "--ttl", help="Durée de vie du certificat SSH éphémère, en secondes.",
+        300, "--ttl", help=tr("Lifetime of the ephemeral SSH certificate, in seconds."),
     ),
 ) -> None:
-    """Ouvre une session SSH sécurisée vers une cible privée via le bastion.
-
-    Une paire de clés éphémère est générée localement, signée par la plateforme
-    (certificat à courte durée de vie), puis utilisée pour se connecter à travers
-    le bastion. Aucune clé statique n'est déployée.
-
-    Exemples :
-        cetic ssh 10.0.1.42
-        cetic ssh web-01 --login ubuntu --ttl 600
-        cetic ssh 10.0.1.42 --bastion bastion.par.cloud.cetic-group.com
-    """
     if ttl <= 0:
-        rprint("[red]Erreur : --ttl doit être un entier positif.[/red]")
+        rprint("[red]" + tr("Error: --ttl must be a positive integer.") + "[/red]")
         raise typer.Exit(1)
 
     ssh_bin = _require_bin("ssh")
@@ -245,11 +249,11 @@ def ssh(  # noqa: PLR0913
         key_path, cert_path, serial = _mint_ephemeral_cert(
             tmpdir, target=target, login=login, ttl=ttl)
 
-        rprint(
-            f"[dim]Accès SSH sécurisé vers [cyan]{target}[/cyan] via le bastion "
-            f"[cyan]{bastion_host}[/cyan] (certificat valable {ttl}s"
-            f"{_serie(serial)}).[/dim]"
-        )
+        rprint("[dim]" + tr(
+            "Secure SSH access to [cyan]{target}[/cyan] through bastion "
+            "[cyan]{bastion}[/cyan] (certificate valid {ttl}s{serial})."
+        ).format(target=target, bastion=bastion_host, ttl=ttl, serial=_serie(serial))
+            + "[/dim]")
 
         # La cible est passée en argument `host=<TARGET>` que le bastion résout
         # côté serveur. `-t` force un PTY pour un shell interactif.
@@ -268,6 +272,17 @@ def ssh(  # noqa: PLR0913
 
 
 # ── cetic scp ────────────────────────────────────────────────────────────────
+SCP_HELP = tr(
+    "Copy files or directories to or from a private target through the bastion.\n\n"
+    "Exactly one of the two ends must be remote, in the `TARGET:path` format "
+    "(TARGET = private IP address of the instance, bastion access enabled).\n\n"
+    "Examples:\n\n"
+    "    cetic scp ./app.tar 10.0.1.42:/srv/            # upload\n\n"
+    "    cetic scp 10.0.1.42:/var/log/app ./logs -r     # recursive download\n\n"
+    "    cetic scp ./site 10.0.1.42:/var/www -r         # recursive upload"
+)
+
+
 def _split_remote(arg: str) -> tuple[str, str] | None:
     """Découpe `TARGET:chemin` → (target, chemin). None si pas de partie distante.
 
@@ -284,54 +299,44 @@ def scp(  # noqa: PLR0913
     source: str = typer.Argument(
         ...,
         metavar="SOURCE",
-        help="Source. Distante = TARGET:chemin (ex 10.0.1.42:/etc/hosts), "
-             "sinon chemin local.",
+        help=tr("Source. Remote = TARGET:path (e.g. 10.0.1.42:/etc/hosts), "
+                "otherwise a local path."),
     ),
     dest: str = typer.Argument(
         ...,
         metavar="DEST",
-        help="Destination. Distante = TARGET:chemin, sinon chemin local.",
+        help=tr("Destination. Remote = TARGET:path, otherwise a local path."),
     ),
     recursive: bool = typer.Option(
         False, "--recursive", "-r",
-        help="Copier récursivement les répertoires (auto-activé si la source "
-             "locale est un répertoire).",
+        help=tr("Copy directories recursively (enabled automatically when the local "
+                "source is a directory)."),
     ),
     login: str = typer.Option(
-        "root", "--login", "-l", help="Utilisateur de connexion sur la cible."
+        "root", "--login", "-l", help=tr("Login user on the target.")
     ),
     bastion: str | None = typer.Option(
         None, "--bastion", "-b",
-        help="Hôte du bastion à emprunter. Par défaut, le bastion du VPC de la "
-             "cible.",
+        help=tr("Bastion host to go through. Defaults to the bastion of the VPC of "
+                "the target."),
     ),
     ttl: int = typer.Option(
-        300, "--ttl", help="Durée de vie du certificat SSH éphémère, en secondes.",
+        300, "--ttl", help=tr("Lifetime of the ephemeral SSH certificate, in seconds."),
     ),
 ) -> None:
-    """Copie des fichiers/répertoires vers ou depuis une cible privée via le bastion.
-
-    Exactement une des deux extrémités doit être distante, au format
-    `TARGET:chemin` (TARGET = adresse IP privée de l'instance, accès bastion activé).
-
-    Exemples :
-        cetic scp ./app.tar 10.0.1.42:/srv/            # upload
-        cetic scp 10.0.1.42:/var/log/app ./logs -r     # download récursif
-        cetic scp ./site 10.0.1.42:/var/www -r         # upload récursif
-    """
     if ttl <= 0:
-        rprint("[red]Erreur : --ttl doit être un entier positif.[/red]")
+        rprint("[red]" + tr("Error: --ttl must be a positive integer.") + "[/red]")
         raise typer.Exit(1)
 
     src_remote = _split_remote(source)
     dst_remote = _split_remote(dest)
     if (src_remote is None) == (dst_remote is None):
-        rprint(
-            "[red]Erreur : exactement une extrémité doit être distante "
-            "(format [cyan]TARGET:chemin[/cyan]).[/red]\n"
-            "Exemples : [cyan]cetic scp ./f 10.0.1.42:/tmp/[/cyan] (upload) ou "
+        rprint(tr(
+            "[red]Error: exactly one end must be remote "
+            "([cyan]TARGET:path[/cyan] format).[/red]\n"
+            "Examples: [cyan]cetic scp ./f 10.0.1.42:/tmp/[/cyan] (upload) or "
             "[cyan]cetic scp 10.0.1.42:/etc/hosts ./[/cyan] (download)."
-        )
+        ))
         raise typer.Exit(1)
 
     target = (src_remote or dst_remote)[0]  # type: ignore[index]
@@ -361,11 +366,11 @@ def scp(  # noqa: PLR0913
             remote = f"{remote_arg}{dst_remote[1]}"  # type: ignore[index]
             scp_args = [local, remote]
 
-        rprint(
-            f"[dim]Transfert sécurisé via le bastion [cyan]{bastion_host}[/cyan] "
-            f"→ cible [cyan]{target}[/cyan] (certificat valable {ttl}s"
-            f"{_serie(serial)}).[/dim]"
-        )
+        rprint("[dim]" + tr(
+            "Secure transfer through bastion [cyan]{bastion}[/cyan] "
+            "to target [cyan]{target}[/cyan] (certificate valid {ttl}s{serial})."
+        ).format(bastion=bastion_host, target=target, ttl=ttl, serial=_serie(serial))
+            + "[/dim]")
 
         cmd = [scp_bin]
         if recursive:

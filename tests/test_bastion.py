@@ -79,7 +79,7 @@ def test_get_404(runner, mock_api):
     )
     result = runner.invoke(app, ["bastion", "get", BASTION_ID])
     assert result.exit_code == 1
-    assert "introuvable" in result.stdout
+    assert "not found" in result.stdout
 
 
 # ---------------------------------------------------------------------------
@@ -103,7 +103,7 @@ def test_create_sends_correct_body(runner, mock_api):
     assert captured["body"] == {
         "name": "edge", "region": "RNN", "vpc_id": VPC_ID, "plan": "small",
     }
-    assert "Bastion créé" in result.stdout
+    assert "Bastion created" in result.stdout
 
 
 # ---------------------------------------------------------------------------
@@ -117,7 +117,7 @@ def test_delete_success(runner, mock_api):
     )
     result = runner.invoke(app, ["bastion", "delete", BASTION_ID, "--yes"])
     assert result.exit_code == 0, result.stdout
-    assert "supprimé" in result.stdout
+    assert "deleted" in result.stdout
 
 
 def test_delete_aborted_without_yes(runner, mock_api):
@@ -158,7 +158,7 @@ def test_vpc_add_sends_body(runner, mock_api):
     result = runner.invoke(app, ["bastion", "vpc", "add", BASTION_ID, VPC_ID])
     assert result.exit_code == 0, result.stdout
     assert captured["body"] == {"vpc_id": VPC_ID}
-    assert "ajouté" in result.stdout
+    assert "added" in result.stdout
 
 
 def test_vpc_rm(runner, mock_api):
@@ -167,7 +167,7 @@ def test_vpc_rm(runner, mock_api):
     )
     result = runner.invoke(app, ["bastion", "vpc", "rm", BASTION_ID, VPC_ID, "--yes"])
     assert result.exit_code == 0, result.stdout
-    assert "retiré" in result.stdout
+    assert "removed" in result.stdout
 
 
 # ---------------------------------------------------------------------------
@@ -213,7 +213,7 @@ def test_detach_ip(runner, mock_api):
     )
     result = runner.invoke(app, ["bastion", "detach-ip", BASTION_ID, "--yes"])
     assert result.exit_code == 0, result.stdout
-    assert "détachée" in result.stdout
+    assert "detached" in result.stdout
 
 
 # ---------------------------------------------------------------------------
@@ -242,7 +242,7 @@ def test_ca_host(runner, mock_api):
 def test_ca_invalid_kind(runner, mock_api):
     result = runner.invoke(app, ["bastion", "ca", "--kind", "bogus"])
     assert result.exit_code == 1
-    assert "invalide" in result.stdout.lower()
+    assert "invalid" in result.stdout.lower()
     assert not any(call.request.method == "GET" for call in mock_api.calls)
 
 
@@ -264,7 +264,7 @@ def test_revoke_by_serial(runner, mock_api):
     )
     assert result.exit_code == 0, result.stdout
     assert captured["body"] == {"serial": 42, "reason": "lost laptop"}
-    assert "révoqué" in result.stdout
+    assert "revoked" in result.stdout
 
 
 def test_revoke_by_key_id(runner, mock_api):
@@ -308,7 +308,7 @@ def test_krl_empty(runner, mock_api):
     )
     result = runner.invoke(app, ["bastion", "krl"])
     assert result.exit_code == 0, result.stdout
-    assert "Aucun certificat révoqué" in result.stdout
+    assert "No revoked certificate" in result.stdout
 
 
 # ---------------------------------------------------------------------------
@@ -384,7 +384,7 @@ def test_ssh_signs_and_connects(runner, mock_api, fake_ssh_tooling):
     assert "host=10.0.1.42" in ssh_cmd
     assert "IdentitiesOnly=yes" in ssh_cmd
     # Numéro de série affiché, pour `cetic bastion revoke --serial`.
-    assert "n° de série 99" in result.stdout
+    assert "serial number 99" in result.stdout
     # Anti-leak : aucun jargon infra.
     assert "LXC" not in result.stdout
     assert "Proxmox" not in result.stdout
@@ -431,6 +431,6 @@ def test_ssh_no_bastion_available(runner, mock_api, fake_ssh_tooling):
     mock_api.get("/v1/bastions").mock(return_value=httpx.Response(200, json=[]))
     result = runner.invoke(app, ["ssh", "10.0.1.42"])
     assert result.exit_code == 1
-    assert "Aucun bastion" in result.stdout
+    assert "No bastion" in result.stdout
     # Sans bastion, aucun certificat n'est signé pour rien.
     assert not any(call.request.url.path == "/v1/ssh/sign" for call in mock_api.calls)

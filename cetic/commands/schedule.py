@@ -60,14 +60,15 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import typer
 from rich import print as rprint
 
-from cetic import client
+from cetic import client, config
 from cetic._resolve import looks_like_uuid, resolve_id
 from cetic.commands._render import render_list, render_one
 from cetic._auth_hint import NON_AUTHENTIFIE
+from cetic.i18n import tr
 
 SCHEDULE_PATH = "/v1/schedules"
 
-app = typer.Typer(help="Planificateur marche/arrêt des ressources CETIC Cloud")
+app = typer.Typer(help=tr("Start/stop scheduler for CETIC Cloud resources"))
 
 
 # ---------------------------------------------------------------------------
@@ -95,18 +96,20 @@ def _parse_day(token: str) -> int:
         val = int(tok)
         if 0 <= val <= 6:
             return val
-    raise typer.BadParameter(
-        f"Jour invalide : {token!r}. Attendu mon|tue|wed|thu|fri|sat|sun ou 0..6 "
-        "(0=lundi)."
-    )
+    raise typer.BadParameter(tr(
+        "Invalid day: {token}. Expected mon|tue|wed|thu|fri|sat|sun or 0..6 "
+        "(0=Monday)."
+    ).format(token=repr(token)))
 
 
 def _parse_hour(token: str) -> int:
     if not token.isdigit():
-        raise typer.BadParameter(f"Heure invalide : {token!r}. Attendu un entier 0..24.")
+        raise typer.BadParameter(
+            tr("Invalid hour: {token}. Expected an integer 0..24.").format(token=repr(token)))
     val = int(token)
     if not 0 <= val <= 24:
-        raise typer.BadParameter(f"Heure hors bornes : {val}. Attendu 0..24 (heure pleine).")
+        raise typer.BadParameter(
+            tr("Hour out of range: {value}. Expected 0..24 (whole hour).").format(value=val))
     return val
 
 
@@ -117,10 +120,10 @@ def _parse_off_window(spec: str) -> dict[str, int]:
     """
     m = _OFF_RE.match(spec)
     if not m:
-        raise typer.BadParameter(
-            f"Fenêtre invalide : {spec!r}. Format attendu 'JOUR:HEURE-JOUR:HEURE' "
-            "(ex : 'fri:20-mon:08')."
-        )
+        raise typer.BadParameter(tr(
+            "Invalid window: {spec}. Expected format 'DAY:HOUR-DAY:HOUR' "
+            "(e.g. 'fri:20-mon:08')."
+        ).format(spec=repr(spec)))
     return {
         "start_day": _parse_day(m.group("sd")),
         "start_hour": _parse_hour(m.group("sh")),
@@ -142,7 +145,7 @@ def _fmt_window(w: dict[str, Any]) -> str:
 
 def _fmt_windows(windows: list[dict[str, Any]] | None) -> str:
     if not windows:
-        return "—"
+        return "-"
     return ", ".join(_fmt_window(w) for w in windows)
 
 
@@ -162,13 +165,12 @@ def _resolve_pool(cluster: str, pool: str) -> str:
         raise _bail(e) from e
     matches = [p for p in pools if p.get("name") == pool]
     if not matches:
-        rprint(f"[red]Aucun node pool nommé '{pool}' dans le cluster {cluster}.[/red]")
+        rprint("[red]" + tr("No node pool named '{pool}' in cluster {cluster}.").format(
+            pool=pool, cluster=cluster) + "[/red]")
         raise typer.Exit(1)
     if len(matches) > 1:
-        rprint(
-            f"[red]Plusieurs node pools nommés '{pool}' ({len(matches)}). "
-            "Utilisez l'UUID.[/red]"
-        )
+        rprint("[red]" + tr("Several node pools named '{pool}' ({count}). Use the UUID.").format(
+            pool=pool, count=len(matches)) + "[/red]")
         raise typer.Exit(1)
     return matches[0]["id"]
 
@@ -207,16 +209,14 @@ def _resolve_target(
         candidates.append(("db_instance", db_instance))
 
     if not candidates:
-        rprint(
-            "[red]Aucune cible : précisez exactement une de --vm / --container / "
-            "--scale-set / --vm-scale-set / --ccks-node-pool / --db-instance.[/red]"
-        )
+        rprint("[red]" + tr(
+            "No target: give exactly one of --vm / --container / "
+            "--scale-set / --vm-scale-set / --ccks-node-pool / --db-instance.") + "[/red]")
         raise typer.Exit(1)
     if len(candidates) > 1:
-        rprint(
-            "[red]Cibles multiples : une seule ressource par planning "
-            "(flags mutuellement exclusifs).[/red]"
-        )
+        rprint("[red]" + tr(
+            "Several targets: a single resource per schedule "
+            "(mutually exclusive flags).") + "[/red]")
         raise typer.Exit(1)
     return candidates[0]
 
@@ -232,7 +232,8 @@ def _parse_date(value: str, flag: str) -> date:
     try:
         return date.fromisoformat(value.strip())
     except ValueError as exc:
-        raise typer.BadParameter(f"{flag} attend une date AAAA-MM-JJ (reçu : {value!r}).") from exc
+        raise typer.BadParameter(tr("{flag} expects a YYYY-MM-DD date (got: {value}).").format(
+            flag=flag, value=repr(value))) from exc
 
 
 def _period_end(start: date, count: int, unit: str) -> date:
@@ -251,9 +252,9 @@ def _period_end(start: date, count: int, unit: str) -> date:
 def _parse_for(value: str, start: date) -> date:
     m = _FOR_RE.match(value)
     if not m or int(m["n"]) < 1:
-        raise typer.BadParameter(
-            f"--for attend un nombre suivi de w (semaines) ou m (mois), ex : 4m (reçu : {value!r})."
-        )
+        raise typer.BadParameter(tr(
+            "--for expects a number followed by w (weeks) or m (months), e.g. 4m (got: {value})."
+        ).format(value=repr(value)))
     return _period_end(start, int(m["n"]), m["u"].lower())
 
 
@@ -275,11 +276,11 @@ def _check_period_options(
 ) -> None:
     """Contrôles locaux, avant tout appel réseau."""
     if for_ and ends_on:
-        raise typer.BadParameter("--for et --ends-on sont exclusifs.")
+        raise typer.BadParameter(tr("--for and --ends-on are mutually exclusive."))
     if no_start and starts_on:
-        raise typer.BadParameter("--no-start et --starts-on sont exclusifs.")
+        raise typer.BadParameter(tr("--no-start and --starts-on are mutually exclusive."))
     if no_end and (ends_on or for_):
-        raise typer.BadParameter("--no-end est exclusif de --ends-on et --for.")
+        raise typer.BadParameter(tr("--no-end excludes --ends-on and --for."))
     if starts_on:
         _parse_date(starts_on, "--starts-on")
     if ends_on:
@@ -310,10 +311,10 @@ def _period_body(
     if for_:
         base = start or for_base
         if base is None:
-            raise typer.BadParameter("--for : date de départ inconnue.")
+            raise typer.BadParameter(tr("--for: unknown start date."))
         end = _parse_for(for_, base)
     if start and end and end < start:
-        raise typer.BadParameter("La date de fin doit suivre la date de début.")
+        raise typer.BadParameter(tr("The end date must follow the start date."))
     if start:
         body["starts_on"] = start.isoformat()
     if end:
@@ -335,23 +336,32 @@ def _period_ignored(sent: dict[str, Any], s: Any) -> bool:
     return any(key not in s or s.get(key) != value for key, value in sent.items())
 
 
-_PERIOD_UNSUPPORTED = (
-    "la plateforme n'a pas enregistré la période de validité "
-    "(fonctionnalité pas encore disponible sur cette plateforme)."
+_PERIOD_UNSUPPORTED = tr(
+    "the platform did not record the validity period "
+    "(feature not yet available on this platform)."
 )
+
+
+def _machine_output() -> bool:
+    """`-o json|yaml` : valeurs d'avant #2540, figées et jamais traduites (scripts)."""
+    return config.get_output() in ("json", "yaml")
 
 
 def _fmt_period(s: dict[str, Any]) -> str:
     start, end = s.get("starts_on"), s.get("ends_on")
+    machine = _machine_output()
     if s.get("ended_at"):
-        return f"terminé ({end})" if end else "terminé"
+        if end:
+            return ("terminé ({end})" if machine else tr("ended ({end})")).format(end=end)  # i18n: keep
+        return "terminé" if machine else tr("ended")  # i18n: keep
     if start and end:
         return f"{start} → {end}"
     if start:
-        return f"à partir du {start}"
+        return ("à partir du {start}" if machine else tr("from {start}")).format(  # i18n: keep
+                start=start)
     if end:
-        return f"jusqu'au {end}"
-    return "—"
+        return ("jusqu'au {end}" if machine else tr("until {end}")).format(end=end)
+    return "-"
 
 
 # ---------------------------------------------------------------------------
@@ -370,22 +380,22 @@ def _format_api_error(e: client.APIError) -> str:
     if e.status_code == 401:
         return NON_AUTHENTIFIE
     if e.status_code == 403:
-        return "Accès refusé — droits insuffisants (action schedules:*)."
+        return tr("Access denied: insufficient permissions (action schedules:*).")
     if e.status_code == 404:
-        return "Planning ou ressource cible introuvable."
+        return tr("Schedule or target resource not found.")
     if e.status_code == 422:
         # Message métier anti-flapping renvoyé tel quel (identique API/CLI/TF).
         return _detail_message(e.detail)
     if e.status_code == 429:
         msg = _detail_message(e.detail)
-        return msg or "Quota de plannings atteint. Supprimez un planning ou augmentez le quota."
+        return msg or tr("Schedule quota reached. Delete a schedule or raise the quota.")
     if e.status_code >= 500:
-        return f"Erreur serveur ({e.status_code}). Réessayez plus tard."
-    return _detail_message(e.detail) or f"Erreur HTTP {e.status_code}"
+        return tr("Server error ({status}). Try again later.").format(status=e.status_code)
+    return _detail_message(e.detail) or tr("HTTP error {status}").format(status=e.status_code)
 
 
 def _bail(e: client.APIError) -> typer.Exit:
-    rprint(f"[red]Erreur : {_format_api_error(e)}[/red]")
+    rprint("[red]" + tr("Error: {message}").format(message=_format_api_error(e)) + "[/red]")
     return typer.Exit(1)
 
 
@@ -395,11 +405,13 @@ def _resolve_schedule(id_or_name: str) -> str:
 
 def _fee(cents: Any) -> str:
     if cents is None:
-        return "—"
+        return "-"
     try:
-        return f"{int(cents) / 100:.2f} €/mois"
+        amount = f"{int(cents) / 100:.2f}"
     except (TypeError, ValueError):
-        return "—"
+        return "-"
+    return ("{amount} €/mois" if _machine_output() else tr("{amount} €/month")).format(
+        amount=amount)
 
 
 def _state(value: Any) -> str:
@@ -407,7 +419,7 @@ def _state(value: Any) -> str:
         return "OFF"
     if value == "on":
         return "ON"
-    return "—"
+    return "-"
 
 
 # ---------------------------------------------------------------------------
@@ -415,9 +427,11 @@ def _state(value: Any) -> str:
 # ---------------------------------------------------------------------------
 
 
-@app.command(name="list")
+@app.command(
+    name="list",
+    help=tr("List the schedules of the current organization (ON/OFF state and estimated cost)."),
+)
 def list_schedules() -> None:
-    """Liste les plannings de l'organisation courante (état ON/OFF + coût estimé)."""
     try:
         items = client.get(SCHEDULE_PATH)
     except client.APIError as e:
@@ -429,7 +443,7 @@ def list_schedules() -> None:
             "type": s.get("resource_type"),
             "target": s.get("resource_id"),
             "state": _state(s.get("current_state")),
-            "enabled": "oui" if s.get("enabled", True) else "non",
+            "enabled": _enabled_label(s.get("enabled", True)),
             "windows": _fmt_windows(s.get("windows")),
             "period": _fmt_period(s),
             "starts_on": s.get("starts_on"),
@@ -441,24 +455,30 @@ def list_schedules() -> None:
     ]
     render_list(
         rows,
-        title=f"Plannings ({len(rows)})",
+        title=tr("Schedules ({count})").format(count=len(rows)),
         columns=[
             ("id", "ID"),
-            ("name", "Nom"),
-            ("type", "Type"),
-            ("target", "Cible"),
-            ("state", "État"),
-            ("enabled", "Actif"),
-            ("windows", "Fenêtres OFF"),
-            ("period", "Période"),
-            ("fee", "Coût estimé"),
+            ("name", tr("Name")),
+            ("type", tr("Type")),
+            ("target", tr("Target")),
+            ("state", tr("State")),
+            ("enabled", tr("Enabled")),
+            ("windows", tr("OFF windows")),
+            ("period", tr("Period")),
+            ("fee", tr("Estimated cost")),
         ],
     )
 
 
-@app.command()
-def get(id_or_name: str = typer.Argument(..., metavar="ID|NOM")) -> None:
-    """Détail d'un planning (état courant ON/OFF, fenêtres, coût estimé)."""
+def _enabled_label(enabled: Any) -> str:
+    # `-o json` garde « oui »/« non » : des scripts peuvent les comparer.
+    if _machine_output():
+        return "oui" if enabled else "non"
+    return tr("yes") if enabled else tr("no")
+
+
+@app.command(help=tr("Details of a schedule (current ON/OFF state, windows, estimated cost)."))
+def get(id_or_name: str = typer.Argument(..., metavar="ID|NAME")) -> None:
     sid = _resolve_schedule(id_or_name)
     try:
         s = client.get(f"{SCHEDULE_PATH}/{sid}")
@@ -469,21 +489,37 @@ def get(id_or_name: str = typer.Argument(..., metavar="ID|NOM")) -> None:
     view["windows"] = _fmt_windows(s.get("windows"))
     view["period"] = _fmt_period(s)
     view["estimated_monthly_fee"] = _fee(s.get("estimated_monthly_fee_cents"))
-    render_one(view, title=f"Planning {s.get('name', sid)}")
+    render_one(view, title=tr("Schedule {name}").format(name=s.get("name", sid)))
 
 
-@app.command()
+_CREATE_HELP = tr(
+    "Create a start/stop schedule for a resource.\n\n"
+    "The target is set at creation (a single resource, exclusive flags). The "
+    "windows describe the intervals when the resource is STOPPED; it is "
+    "RUNNING outside them.\n\n"
+    "Examples:\n\n"
+    "    cetic schedule create night-vm --vm web-01 --off \"mon:22-tue:07\" "
+    "--off \"tue:22-wed:07\"\n\n"
+    "    cetic schedule create weekend --vm-scale-set fleet "
+    "--off \"fri:20-mon:08\" --timezone Europe/Paris\n\n"
+    "    cetic schedule create night-pool --ccks-node-pool prod gpu --off \"mon:20-tue:08\"\n\n"
+    "    cetic schedule create mondays --vm web-01 --off \"mon:08-mon:20\" --for 4m"
+)
+
+
+@app.command(help=_CREATE_HELP)
 def create(
-    name: str = typer.Argument(..., help="Nom du planning (unique dans l'organisation)."),
-    vm: str | None = typer.Option(None, "--vm", help="Cible : machine virtuelle (ID ou nom)."),
+    name: str = typer.Argument(..., help=tr("Schedule name (unique in the organization).")),
+    vm: str | None = typer.Option(
+        None, "--vm", help=tr("Target: virtual machine (ID or name).")),
     container: str | None = typer.Option(
-        None, "--container", help="Cible : container (ID ou nom)."
+        None, "--container", help=tr("Target: container (ID or name).")
     ),
     scale_set: str | None = typer.Option(
-        None, "--scale-set", help="Cible : container scale set (ID ou nom)."
+        None, "--scale-set", help=tr("Target: container scale set (ID or name).")
     ),
     vm_scale_set: str | None = typer.Option(
-        None, "--vm-scale-set", help="Cible : VM scale set (ID ou nom)."
+        None, "--vm-scale-set", help=tr("Target: VM scale set (ID or name).")
     ),
     # `None` (option absente) plutôt qu'un défaut `(None, None)` : typer 0.29
     # valide le défaut contre `tuple[str, str]` et refusait toute commande
@@ -492,53 +528,39 @@ def create(
         None,
         "--ccks-node-pool",
         metavar="CLUSTER POOL",
-        help="Cible : pool de nœuds Kubernetes (cluster puis pool, ID ou nom).",
+        help=tr("Target: Kubernetes node pool (cluster then pool, ID or name)."),
     ),
     db_instance: str | None = typer.Option(
-        None, "--db-instance", help="Cible : instance de base de données managée (UUID)."
+        None, "--db-instance", help=tr("Target: managed database instance (UUID).")
     ),
     off: list[str] = typer.Option(
         ...,
         "--off",
-        help="Fenêtre OFF hebdomadaire 'JOUR:HEURE-JOUR:HEURE' (répétable, au moins une). "
-        "Ex : --off 'fri:20-mon:08'.",
+        help=tr("Weekly OFF window 'DAY:HOUR-DAY:HOUR' (repeatable, at least one). "
+                "E.g. --off 'fri:20-mon:08'."),
     ),
     timezone: str | None = typer.Option(
         None,
         "--timezone",
         "--tz",
-        help="Fuseau IANA (ex : Africa/Abidjan). Par défaut : Europe/Paris.",
+        help=tr("IANA time zone (e.g. Africa/Abidjan). Default: Europe/Paris."),
     ),
     disabled: bool = typer.Option(
-        False, "--disabled", help="Crée le planning inactif (aucune transition appliquée)."
+        False, "--disabled", help=tr("Create the schedule disabled (no transition applied).")
     ),
     starts_on: str | None = typer.Option(
-        None, "--starts-on", metavar="AAAA-MM-JJ",
-        help="Premier jour (inclus) où le planning s'applique. Avant : ressource allumée.",
+        None, "--starts-on", metavar="YYYY-MM-DD",
+        help=tr("First day (included) the schedule applies. Before it: resource running."),
     ),
     ends_on: str | None = typer.Option(
-        None, "--ends-on", metavar="AAAA-MM-JJ",
-        help="Dernier jour (inclus). Ensuite la ressource est rallumée et le planning terminé.",
+        None, "--ends-on", metavar="YYYY-MM-DD",
+        help=tr("Last day (included). Then the resource is restarted and the schedule ended."),
     ),
     for_: str | None = typer.Option(
-        None, "--for", metavar="DURÉE",
-        help="Durée à partir de --starts-on (ou d'aujourd'hui) : 6w (semaines) ou 4m (mois).",
+        None, "--for", metavar="DURATION",
+        help=tr("Duration from --starts-on (or today): 6w (weeks) or 4m (months)."),
     ),
 ) -> None:
-    """Crée un planning marche/arrêt pour une ressource.
-
-    La cible est fixée à la création (une seule ressource, flags exclusifs). Les
-    fenêtres décrivent les intervalles où la ressource est ÉTEINTE ; elle est
-    ALLUMÉE en dehors.
-
-    Exemples :
-        cetic schedule create nuit-vm --vm web-01 --off "mon:22-tue:07" \\
-            --off "tue:22-wed:07"
-        cetic schedule create weekend --vm-scale-set fleet \\
-            --off "fri:20-mon:08" --timezone Europe/Paris
-        cetic schedule create nuit-pool --ccks-node-pool prod gpu --off "mon:20-tue:08"
-        cetic schedule create lundis --vm web-01 --off "mon:08-mon:20" --for 4m
-    """
     resource_type, resource_id = _resolve_target(
         vm=vm,
         container=container,
@@ -571,55 +593,54 @@ def create(
         # Un planning sans sa borne s'appliquerait indéfiniment : on le retire.
         try:
             client.delete(f"{SCHEDULE_PATH}/{s['id']}")
-            rprint(f"[red]Erreur : {_PERIOD_UNSUPPORTED} Le planning n'a pas été créé.[/red]")
+            rprint("[red]" + tr("Error: {reason} The schedule was not created.").format(
+                reason=_PERIOD_UNSUPPORTED) + "[/red]")
         except client.APIError:
-            rprint(
-                f"[red]Erreur : {_PERIOD_UNSUPPORTED} Le planning {s['id']} a été créé SANS "
-                "période : supprimez-le (`cetic schedule delete`).[/red]"
-            )
+            rprint("[red]" + tr(
+                "Error: {reason} Schedule {id} was created WITHOUT a period: "
+                "delete it (`cetic schedule delete`).").format(
+                    reason=_PERIOD_UNSUPPORTED, id=s["id"]) + "[/red]")
         raise typer.Exit(1)
-    rprint(
-        f"[green]✓[/green] Planning créé : [bold]{s.get('name', name)}[/bold] "
-        f"([dim]{s['id']}[/dim]) — cible {resource_type} {resource_id}"
-    )
+    rprint("[green]✓[/green] " + tr(
+        "Schedule created: [bold]{name}[/bold] ([dim]{id}[/dim]), target {type} {target}"
+    ).format(name=s.get("name", name), id=s["id"], type=resource_type, target=resource_id))
     if period:
-        rprint(f"  Période : {_fmt_period(s)}")
+        rprint("  " + tr("Period: {period}").format(period=_fmt_period(s)))
 
 
-@app.command()
+@app.command(help=tr(
+    "Update a schedule (name, windows, time zone, period).\n\n"
+    "To enable or disable a schedule, use `cetic schedule enable|disable`. The "
+    "target of a schedule cannot be changed (create a new one). To restart an "
+    "ended schedule: push back its end (--ends-on DATE, --no-end, or a new "
+    "duration counted from today: --no-start --for 4m) then "
+    "`cetic schedule enable`. On its own, --for starts from the stored start date."
+))
 def update(
-    id_or_name: str = typer.Argument(..., metavar="ID|NOM"),
-    name: str | None = typer.Option(None, "--name", "-n", help="Nouveau nom."),
+    id_or_name: str = typer.Argument(..., metavar="ID|NAME"),
+    name: str | None = typer.Option(None, "--name", "-n", help=tr("New name.")),
     off: list[str] = typer.Option(
         None,
         "--off",
-        help="Remplace TOUTES les fenêtres OFF (répétable). "
-        "Sans cet argument, fenêtres inchangées.",
+        help=tr("Replace ALL the OFF windows (repeatable). "
+                "Without this argument, windows are unchanged."),
     ),
     timezone: str | None = typer.Option(
-        None, "--timezone", "--tz", help="Nouveau fuseau IANA."
+        None, "--timezone", "--tz", help=tr("New IANA time zone.")
     ),
     starts_on: str | None = typer.Option(
-        None, "--starts-on", metavar="AAAA-MM-JJ", help="Nouveau premier jour (inclus)."
+        None, "--starts-on", metavar="YYYY-MM-DD", help=tr("New first day (included).")
     ),
     ends_on: str | None = typer.Option(
-        None, "--ends-on", metavar="AAAA-MM-JJ", help="Nouveau dernier jour (inclus)."
+        None, "--ends-on", metavar="YYYY-MM-DD", help=tr("New last day (included).")
     ),
     for_: str | None = typer.Option(
-        None, "--for", metavar="DURÉE",
-        help="Nouvelle fin : durée à partir de --starts-on (ou d'aujourd'hui), ex : 4m, 6w.",
+        None, "--for", metavar="DURATION",
+        help=tr("New end: duration from --starts-on (or today), e.g. 4m, 6w."),
     ),
-    no_start: bool = typer.Option(False, "--no-start", help="Retire la date de début."),
-    no_end: bool = typer.Option(False, "--no-end", help="Retire la date de fin."),
+    no_start: bool = typer.Option(False, "--no-start", help=tr("Remove the start date.")),
+    no_end: bool = typer.Option(False, "--no-end", help=tr("Remove the end date.")),
 ) -> None:
-    """Modifie un planning (nom, fenêtres, fuseau, période).
-
-    Pour (dés)activer un planning, utilisez `cetic schedule enable|disable`. La
-    cible d'un planning ne peut pas être changée (créez-en un nouveau). Pour
-    relancer un planning terminé : repoussez sa fin (--ends-on DATE, --no-end,
-    ou une nouvelle durée comptée d'aujourd'hui : --no-start --for 4m) puis
-    `cetic schedule enable`. Seul, --for part de la date de début enregistrée.
-    """
     _check_period_options(
         starts_on=starts_on, ends_on=ends_on, for_=for_, no_start=no_start, no_end=no_end,
     )
@@ -650,61 +671,61 @@ def update(
     )
     body.update(period)
     if not body:
-        rprint(
-            "[yellow]Rien à modifier (utilisez --name, --off, --timezone ou une option "
-            "de période).[/yellow]"
-        )
+        rprint("[yellow]" + tr(
+            "Nothing to change (use --name, --off, --timezone or a period option)."
+        ) + "[/yellow]")
         raise typer.Exit(0)
     try:
         s = client.patch(f"{SCHEDULE_PATH}/{sid}", json=body)
     except client.APIError as e:
         raise _bail(e) from e
     if period and _period_ignored(period, s):
-        others = "Les autres modifications ont été appliquées. " if len(body) > len(period) else ""
-        rprint(f"[red]Erreur : {_PERIOD_UNSUPPORTED} {others}[/red]")
+        others = tr("The other changes were applied.") if len(body) > len(period) else ""
+        rprint("[red]" + tr("Error: {reason} {others}").format(
+            reason=_PERIOD_UNSUPPORTED, others=others) + "[/red]")
         raise typer.Exit(1)
-    rprint(f"[green]✓[/green] Planning [bold]{s.get('name', sid)}[/bold] mis à jour.")
+    rprint("[green]✓[/green] " + tr("Schedule [bold]{name}[/bold] updated.").format(
+        name=s.get("name", sid)))
     if period and isinstance(s, dict):
-        rprint(f"  Période : {_fmt_period(s)}")
+        rprint("  " + tr("Period: {period}").format(period=_fmt_period(s)))
 
 
-@app.command()
+@app.command(help=tr("Delete a schedule (the target resource is restarted)."))
 def delete(
-    id_or_name: str = typer.Argument(..., metavar="ID|NOM"),
-    yes: bool = typer.Option(False, "--yes", "-y", help="Skip la confirmation."),
+    id_or_name: str = typer.Argument(..., metavar="ID|NAME"),
+    yes: bool = typer.Option(False, "--yes", "-y", help=tr("Skip the confirmation.")),
 ) -> None:
-    """Supprime un planning (la ressource cible est rallumée)."""
     sid = _resolve_schedule(id_or_name)
     if not yes and not typer.confirm(
-        f"Supprimer le planning {id_or_name} ? La ressource cible sera rallumée."
+        tr("Delete schedule {name}? The target resource will be restarted.").format(
+            name=id_or_name)
     ):
         raise typer.Abort()
     try:
         client.delete(f"{SCHEDULE_PATH}/{sid}")
     except client.APIError as e:
         raise _bail(e) from e
-    rprint("[green]✓[/green] Planning supprimé.")
+    rprint("[green]✓[/green] " + tr("Schedule deleted."))
 
 
-@app.command()
-def enable(id_or_name: str = typer.Argument(..., metavar="ID|NOM")) -> None:
-    """Active un planning (les transitions marche/arrêt reprennent)."""
+@app.command(help=tr("Enable a schedule (start/stop transitions resume)."))
+def enable(id_or_name: str = typer.Argument(..., metavar="ID|NAME")) -> None:
     sid = _resolve_schedule(id_or_name)
     try:
         s = client.post(f"{SCHEDULE_PATH}/{sid}/enable")
     except client.APIError as e:
         raise _bail(e) from e
     name = s.get("name", sid) if isinstance(s, dict) else sid
-    rprint(f"[green]✓[/green] Planning [bold]{name}[/bold] activé.")
+    rprint("[green]✓[/green] " + tr("Schedule [bold]{name}[/bold] enabled.").format(name=name))
 
 
-@app.command()
-def disable(id_or_name: str = typer.Argument(..., metavar="ID|NOM")) -> None:
-    """Désactive un planning (aucune transition appliquée ; état de la ressource figé)."""
+@app.command(help=tr(
+    "Disable a schedule (no transition applied; the resource state is frozen)."))
+def disable(id_or_name: str = typer.Argument(..., metavar="ID|NAME")) -> None:
     sid = _resolve_schedule(id_or_name)
     try:
         s = client.post(f"{SCHEDULE_PATH}/{sid}/disable")
     except client.APIError as e:
         raise _bail(e) from e
     name = s.get("name", sid) if isinstance(s, dict) else sid
-    rprint(f"[green]✓[/green] Planning [bold]{name}[/bold] désactivé.")
+    rprint("[green]✓[/green] " + tr("Schedule [bold]{name}[/bold] disabled.").format(name=name))

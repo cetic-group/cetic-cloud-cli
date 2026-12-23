@@ -45,7 +45,7 @@ def test_put_borne_envoie_taille_et_type(runner, mock_api) -> None:
     assert r.exit_code == 0, r.output
     assert cap == {"key": "u/a.png", "method": "PUT", "expires_in": 600,
                    "content_length": 2048, "content_type": "image/png"}
-    assert "Content-Length" in r.output and "à l'identique" in r.output
+    assert "Content-Length" in r.output and "exactly" in r.output
 
 
 def test_borne_refusee_en_get(runner, mock_api) -> None:
@@ -57,7 +57,7 @@ def test_borne_refusee_en_get(runner, mock_api) -> None:
 def test_taille_invalide(runner, mock_api) -> None:
     r = runner.invoke(app, ["bucket", "presign", BID, "k", "-m", "PUT", "--content-length", "0"])
     assert r.exit_code == 1
-    assert "supérieur à 0" in r.output
+    assert "greater than 0" in r.output
 
 
 def test_methode_invalide(runner, mock_api) -> None:

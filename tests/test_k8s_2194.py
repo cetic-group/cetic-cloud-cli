@@ -75,8 +75,8 @@ def test_get_table_shows_custom_and_private_dns(runner, mock_api):
     assert result.exit_code == 0, result.output
     out = _flat(result.stdout)
     assert "corp.example → 10.0.1.10, 10.0.1.11" in out
-    assert ("en attente (résolveur DNS du VPC pas encore prêt) — 2 zone(s) du VPC, "
-            "1 domaine(s) personnalisé(s), 1 exclue(s)") in out
+    assert ("pending (VPC DNS resolver not ready yet); 2 VPC zone(s), "
+            "1 custom domain(s), 1 excluded") in out
 
 
 def test_get_table_private_dns_error(runner, mock_api):
@@ -86,7 +86,7 @@ def test_get_table_private_dns_error(runner, mock_api):
     mock_api.get("/v1/k8s/clusters/plans").mock(return_value=httpx.Response(200, json=[]))
     result = runner.invoke(app, ["k8s", "get", CID])
     assert result.exit_code == 0, result.output
-    assert "erreur : Le cluster n'a pas pu être joint." in _flat(result.stdout)
+    assert "error: Le cluster n'a pas pu être joint." in _flat(result.stdout)
 
 
 def test_get_table_without_private_dns(runner, mock_api):
@@ -119,18 +119,18 @@ def test_dns_get_table(runner, mock_api):
     result = runner.invoke(app, ["k8s", "dns", "get", CID])
     assert result.exit_code == 0, result.output
     out = _flat(result.stdout)
-    assert "corp.example → 10.0.1.10, 10.0.1.11 (appliqué)" in out
-    assert "app.internal (appliqué) ; db.internal (en attente)" in out
-    assert "cluster.local (domaine du cluster)" in out
+    assert "corp.example → 10.0.1.10, 10.0.1.11 (applied)" in out
+    assert "app.internal (applied) ; db.internal (pending)" in out
+    assert "cluster.local (cluster domain)" in out
     assert "10.0.0.2" in out
-    assert "résolveur DNS du VPC pas encore prêt" in out
+    assert "VPC DNS resolver not ready yet" in out
 
 
 def test_dns_get_table_nothing(runner, mock_api):
     mock_api.get(BASE).mock(return_value=httpx.Response(200, json=_cluster()))
     result = runner.invoke(app, ["k8s", "dns", "get", CID])
     assert result.exit_code == 0, result.output
-    assert "aucun DNS privé ni personnalisé" in _flat(result.stdout)
+    assert "no private or custom DNS" in _flat(result.stdout)
 
 
 @pytest.mark.parametrize("fmt", ["json", "yaml"])
@@ -165,8 +165,8 @@ def test_dns_set_replaces_list_normalised(runner, mock_api):
         {"domain": "corp.example", "servers": ["10.0.1.10", "10.0.1.11"]},
         {"domain": "lab.local.test", "servers": ["10.0.2.53"]},
     ]}
-    assert "DNS personnalisé enregistré" in result.stdout
-    assert "aucun" in _flat(result.stderr)
+    assert "Custom DNS saved" in result.stdout
+    assert "none" in _flat(result.stderr)
 
 
 def test_dns_set_identical_is_noop(runner, mock_api):
@@ -174,7 +174,7 @@ def test_dns_set_identical_is_noop(runner, mock_api):
     result = runner.invoke(app, ["k8s", "dns", "set", CID,
                                  "-d", "corp.example=10.0.1.10,10.0.1.11", "-y"])
     assert result.exit_code == 0, result.output
-    assert "rien à changer" in result.stderr
+    assert "nothing to change" in result.stderr
     assert _no_put(mock_api)
 
 
@@ -208,19 +208,19 @@ def test_dns_set_json_output_is_cluster_dns(runner, mock_api, monkeypatch):
 
 
 @pytest.mark.parametrize(("valeurs", "needle"), [
-    (["corp.example"], "DOMAINE=IP"),
-    (["=10.0.1.10"], "DOMAINE=IP"),
-    (["corp..example=10.0.1.10"], "nom de domaine invalide"),
-    (["10.0.0.1=10.0.1.10"], "nom de domaine invalide"),
-    (["svc.cluster.local=10.0.1.10"], "domaine réservé"),
-    (["corp.example=10.0.1.10,10.0.1.11,10.0.1.12"], "1 ou 2 adresses"),
-    (["corp.example="], "1 ou 2 adresses"),
-    (["corp.example=10.0.1.10,10.0.1.10"], "deux fois"),
-    (["corp.example=10.0.1.10", "CORP.example.=10.0.1.11"], "saisi deux fois"),
-    (["corp.example=10.0.1.300"], "IPv4 unicast"),
-    (["corp.example=127.0.0.1"], "IPv4 unicast"),
-    (["corp.example=fd00::53"], "IPv4 unicast"),
-    ([f"d{i}.example=10.0.1.10" for i in range(6)], "5 domaines au plus"),
+    (["corp.example"], "DOMAIN=IP"),
+    (["=10.0.1.10"], "DOMAIN=IP"),
+    (["corp..example=10.0.1.10"], "invalid domain name"),
+    (["10.0.0.1=10.0.1.10"], "invalid domain name"),
+    (["svc.cluster.local=10.0.1.10"], "domain reserved"),
+    (["corp.example=10.0.1.10,10.0.1.11,10.0.1.12"], "1 or 2 DNS server addresses"),
+    (["corp.example="], "1 or 2 DNS server addresses"),
+    (["corp.example=10.0.1.10,10.0.1.10"], "entered twice"),
+    (["corp.example=10.0.1.10", "CORP.example.=10.0.1.11"], "domain entered twice"),
+    (["corp.example=10.0.1.300"], "unicast IPv4"),
+    (["corp.example=127.0.0.1"], "unicast IPv4"),
+    (["corp.example=fd00::53"], "unicast IPv4"),
+    ([f"d{i}.example=10.0.1.10" for i in range(6)], "5 domains at most"),
 ])
 def test_dns_set_local_validation(runner, mock_api, valeurs, needle):
     args = ["k8s", "dns", "set", CID]
@@ -247,7 +247,7 @@ def test_dns_set_api_refusal_lists_each_line(runner, mock_api):
     assert result.exit_code == 1
     err = _flat(result.stderr)
     assert "DNS personnalisé refusé" in err
-    assert ("ligne 1 (corp.example) : 10.9.9.9 : L'adresse doit appartenir à un "
+    assert ("line 1 (corp.example): 10.9.9.9 : L'adresse doit appartenir à un "
             "sous-réseau du VPC du cluster.") in err
 
 
@@ -256,7 +256,7 @@ def test_dns_clear(runner, mock_api):
     result = runner.invoke(app, ["k8s", "dns", "clear", CID, "--yes"])
     assert result.exit_code == 0, result.output
     assert cap["body"] == {"custom_dns": []}
-    assert "DNS personnalisé retiré" in result.stdout
+    assert "Custom DNS removed" in result.stdout
 
 
 def test_dns_clear_asks_confirmation(runner, mock_api):
@@ -293,7 +293,7 @@ def test_kubeconfig_mode_sso_private(runner, mock_api):
     # stdout ne reçoit que le YAML (`> ~/.kube/config`).
     assert result.stdout == "apiVersion: v1\nkind: Config\n\n"
     err = _flat(result.stderr)
-    assert "kubelogin" in err and "VPN ou le VNet" in err
+    assert "kubelogin" in err and "VPN or the VNet" in err
 
 
 def test_kubeconfig_mode_sso_public_has_no_private_hint(runner, mock_api):

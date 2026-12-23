@@ -71,7 +71,7 @@ def test_templates_os_tag_dash_when_no_os(runner, mock_api, _json_out):
     mock_api.get("/v1/k8s/templates").mock(return_value=httpx.Response(200, json=payload))
     result = runner.invoke(app, ["k8s", "templates"])
     rows = json.loads(result.stdout)
-    assert rows[0]["os_tag"] == "—"
+    assert rows[0]["os_tag"] == "-"
 
 
 def test_templates_grouped_by_os_then_version_desc(runner, mock_api, _json_out):

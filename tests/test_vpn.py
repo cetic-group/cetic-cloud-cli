@@ -137,7 +137,7 @@ def test_gateway_get_404(runner, mock_api):
     )
     result = runner.invoke(app, ["vpn", "gateway", "get", GW_ID])
     assert result.exit_code == 1
-    assert "introuvable" in result.stdout
+    assert "not found" in result.stdout
 
 
 def test_gateway_create_sends_correct_body(runner, mock_api):
@@ -169,7 +169,7 @@ def test_gateway_create_sends_correct_body(runner, mock_api):
         "peer_pool_cidr": "10.80.0.0/24",
         "tags": ["prod"],
     }
-    assert "Passerelle VPN créée" in result.stdout
+    assert "VPN gateway created" in result.stdout
 
 
 def test_gateway_create_multi_vpc(runner, mock_api):
@@ -196,7 +196,7 @@ def test_gateway_delete_success(runner, mock_api):
     )
     result = runner.invoke(app, ["vpn", "gateway", "delete", GW_ID, "--yes"])
     assert result.exit_code == 0, result.stdout
-    assert "supprimée" in result.stdout
+    assert "deleted" in result.stdout
 
 
 def test_gateway_delete_aborted_without_yes(runner, mock_api):
@@ -292,9 +292,9 @@ def test_peer_add_site_sends_peer_type_and_cidrs(runner, mock_api, tmp_path, mon
     assert conf.is_file()
 
     # Message d'utilisation côté site : routeur/pare-feu distant + IP forwarding.
-    assert "Site-à-site" in result.stdout
-    assert "routeur" in result.stdout
-    assert "routage IP" in result.stdout
+    assert "Site-to-site" in result.stdout
+    assert "router" in result.stdout
+    assert "IP routing" in result.stdout
 
 
 def test_peer_add_site_repeated_flag(runner, mock_api, tmp_path, monkeypatch):
@@ -412,7 +412,7 @@ def test_peer_rm_success(runner, mock_api):
     )
     result = runner.invoke(app, ["vpn", "peer", "rm", GW_ID, PEER_ID, "--yes"])
     assert result.exit_code == 0, result.stdout
-    assert "retiré" in result.stdout
+    assert "removed" in result.stdout
 
 
 # ---------------------------------------------------------------------------
@@ -443,8 +443,8 @@ def test_config_download_site_hint(runner, mock_api, tmp_path, monkeypatch):
     )
     result = runner.invoke(app, ["vpn", "config", GW_ID, PEER_ID, "--name", "site-a"])
     assert result.exit_code == 0, result.stdout
-    assert "Site-à-site" in result.stdout
-    assert "routeur" in result.stdout
+    assert "Site-to-site" in result.stdout
+    assert "router" in result.stdout
 
 
 def test_config_download_409_sovereign(runner, mock_api):
@@ -453,7 +453,7 @@ def test_config_download_409_sovereign(runner, mock_api):
     )
     result = runner.invoke(app, ["vpn", "config", GW_ID, PEER_ID])
     assert result.exit_code == 1
-    assert "Conflit" in result.stdout
+    assert "Conflict" in result.stdout
 
 
 def test_config_download_410_one_time(runner, mock_api):
@@ -462,7 +462,7 @@ def test_config_download_410_one_time(runner, mock_api):
     )
     result = runner.invoke(app, ["vpn", "config", GW_ID, PEER_ID])
     assert result.exit_code == 1
-    assert "Indisponible" in result.stdout
+    assert "Unavailable" in result.stdout
 
 
 # ---------------------------------------------------------------------------
@@ -546,7 +546,7 @@ def test_policy_set_from_file(runner, mock_api, tmp_path):
     assert result.exit_code == 0, result.stdout
     assert captured["body"]["groups"] == {"admins": ["alice"]}
     assert captured["body"]["rules"] == [{"allow": "10.0.0.0/16"}]
-    assert "mise à jour" in result.stdout
+    assert "updated" in result.stdout
 
 
 def test_policy_set_from_stdin(runner, mock_api):
@@ -567,7 +567,7 @@ def test_policy_set_from_stdin(runner, mock_api):
 def test_policy_set_invalid_json(runner, mock_api):
     result = runner.invoke(app, ["vpn", "policy", "set", GW_ID], input="{not json")
     assert result.exit_code == 1
-    assert "JSON invalide" in result.stdout
+    assert "Invalid JSON" in result.stdout
     assert not any(call.request.method == "PUT" for call in mock_api.calls)
 
 
@@ -615,7 +615,7 @@ def test_gateway_vpc_add_sends_body(runner, mock_api):
     result = runner.invoke(app, ["vpn", "gateway", "vpc", "add", GW_ID, VPC_ID])
     assert result.exit_code == 0, result.stdout
     assert captured["body"] == {"vpc_id": VPC_ID}
-    assert "ajouté" in result.stdout
+    assert "added" in result.stdout
 
 
 def test_gateway_vpc_rm(runner, mock_api):
@@ -624,7 +624,7 @@ def test_gateway_vpc_rm(runner, mock_api):
     )
     result = runner.invoke(app, ["vpn", "gateway", "vpc", "rm", GW_ID, VPC_ID, "--yes"])
     assert result.exit_code == 0, result.stdout
-    assert "retiré" in result.stdout
+    assert "removed" in result.stdout
 
 
 # ---------------------------------------------------------------------------
@@ -649,4 +649,4 @@ def test_gateway_detach_ip(runner, mock_api):
     )
     result = runner.invoke(app, ["vpn", "gateway", "detach-ip", GW_ID, "--yes"])
     assert result.exit_code == 0, result.stdout
-    assert "détachée" in result.stdout
+    assert "detached" in result.stdout

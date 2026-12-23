@@ -35,11 +35,11 @@ chmod +x cetic && sudo mv cetic /usr/local/bin/
 Invoke-WebRequest -Uri https://github.com/cetic-group/cetic-cloud-cli/releases/latest/download/cetic-windows-amd64.exe -OutFile cetic.exe
 ```
 
-> **macOS Gatekeeper** : `xattr -d com.apple.quarantine cetic` si bloqué.
+> **macOS Gatekeeper**: run `xattr -d com.apple.quarantine cetic` if the binary is blocked.
 >
-> **macOS Intel** : aucun binaire n'est publié pour `darwin-amd64` — la matrice de
-> build couvre `linux-amd64`, `linux-arm64`, `darwin-arm64` et `windows-amd64`.
-> Sur un Mac Intel, installer depuis les sources (section suivante).
+> **macOS Intel**: no binary is published for `darwin-amd64`. The build matrix
+> covers `linux-amd64`, `linux-arm64`, `darwin-arm64` and `windows-amd64`.
+> On an Intel Mac, install from source (next section).
 
 ### From source (Python 3.12+)
 
@@ -47,11 +47,10 @@ Invoke-WebRequest -Uri https://github.com/cetic-group/cetic-cloud-cli/releases/l
 pip install git+https://github.com/cetic-group/cetic-cloud-cli.git
 ```
 
-## Auto-complétion
+## Shell completion
 
-Complétion des commandes et options par la touche Tab, instantanée (bash 4.2 ou
-plus ; sur macOS, le bash livré est trop ancien : installez-en un récent ou
-utilisez zsh) :
+Instant Tab completion of commands and options (bash 4.2 or later; the bash
+shipped with macOS is too old: install a recent one or use zsh):
 
 ```bash
 # bash
@@ -65,38 +64,58 @@ echo '[ -f ~/.cetic-complete.zsh ] && source ~/.cetic-complete.zsh' >> ~/.zshrc
 source ~/.zshrc
 ```
 
-Le script contient la liste des commandes de votre version : relancez
-`cetic completion …` après une mise à jour de la CLI. `cetic --install-completion`
-fonctionne aussi (et couvre fish et PowerShell), mais relance la CLI à chaque
-Tab : comptez plus d'une seconde par complétion.
+The script holds the command list of your version: run `cetic completion …`
+again after upgrading the CLI. `cetic --install-completion` also works (and
+covers fish and PowerShell), but it starts the CLI on every Tab: expect more
+than one second per completion.
 
 ## Configuration
 
-The CLI reads configuration from environment variables (priority over the config file `~/.ccp/config`) :
+The CLI reads configuration from environment variables (priority over the config file `~/.ccp/config`):
 
 | Variable | Description | Default |
 |---|---|---|
-| `CCP_API_KEY` | API key (Bearer token) | — *(optional, overrides the stored credential)* |
+| `CCP_API_KEY` | API key (Bearer token) | *(optional, overrides the stored credential)* |
 | `CCP_API_URL` | API base URL | `https://api.cloud.cetic-group.com` |
 | `CCP_REGION` | Region (stored, not yet applied by commands: pass `--region`) | `RNN` |
 | `CCP_OUTPUT` | Output format | `table` *(table / json / yaml)* |
-| `CCP_LANG` | Language (no effect: the CLI is in French) | `fr` |
+| `CCP_LANG` | CLI language: `en` or `fr` (see [Language](#language)) | `en` |
 
 > Upgrading from a previous version? Your old config (`~/.config/cetic/config.toml`) is migrated automatically to `~/.ccp/config` on first run.
 
 Generate an API key in the CETIC Cloud console under **Settings → API Keys**, then `cetic auth login --api-key` to store it, or use `cetic auth login --sso github|google` for browser authentication. Email and password login is not available in the CLI: it requires the console login page's anti-bot check.
 
-> **Trousseau système** : les mots de passe admin des registries de conteneurs (`cetic registry`) sont stockés dans le trousseau système via la lib `keyring` (Keychain macOS, libsecret/GNOME Keyring Linux, Credential Manager Windows). Le CLI propose la sauvegarde à la création — vous pouvez aussi répondre `n` et fournir le mot de passe au login interactif.
+> **System keyring**: the admin passwords of container registries (`cetic registry`) are stored in the system keyring through the `keyring` library (macOS Keychain, libsecret/GNOME Keyring on Linux, Windows Credential Manager). The CLI offers to save the password at creation; you can also answer `n` and type the password at the interactive login.
+
+## Language
+
+The CLI speaks English by default. To switch to French:
+
+```bash
+# For the current shell or session
+export CCP_LANG=fr
+
+# Persistent, stored in ~/.ccp/config
+cetic config set lang fr
+
+# Back to English
+cetic config set lang en
+```
+
+`CCP_LANG` wins over the value stored in the config file. The `--output json`
+and `--output yaml` outputs are never translated: the keys are the same and the
+values do not depend on the language. Since this version, a missing value is
+`-` in every output. Error messages returned by the API are shown as they are.
 
 ## Documentation
 
-- [Tour d'horizon des commandes](docs/commandes.md)
-- [IAM et comptes de service](docs/iam.md), dont le jeton de compte de service dans le trousseau
-- [Réseau](docs/reseau.md) : Application Gateways, IP de sortie dédiée, DNS privé
-- [Messagerie hébergée](docs/messagerie.md)
-- [Planificateur marche/arrêt](docs/planificateur.md)
-- [Nettoyage planifié des images d'une registry](docs/registry.md)
-- [CCP Monitor](docs/monitor.md) : espaces, clés, ressources connectées (VM, containers, bases, VPN, registries, load balancers, Application Gateways, bastions), alertes, adresses surveillées
+- [Command overview](docs/commands.md)
+- [IAM and service accounts](docs/iam.md), including the service account token in the keyring
+- [Networking](docs/networking.md): Application Gateways, dedicated egress IP, private DNS
+- [Hosted email](docs/email.md)
+- [Start/stop scheduler](docs/scheduler.md)
+- [Scheduled cleanup of registry images](docs/registry.md)
+- [CCP Monitor](docs/monitor.md): workspaces, keys, connected resources (VMs, containers, databases, VPN, registries, load balancers, Application Gateways, bastions), alerts, monitored addresses
 
 ## Development
 
@@ -123,11 +142,11 @@ pyinstaller --clean --noconfirm cetic.spec
 
 ## Releases
 
-Releases are published automatically on tag push (`v*`) via GitHub Actions :
-- Builds PyInstaller binaries for Linux (amd64/arm64), macOS (Intel/Apple Silicon), Windows
+Releases are published automatically on tag push (`v*`) via GitHub Actions:
+- Builds PyInstaller binaries for Linux (amd64/arm64), macOS (Apple Silicon) and Windows (amd64)
 - Uploads to GitHub Releases with SHA256 checksums
 
-The **tag is the single source of truth** for the version : the workflow writes it
+The **tag is the single source of truth** for the version: the workflow writes it
 into `cetic/__init__.py` and `pyproject.toml` before building, so `cetic --version`
 always equals the tag.
 

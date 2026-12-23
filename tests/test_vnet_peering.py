@@ -72,7 +72,7 @@ def test_create_sends_correct_body(runner, mock_api) -> None:
         "vnet_a_id": VNET_A_ID,
         "vnet_b_id": VNET_B_ID,
     }
-    assert "créé" in result.output
+    assert "created" in result.output
 
 
 def test_delete_with_yes_flag(runner, mock_api) -> None:
@@ -81,4 +81,4 @@ def test_delete_with_yes_flag(runner, mock_api) -> None:
     )
     result = runner.invoke(app, ["vnet-peering", "delete", PEERING_ID, "--yes"])
     assert result.exit_code == 0, result.output
-    assert "supprimé" in result.output
+    assert "deleted" in result.output

@@ -317,4 +317,4 @@ def test_container_plans_api_error(runner, mock_api):
     )
     result = runner.invoke(app, ["container", "plans"])
     assert result.exit_code == 1
-    assert "boom" in result.stdout or "Erreur" in result.stdout
+    assert "boom" in result.stdout or "Error" in result.stdout

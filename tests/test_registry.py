@@ -106,10 +106,10 @@ def test_create_no_exposure_aborts(runner, mock_api):
         ["registry", "create", "-n", "x", "-r", "RNN", "--no-public", "--no-private"],
     )
     assert result.exit_code == 1
-    assert "exposition" in result.stdout.lower()
+    assert "exposure" in result.stdout.lower()
 
 
-def test_create_quota_409_message_french(runner, mock_api):
+def test_create_quota_409_message(runner, mock_api):
     mock_api.post("/v1/registries").mock(
         return_value=httpx.Response(409, json={"detail": "max_registries=2 limit reached"})
     )
@@ -118,7 +118,7 @@ def test_create_quota_409_message_french(runner, mock_api):
         ["registry", "create", "-n", "x", "-r", "RNN"],
     )
     assert result.exit_code == 1
-    assert "Quota atteint" in result.stdout
+    assert "Quota reached" in result.stdout
 
 
 def test_create_tag_libre(runner, mock_api, mock_keyring):
@@ -189,7 +189,7 @@ def test_update_tags_only(runner, mock_api):
 def test_update_no_changes_aborts(runner, mock_api):
     result = runner.invoke(app, ["registry", "update", REG_ID])
     assert result.exit_code == 1
-    assert "modification" in result.stdout.lower()
+    assert "no change requested" in result.stdout.lower()
 
 
 def test_attach_ip_deprecated_message(runner, mock_api):
@@ -261,31 +261,31 @@ def test_get_reveals_secrets_with_flag(runner, mock_api):
     assert "s3cr3t-pwd" in result.stdout
 
 
-def test_get_404_french(runner, mock_api):
+def test_get_404_message(runner, mock_api):
     mock_api.get(f"/v1/registries/{REG_ID}").mock(
         return_value=httpx.Response(404, json={"detail": "not found"})
     )
     result = runner.invoke(app, ["registry", "get", REG_ID])
     assert result.exit_code == 1
-    assert "introuvable" in result.stdout
+    assert "not found" in result.stdout
 
 
-def test_get_401_french(runner, mock_api):
+def test_get_401_message(runner, mock_api):
     mock_api.get(f"/v1/registries/{REG_ID}").mock(
         return_value=httpx.Response(401, json={"detail": "Unauthorized"})
     )
     result = runner.invoke(app, ["registry", "get", REG_ID])
     assert result.exit_code == 1
-    assert "Non authentifié" in result.stdout
+    assert "Not authenticated" in result.stdout
 
 
-def test_get_500_french(runner, mock_api):
+def test_get_500_message(runner, mock_api):
     mock_api.get(f"/v1/registries/{REG_ID}").mock(
         return_value=httpx.Response(500, json={"detail": "boom"})
     )
     result = runner.invoke(app, ["registry", "get", REG_ID])
     assert result.exit_code == 1
-    assert "Erreur serveur" in result.stdout
+    assert "Server error" in result.stdout
 
 
 def test_delete_with_yes_flag(runner, mock_api, mock_keyring):
@@ -295,7 +295,7 @@ def test_delete_with_yes_flag(runner, mock_api, mock_keyring):
     )
     result = runner.invoke(app, ["registry", "delete", REG_ID, "--yes"])
     assert result.exit_code == 0
-    assert "supprimée" in result.stdout
+    assert "deleted" in result.stdout
     assert "cetic-registry::" + REG_ID + ":admin" not in mock_keyring
 
 
@@ -568,7 +568,7 @@ def test_repos_affiche_tags_taille_et_dernier_push(runner, mock_api):
     assert " 3 " in result.stdout
     assert "123.5 MB" in result.stdout
     assert "2030-01-02 03:04 UTC" in result.stdout
-    assert "Indexation" not in result.stderr
+    assert "indexing" not in result.stderr
 
 
 def test_repos_reste_compatible_avec_l_ancienne_api(runner, mock_api):
@@ -580,7 +580,7 @@ def test_repos_reste_compatible_avec_l_ancienne_api(runner, mock_api):
     assert result.exit_code == 0, result.stdout
     ligne = next(line for line in result.stdout.splitlines() if "demo/legacy" in line)
     assert " 7 " in ligne
-    assert ligne.count("—") == 2  # taille et dernier push absents
+    assert ligne.count(" - ") == 2  # taille et dernier push absents
 
 
 def test_repos_signale_une_indexation_en_cours_sur_stderr(runner, mock_api):
@@ -589,8 +589,8 @@ def test_repos_signale_une_indexation_en_cours_sur_stderr(runner, mock_api):
     )
     result = runner.invoke(app, ["registry", "repos", REG_ID])
     assert result.exit_code == 0
-    assert "Indexation du registre en cours" in result.stderr
-    assert "Indexation" not in result.stdout
+    assert "Registry indexing in progress" in result.stderr
+    assert "indexing" not in result.stdout
 
 
 def test_tags_affiche_la_date_de_push_et_la_taille(runner, mock_api):
@@ -618,8 +618,8 @@ def test_tags_signale_une_indexation_en_cours_sur_stderr(runner, mock_api):
     )
     result = runner.invoke(app, ["registry", "tags", REG_ID, "demo/vide"])
     assert result.exit_code == 0
-    assert "Indexation du registre en cours" in result.stderr
-    assert "Indexation" not in result.stdout
+    assert "Registry indexing in progress" in result.stderr
+    assert "indexing" not in result.stdout
 
 
 def test_tag_delete(runner, mock_api):
@@ -662,7 +662,7 @@ def test_tag_delete_index_en_retard(runner, mock_api):
     result = runner.invoke(app, ["registry", "tag", "delete", REG_ID, "myapp/api", "latest", "--yes"])
     assert result.exit_code == 0, result.stdout + result.stderr
     assert not ancien.called
-    assert "en retard" in result.stderr
+    assert "was behind" in result.stderr
 
 
 def test_gc_no_wait(runner, mock_api):
@@ -673,7 +673,7 @@ def test_gc_no_wait(runner, mock_api):
     )
     result = runner.invoke(app, ["registry", "gc", REG_ID])
     assert result.exit_code == 0, result.stdout
-    assert "Nettoyage demandé" in result.stdout
+    assert "Cleanup requested" in result.stdout
 
 
 def _reg_gc(statut, erreur=None):
@@ -693,7 +693,7 @@ def test_gc_with_wait_suit_le_statut_de_la_registry(runner, mock_api, monkeypatc
     )
     result = runner.invoke(app, ["registry", "gc", REG_ID, "--wait"])
     assert result.exit_code == 0, result.stdout
-    assert "réussi" in result.stdout
+    assert "succeeded" in result.stdout
 
 
 def test_gc_refuse_est_signale_et_sort_en_erreur(runner, mock_api, monkeypatch):
@@ -707,7 +707,7 @@ def test_gc_refuse_est_signale_et_sort_en_erreur(runner, mock_api, monkeypatch):
     )
     result = runner.invoke(app, ["registry", "gc", REG_ID, "--wait"])
     assert result.exit_code == 1
-    assert "refusé" in result.stdout
+    assert "refused" in result.stdout
     assert "contenu non lu entièrement" in result.stdout
 
 
@@ -728,7 +728,7 @@ def test_gc_echoue_sort_en_erreur_avec_le_message(runner, mock_api, monkeypatch)
     result, _ = _gc_wait(runner, mock_api, monkeypatch,
                          [_reg_gc("running"), _reg_gc("failed", "Le nettoyage a échoué.")])
     assert result.exit_code == 1
-    assert "échoué" in result.stdout
+    assert "failed" in result.stdout
     assert "Le nettoyage a échoué." in result.stdout
 
 
@@ -738,7 +738,7 @@ def test_gc_delai_depasse_sort_en_erreur(runner, mock_api, monkeypatch):
     result, route = _gc_wait(runner, mock_api, monkeypatch,
                              [_reg_gc("running")] * 5, "--timeout", "5")
     assert result.exit_code == 1
-    assert "Délai dépassé" in result.stdout
+    assert "Timed out" in result.stdout
     assert route.call_count == 1
 
 
@@ -747,14 +747,14 @@ def test_gc_api_sans_statut_ne_patiente_pas(runner, mock_api, monkeypatch):
     result, route = _gc_wait(runner, mock_api, monkeypatch,
                              [{"id": REG_ID, "name": "demo"}] * 5)
     assert result.exit_code == 2
-    assert "ne publie pas le statut" in " ".join(result.stdout.split())
+    assert "does not publish the cleanup status" in " ".join(result.stdout.split())
     assert route.call_count == 1
 
 
 def test_gc_statut_inconnu_est_une_erreur_explicite(runner, mock_api, monkeypatch):
     result, route = _gc_wait(runner, mock_api, monkeypatch, [_reg_gc("cancelled")] * 5)
     assert result.exit_code == 1
-    assert "inconnu : cancelled" in result.stdout
+    assert "Unknown cleanup status: cancelled" in result.stdout
     assert route.call_count == 1
 
 
@@ -764,9 +764,9 @@ def test_gc_status_distingue_cle_absente_et_null(runner, mock_api):
         side_effect=lambda req: httpx.Response(200, json=next(reponses))
     )
     absente = runner.invoke(app, ["registry", "gc-status", REG_ID])
-    assert "ne publie pas le statut" in " ".join(absente.stdout.split())
+    assert "does not publish the cleanup status" in " ".join(absente.stdout.split())
     nulle = runner.invoke(app, ["registry", "gc-status", REG_ID])
-    assert "Aucun nettoyage demandé" in nulle.stdout
+    assert "No cleanup requested" in nulle.stdout
 
 
 def test_gc_status_affiche_l_issue_et_le_message(runner, mock_api):
@@ -775,7 +775,7 @@ def test_gc_status_affiche_l_issue_et_le_message(runner, mock_api):
     )
     result = runner.invoke(app, ["registry", "gc-status", REG_ID])
     assert result.exit_code == 0, result.stdout
-    assert "échoué" in result.stdout
+    assert "failed" in result.stdout
     assert "Le nettoyage a échoué." in result.stdout
     assert "2030-01-02 03:04 UTC" in result.stdout
 
@@ -856,14 +856,14 @@ def test_format_api_error_messages():
     from cetic import client as client_mod
     from cetic.commands.registry import _format_api_error
 
-    assert "Non authentifié" in _format_api_error(client_mod.APIError(401, "x"))
-    assert "Accès refusé" in _format_api_error(client_mod.APIError(403, "x"))
-    assert "introuvable" in _format_api_error(client_mod.APIError(404, "x"))
-    assert "Quota atteint" in _format_api_error(
+    assert "Not authenticated" in _format_api_error(client_mod.APIError(401, "x"))
+    assert "Access denied" in _format_api_error(client_mod.APIError(403, "x"))
+    assert "not found" in _format_api_error(client_mod.APIError(404, "x"))
+    assert "Quota reached" in _format_api_error(
         client_mod.APIError(409, "max_registries=2 reached")
     )
-    assert "Conflit" in _format_api_error(client_mod.APIError(409, "duplicate name"))
-    assert "Erreur serveur" in _format_api_error(client_mod.APIError(503, "x"))
+    assert "Conflict" in _format_api_error(client_mod.APIError(409, "duplicate name"))
+    assert "Server error" in _format_api_error(client_mod.APIError(503, "x"))
 
 
 def test_resolve_id_fallback_to_name(mock_api):
@@ -985,4 +985,4 @@ def test_acl_set_supprime_les_doublons(runner, mock_api):
                                  "--actions", "pull", "--user", "ci"])
     assert result.exit_code == 0, result.stdout + result.stderr
     assert patch.called and sup2.called and not sup3.called
-    assert "double" in result.stdout
+    assert "duplicate" in result.stdout

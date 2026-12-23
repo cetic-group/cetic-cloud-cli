@@ -42,8 +42,8 @@ def test_get_distingue_le_client_du_support(runner, mock_api):
     lignes = result.stdout.splitlines()
     i_client = next(i for i, l in enumerate(lignes) if "question du client" in l)
     i_support = next(i for i, l in enumerate(lignes) if "réponse du support" in l)
-    assert "Vous" in lignes[i_client - 1]
-    assert "Support CETIC" in lignes[i_support - 1]
+    assert "You" in lignes[i_client - 1]
+    assert "CETIC Support" in lignes[i_support - 1]
 
 
 def test_subscribe_402_oriente_vers_la_console(runner, mock_api):

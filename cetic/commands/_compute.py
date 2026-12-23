@@ -11,6 +11,7 @@ from pathlib import Path
 
 import typer
 from rich import print as rprint
+from cetic.i18n import tr
 
 
 def validate_windows_password(password: str) -> None:
@@ -28,9 +29,10 @@ def validate_windows_password(password: str) -> None:
     )
     if len(password) < 12 or categories < 3:
         rprint(
-            "[red]Erreur : mot de passe Windows trop faible. "
-            "Il doit faire au moins 12 caractères et couvrir au moins 3 catégories "
-            "parmi minuscule, majuscule, chiffre, symbole.[/red]"
+            "[red]" + tr(
+                "Error: Windows password too weak. It must be at least 12 characters "
+                "long and cover at least 3 categories among lowercase, uppercase, "
+                "digit, symbol.") + "[/red]"
         )
         raise typer.Exit(1)
 

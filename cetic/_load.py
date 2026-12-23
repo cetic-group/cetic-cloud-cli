@@ -6,15 +6,23 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 import typer
 from rich import print as rprint
+from rich.markup import escape
 
 from cetic._iam_arn import parse_arn
+from cetic.i18n import tr
 
 
 _SUPPORTED_EFFECTS = {"Allow", "Deny"}
+
+
+def _fail(message: str, cause: BaseException | None = None) -> NoReturn:
+    """Affiche l'erreur (rouge, balisage Rich échappé) et sort en 1."""
+    rprint(f"[red]{escape(message)}[/red]")
+    raise typer.Exit(1) from cause
 
 
 def _load_policy_file(path: str) -> dict[str, Any]:
@@ -37,81 +45,54 @@ def _load_policy_file(path: str) -> dict[str, Any]:
     """
     file = Path(path)
     if not file.is_file():
-        rprint(f"[red]Fichier introuvable : {path}[/red]")
-        raise typer.Exit(1)
+        _fail(tr("File not found: {path}").format(path=path))
     try:
         raw = file.read_text(encoding="utf-8")
     except OSError as e:
-        rprint(f"[red]Impossible de lire {path} : {e}[/red]")
-        raise typer.Exit(1) from e
+        _fail(tr("Cannot read {path}: {error}").format(path=path, error=e), e)
     try:
         doc = json.loads(raw)
     except json.JSONDecodeError as e:
-        rprint(f"[red]JSON invalide ({path}, ligne {e.lineno}) : {e.msg}[/red]")
-        raise typer.Exit(1) from e
+        _fail(tr("Invalid JSON ({path}, line {line}): {error}").format(
+            path=path, line=e.lineno, error=e.msg), e)
 
     if not isinstance(doc, dict):
-        rprint(
-            f"[red]Le document policy doit être un objet JSON "
-            f"(reçu {type(doc).__name__}).[/red]"
-        )
-        raise typer.Exit(1)
+        _fail(tr("The policy document must be a JSON object (got {type}).").format(
+            type=type(doc).__name__))
     statements = doc.get("statements")
     if not isinstance(statements, list) or not statements:
-        rprint(
-            "[red]Champ `statements` manquant ou vide. "
-            "Format attendu : { \"statements\": [ {effect, actions, resources}, ... ] }[/red]"
-        )
-        raise typer.Exit(1)
+        _fail(tr("Field `statements` missing or empty. Expected format: "
+                 "{{ \"statements\": [ {{effect, actions, resources}}, ... ] }}").format())
 
     for i, stmt in enumerate(statements):
         if not isinstance(stmt, dict):
-            rprint(f"[red]statements[{i}] doit être un objet JSON.[/red]")
-            raise typer.Exit(1)
+            _fail(tr("statements[{index}] must be a JSON object.").format(index=i))
         effect = stmt.get("effect")
         if effect not in _SUPPORTED_EFFECTS:
-            rprint(
-                f"[red]statements[{i}].effect doit être `Allow` ou `Deny` "
-                f"(reçu {effect!r}).[/red]"
-            )
-            raise typer.Exit(1)
+            _fail(tr("statements[{index}].effect must be `Allow` or `Deny` (got {value}).").format(
+                index=i, value=repr(effect)))
         actions = stmt.get("actions")
         if not isinstance(actions, list) or not actions:
-            rprint(
-                f"[red]statements[{i}].actions doit être une liste non vide "
-                f"(ex: [\"registry:Pull\", \"bucket:*\"]).[/red]"
-            )
-            raise typer.Exit(1)
+            _fail(tr("statements[{index}].actions must be a non-empty list "
+                     "(e.g. [\"registry:Pull\", \"bucket:*\"]).").format(index=i))
         for a in actions:
             if not isinstance(a, str) or not a:
-                rprint(
-                    f"[red]statements[{i}].actions doit contenir des chaînes "
-                    f"(reçu {a!r}).[/red]"
-                )
-                raise typer.Exit(1)
+                _fail(tr("statements[{index}].actions must hold strings (got {value}).").format(
+                    index=i, value=repr(a)))
         resources = stmt.get("resources")
         if not isinstance(resources, list) or not resources:
-            rprint(
-                f"[red]statements[{i}].resources doit être une liste non vide "
-                f"(ex: [\"arn:ccp:bucket:*:UUID:*\"] ou [\"*\"]).[/red]"
-            )
-            raise typer.Exit(1)
+            _fail(tr("statements[{index}].resources must be a non-empty list "
+                     "(e.g. [\"arn:ccp:bucket:*:UUID:*\"] or [\"*\"]).").format(index=i))
         for r in resources:
             if not isinstance(r, str) or not r:
-                rprint(
-                    f"[red]statements[{i}].resources doit contenir des chaînes "
-                    f"(reçu {r!r}).[/red]"
-                )
-                raise typer.Exit(1)
+                _fail(tr("statements[{index}].resources must hold strings (got {value}).").format(
+                    index=i, value=repr(r)))
             if r == "*":
                 continue
             try:
                 parse_arn(r)
             except ValueError as e:
-                rprint(
-                    f"[red]statements[{i}].resources : ARN invalide "
-                    f"`{r}` — {e}[/red]"
-                )
-                raise typer.Exit(1) from e
+                _fail(tr("statements[{index}].resources: invalid ARN `{arn}`: {error}").format(
+                    index=i, arn=r, error=e), e)
 
     return doc

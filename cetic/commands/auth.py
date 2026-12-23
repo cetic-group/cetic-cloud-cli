@@ -19,36 +19,37 @@ from rich.markup import escape
 
 from cetic import client, config
 from cetic._auth_hint import CONNEXION
+from cetic.i18n import tr
 
 _err = Console(stderr=True)
 
-app = typer.Typer(help="Authentification CETIC Cloud")
+app = typer.Typer(help=tr("CETIC Cloud authentication"))
 
 _SSO_PROVIDERS = ("github", "google")
 _SSO_TIMEOUT_SECONDS = 180
 
 
-@app.command()
+@app.command(help=tr(
+    "Log in to CETIC Cloud: stores the credential locally.\n\n"
+    "[cyan]--sso github|google[/cyan]: opens the browser (an ephemeral local "
+    "server collects the token, like `gh`). [cyan]--api-key[/cyan]: stores an "
+    "API key created in the console. The [cyan]CCP_API_KEY[/cyan] variable, when "
+    "set, takes precedence over the stored credential."
+))
 def login(
     sso: str | None = typer.Option(
         None, "--sso",
-        help=f"Connexion via fournisseur SSO : {', '.join(_SSO_PROVIDERS)}.",
+        help=tr("Log in through an SSO provider: {providers}.").format(
+            providers=', '.join(_SSO_PROVIDERS)),
     ),
     api_key: bool = typer.Option(
         False, "--api-key",
-        help="Enregistre une clé d'API (lue sur l'entrée standard, sans écho) "
-             "comme identifiant persistant de la CLI.",
+        help=tr("Store an API key (read from standard input, without echo) "
+                "as the persistent credential of the CLI."),
     ),
 ) -> None:
-    """Connexion à CETIC Cloud — stocke l'identifiant localement.
-
-    [cyan]--sso github|google[/cyan] : ouvre le navigateur (un serveur local
-    éphémère récupère le jeton, façon `gh`). [cyan]--api-key[/cyan] : enregistre
-    une clé d'API créée dans la console. La variable [cyan]CCP_API_KEY[/cyan], si
-    elle est définie, prime sur l'identifiant enregistré.
-    """
     if sso is not None and api_key:
-        _err.print("[red]--sso et --api-key sont exclusifs.[/red]")
+        _err.print("[red]" + tr("--sso and --api-key are mutually exclusive.") + "[/red]")
         raise typer.Exit(2)
     if sso is not None:
         _login_sso(sso.lower())
@@ -63,17 +64,17 @@ def login(
     # production à un client qui n'est pas un navigateur (403 « Vérification
     # anti-robot échouée »). La CLI ne la propose donc plus. Message sur
     # stderr : la sortie standard reste propre pour un script.
-    _err.print(
-        "[red]La connexion par e-mail et mot de passe n'est pas disponible "
-        "dans la CLI.[/red] Elle exige la vérification anti-robot de la page "
-        "de connexion de la console.\n\n"
-        "Connectez-vous autrement :\n"
-        f"  • par SSO : [cyan]cetic auth login --sso {'|'.join(_SSO_PROVIDERS)}[/cyan] "
-        "(compte du même e-mail chez le fournisseur) ;\n"
-        "  • par clé d'API, créée dans la console (Clés d'API) : "
-        "[cyan]cetic auth login --api-key[/cyan] (enregistrée) ou "
-        "[cyan]export CCP_API_KEY=<clé>[/cyan] (session du shell)."
-    )
+    _err.print(tr(
+        "[red]Logging in with an e-mail and a password is not available "
+        "in the CLI.[/red] It requires the anti-robot check of the console "
+        "login page.\n\n"
+        "Log in another way:\n"
+        "  • with SSO: [cyan]cetic auth login --sso {providers}[/cyan] "
+        "(account with the same e-mail at the provider);\n"
+        "  • with an API key, created in the console (API keys): "
+        "[cyan]cetic auth login --api-key[/cyan] (stored) or "
+        "[cyan]export CCP_API_KEY=<key>[/cyan] (shell session)."
+    ).format(providers='|'.join(_SSO_PROVIDERS)))
     raise typer.Exit(1)
 
 
@@ -88,13 +89,14 @@ def _login_api_key() -> None:
     la VÉRIFIE auprès de l'API, puis l'enregistre comme identifiant persistant,
     sans jeton de rafraîchissement (une clé d'API n'expire pas comme une
     session). Une clé refusée n'est jamais écrite."""
-    cle = (getpass.getpass("Clé d'API : ") if sys.stdin.isatty() else sys.stdin.readline()).strip()
+    cle = (getpass.getpass(tr("API key: ")) if sys.stdin.isatty()
+           else sys.stdin.readline()).strip()
     if not cle:
-        _err.print("[red]Aucune clé lue.[/red]")
+        _err.print("[red]" + tr("No key read.") + "[/red]")
         raise typer.Exit(1)
     if not _FORME_CLE.fullmatch(cle):
-        _err.print("[red]Ce n'est pas une clé d'API CETIC Cloud[/red] (caractère inattendu "
-                   "ou longueur anormale) : vérifiez le collage. Rien n'a été enregistré.")
+        _err.print(tr("[red]This is not a CETIC Cloud API key[/red] (unexpected character "
+                      "or abnormal length): check what you pasted. Nothing was stored."))
         raise typer.Exit(1)
     email = _verifier_cle(cle)
     # Écrase un éventuel jeton de rafraîchissement d'une session SSO : sinon
@@ -102,9 +104,9 @@ def _login_api_key() -> None:
     config.set_value("api_key", cle)
     config.set_value("refresh_token", "")
     if email is None:
-        rprint("[green]Clé d'API enregistrée.[/green]")
+        rprint("[green]" + tr("API key stored.") + "[/green]")
     else:
-        rprint(f"[green]Clé d'API enregistrée[/green] (compte {escape(email)}).")
+        rprint(tr("[green]API key stored[/green] (account {email}).").format(email=escape(email)))
 
 
 def _verifier_cle(cle: str) -> str | None:
@@ -123,29 +125,33 @@ def _verifier_cle(cle: str) -> str | None:
         with httpx.Client(timeout=30) as http:
             resp = http.get(url, headers=entetes)
     except httpx.HTTPError as exc:
-        _err.print(f"[red]API injoignable ({type(exc).__name__}) : la clé n'a pas pu être "
-                   "vérifiée. Rien n'a été enregistré.[/red]")
+        _err.print("[red]" + tr("API unreachable ({error}): the key could not be checked. "
+                                "Nothing was stored.").format(error=type(exc).__name__)
+                   + "[/red]")
         raise typer.Exit(1) from None
     if resp.status_code == 403:
         detail = _detail_403(resp)
         if detail[0] == "email_non_verifie":
             # Toutes les commandes seraient refusées tant que l'adresse n'est
             # pas vérifiée : ne rien enregistrer, et dire quoi faire.
-            _err.print(f"[red]Clé refusée : {escape(detail[1])}[/red] Rien n'a été enregistré.")
+            _err.print(tr("[red]Key refused: {detail}[/red] Nothing was stored.").format(
+                detail=escape(detail[1])))
             raise typer.Exit(1)
         # Authentifiée mais pas autorisée à lire le profil : la clé est
         # valide, `export CCP_API_KEY=…` fonctionnerait.
-        _err.print("[yellow]⚠ La clé est authentique mais n'a pas le droit de lire le profil "
-                   f"du compte ({escape(detail[1])}) : les commandes hors de ses droits "
-                   "seront refusées.[/yellow]")
+        _err.print("[yellow]⚠ " + tr(
+            "The key is genuine but is not allowed to read the account profile "
+            "({detail}): commands outside its rights will be refused."
+        ).format(detail=escape(detail[1])) + "[/yellow]")
         return None
     if resp.status_code == 401:
-        _err.print("[red]Clé refusée par l'API[/red] (inconnue, révoquée ou expirée). "
-                   "Rien n'a été enregistré.")
+        _err.print(tr("[red]Key refused by the API[/red] (unknown, revoked or expired). "
+                      "Nothing was stored."))
         raise typer.Exit(1)
     if not resp.is_success:
-        _err.print(f"[red]Vérification de la clé impossible (HTTP {resp.status_code}). "
-                   "Rien n'a été enregistré.[/red]")
+        _err.print("[red]" + tr("The key could not be checked (HTTP {status}). "
+                                "Nothing was stored.").format(status=resp.status_code)
+                   + "[/red]")
         raise typer.Exit(1)
     try:
         return str(resp.json().get("email") or "?")
@@ -163,7 +169,7 @@ def _detail_403(resp: httpx.Response) -> tuple[str | None, str]:
     except (ValueError, AttributeError):
         detail = None
     code = detail.get("code") if isinstance(detail, dict) else None
-    message = _normalize_detail(detail) if detail else "scope ou rôle restreint"
+    message = _normalize_detail(detail) if detail else tr("restricted scope or role")
     return code, message
 
 
@@ -172,8 +178,9 @@ def _avertir_si_env() -> None:
     sinon l'identifiant qui vient d'être enregistré serait ignoré en
     silence."""
     if os.environ.get("CCP_API_KEY"):
-        _err.print("[yellow]⚠ La variable CCP_API_KEY est définie : elle prime sur "
-                   "l'identifiant enregistré. `unset CCP_API_KEY` pour utiliser celui-ci.[/yellow]")
+        _err.print("[yellow]⚠ " + tr(
+            "The CCP_API_KEY variable is set: it takes precedence over the stored "
+            "credential. Run `unset CCP_API_KEY` to use the stored one.") + "[/yellow]")
 
 
 def _store_tokens(access_token: str, refresh_token: str | None) -> None:
@@ -185,10 +192,10 @@ def _store_tokens(access_token: str, refresh_token: str | None) -> None:
 def _login_sso(provider: str) -> None:
     """Flux SSO loopback : navigateur → callback local → tokens stockés."""
     if provider not in _SSO_PROVIDERS:
-        _err.print(
-            f"[red]Erreur : fournisseur SSO inconnu « {provider} ».[/red] "
-            f"Valeurs acceptées : {', '.join(_SSO_PROVIDERS)}."
-        )
+        _err.print(tr(
+            "[red]Error: unknown SSO provider \"{provider}\".[/red] "
+            "Accepted values: {values}."
+        ).format(provider=provider, values=', '.join(_SSO_PROVIDERS)))
         raise typer.Exit(1)
 
     cli_state = secrets.token_urlsafe(24)
@@ -216,9 +223,9 @@ def _login_sso(provider: str) -> None:
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.end_headers()
             msg = (
-                "Connexion réussie — vous pouvez fermer cet onglet et revenir au terminal."
+                tr("Login succeeded: you can close this tab and go back to the terminal.")
                 if ok else
-                "Échec de la connexion. Revenez au terminal pour les détails."
+                tr("Login failed. Go back to the terminal for the details.")
             )
             self.wfile.write(
                 f"<!doctype html><html><body style='font-family:sans-serif'>"
@@ -240,9 +247,9 @@ def _login_sso(provider: str) -> None:
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        rprint(f"[bold]Connexion SSO via {provider}[/bold]")
+        rprint("[bold]" + tr("SSO login with {provider}").format(provider=provider) + "[/bold]")
         rprint(
-            "Ouverture du navigateur… Si rien ne s'ouvre, collez cette URL :\n"
+            tr("Opening the browser... If nothing opens, paste this URL:") + "\n"
             f"[cyan]{authorize_url}[/cyan]"
         )
         try:
@@ -251,10 +258,9 @@ def _login_sso(provider: str) -> None:
             pass
 
         if not done.wait(timeout=_SSO_TIMEOUT_SECONDS):
-            _err.print(
-                f"[red]Délai dépassé ({_SSO_TIMEOUT_SECONDS}s) sans réponse du "
-                "fournisseur.[/red]"
-            )
+            _err.print("[red]" + tr(
+                "Timed out ({seconds}s) without an answer from the provider."
+            ).format(seconds=_SSO_TIMEOUT_SECONDS) + "[/red]")
             raise typer.Exit(1)
     finally:
         server.shutdown()
@@ -262,42 +268,42 @@ def _login_sso(provider: str) -> None:
     if result.get("error"):
         # Valeur reçue dans l'URL de rappel : un `[` serait lu comme du
         # balisage Rich.
-        _err.print(f"[red]Erreur SSO : {escape(result['error'])}[/red]")
+        _err.print("[red]" + tr("SSO error: {error}").format(error=escape(result['error']))
+                   + "[/red]")
         raise typer.Exit(1)
     if not result.get("access_token"):
-        _err.print("[red]Erreur : aucun jeton reçu du fournisseur.[/red]")
+        _err.print("[red]" + tr("Error: no token received from the provider.") + "[/red]")
         raise typer.Exit(1)
 
     _store_tokens(result["access_token"], result.get("refresh_token"))
-    rprint("[green]Connecté avec succès via SSO.[/green]")
+    rprint("[green]" + tr("Logged in with SSO.") + "[/green]")
 
 
-@app.command()
+@app.command(help=tr("Log out: deletes the local token."))
 def logout() -> None:
-    """Déconnexion — supprime le token local."""
     config.set_value("api_key", "")
     config.set_value("refresh_token", "")
-    rprint("[green]Déconnecté.[/green]")
+    rprint("[green]" + tr("Logged out.") + "[/green]")
 
 
-@app.command()
+@app.command(help=tr("Show the information of the logged-in account."))
 def whoami() -> None:
-    """Affiche les informations du compte connecté."""
     token = config.get("api_key")
     if not token:
-        _err.print(f"[yellow]Non connecté. Utilisez {CONNEXION}.[/yellow]")
+        _err.print("[yellow]" + tr("Not logged in. Use {how}.").format(how=CONNEXION) + "[/yellow]")
         raise typer.Exit(1)
 
     try:
         me = client.get("/v1/tenants/me")
     except client.APIError as e:
-        _err.print(f"[red]Erreur : {e.detail}[/red]")
+        _err.print("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1) from None
 
-    rprint(f"[bold]Email[/bold]      : {me['email']}")
-    rprint(f"[bold]Prénom[/bold]     : {me['first_name']}")
-    rprint(f"[bold]Nom[/bold]        : {me['last_name']}")
+    rprint(f"[bold]{tr('Email')}[/bold]: {me['email']}")
+    rprint(f"[bold]{tr('First name')}[/bold]: {me['first_name']}")
+    rprint(f"[bold]{tr('Last name')}[/bold]: {me['last_name']}")
     if me.get("company_name"):
-        rprint(f"[bold]Société[/bold]    : {me['company_name']}")
-    rprint(f"[bold]Statut[/bold]     : {me['status']}")
-    rprint(f"[bold]Région enregistrée[/bold]: {config.get_region()} [dim](les commandes demandent --region)[/dim]")
+        rprint(f"[bold]{tr('Company')}[/bold]: {me['company_name']}")
+    rprint(f"[bold]{tr('Status')}[/bold]: {me['status']}")
+    rprint(f"[bold]{tr('Stored region')}[/bold]: {config.get_region()} "
+           f"[dim]{tr('(the commands ask for --region)')}[/dim]")

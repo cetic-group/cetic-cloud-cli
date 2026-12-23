@@ -128,11 +128,11 @@ def test_appgw_member_list_labels_dynamic_target(runner, mock_api) -> None:
         ]}]))
     result = runner.invoke(app, ["appgw", "tg", "member", "list", GW_ID, "--tg-id", TG_ID])
     assert result.exit_code == 0, result.output
-    assert "dynamique" in result.output
+    assert "dynamic" in result.output
 
 
 def test_target_label() -> None:
-    assert "dynamique" in target_label({"vm_scale_set_id": VMSS_ID})
+    assert "dynamic" in target_label({"vm_scale_set_id": VMSS_ID})
     assert target_label({"target_ip": "10.0.0.9", "target_label": "node-1"}) == "10.0.0.9 (node-1)"
 
 
@@ -164,7 +164,7 @@ def test_error_page_too_big_is_refused_locally(runner, mock_api, tmp_path: Path)
     route = mock_api.patch(f"/v1/load-balancers/{LB_ID}")
     result = runner.invoke(app, ["lb", "update", LB_ID, "--error-page-file", str(page)])
     assert result.exit_code == 1
-    assert "7 Kio" in result.output
+    assert "7 KiB" in result.output
     assert not route.called
 
 
@@ -181,10 +181,10 @@ def test_get_table_hides_html_but_json_keeps_it(runner, mock_api, monkeypatch) -
     mock_api.get(f"/v1/load-balancers/{LB_ID}").mock(return_value=httpx.Response(200, json=_lb()))
     result = runner.invoke(app, ["lb", "get", LB_ID])
     assert result.exit_code == 0, result.output
-    assert "personnalisée" in result.output
+    assert "custom" in result.output
     assert "<h1>" not in result.output
     assert "prod / web (10.0.0.0/24)" in result.output
-    assert "dynamique" in result.output
+    assert "dynamic" in result.output
 
     monkeypatch.setenv("CCP_OUTPUT", "json")
     result = runner.invoke(app, ["lb", "get", LB_ID])
@@ -222,7 +222,7 @@ def test_lb_listener_add_custom_requires_both_files(runner, mock_api, pem) -> No
         "--domain", "www.example.com", "--acme-challenge", "custom", "--cert-file", str(cert),
     ])
     assert result.exit_code == 1
-    assert "ensemble" in result.output
+    assert "given together" in result.output
     assert not route.called
 
 
@@ -269,7 +269,7 @@ def test_encrypted_key_is_refused(tmp_path: Path) -> None:
     cert, key = tmp_path / "c.pem", tmp_path / "k.pem"
     cert.write_text(CERT)
     key.write_text("-----BEGIN ENCRYPTED PRIVATE KEY-----\nx\n-----END ENCRYPTED PRIVATE KEY-----\n")
-    with pytest.raises(ValueError, match="phrase secrète"):
+    with pytest.raises(ValueError, match="passphrase"):
         read_cert_pair(cert, key)
 
 
@@ -303,9 +303,9 @@ def test_422_validation_list_is_readable(runner, mock_api, pem) -> None:
 def test_cert_expiry_label() -> None:
     now = datetime(2026, 10, 10, tzinfo=UTC)
     assert cert_expiry_label((now + timedelta(days=90)).isoformat(), now=now) == "2027-01-08"
-    assert "⚠ 10 j" in cert_expiry_label((now + timedelta(days=10)).isoformat(), now=now)
-    assert "expiré" in cert_expiry_label((now - timedelta(days=1)).isoformat(), now=now)
-    assert cert_expiry_label(None) == "—"
+    assert "⚠ 10 d" in cert_expiry_label((now + timedelta(days=10)).isoformat(), now=now)
+    assert "expired" in cert_expiry_label((now - timedelta(days=1)).isoformat(), now=now)
+    assert cert_expiry_label(None) == "-"
 
 
 # ── Santé : décompte des instances d'une cible scale set ─────────────────────

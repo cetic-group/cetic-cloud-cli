@@ -133,13 +133,13 @@ def test_create_rejects_two_targets(runner, mock_api) -> None:
         ["schedule", "create", "x", "--vm", VM, "--container", VM, "--off", "fri:20-mon:08"],
     )
     assert r.exit_code == 1
-    assert "une seule ressource" in r.output.lower() or "multiples" in r.output.lower()
+    assert "single resource" in r.output.lower() or "several targets" in r.output.lower()
 
 
 def test_create_requires_a_target(runner, mock_api) -> None:
     r = runner.invoke(app, ["schedule", "create", "x", "--off", "fri:20-mon:08"])
     assert r.exit_code == 1
-    assert "cible" in r.output.lower()
+    assert "no target" in r.output.lower()
 
 
 def test_create_disabled_flag(runner, mock_api) -> None:
@@ -200,7 +200,7 @@ def test_update_replaces_windows(runner, mock_api) -> None:
 def test_update_nothing(runner, mock_api) -> None:
     r = runner.invoke(app, ["schedule", "update", SID])
     assert r.exit_code == 0
-    assert "Rien à modifier" in r.output
+    assert "Nothing to change" in r.output
 
 
 def test_enable_disable(runner, mock_api) -> None:
@@ -218,7 +218,7 @@ def test_delete_yes(runner, mock_api) -> None:
     mock_api.delete(f"/v1/schedules/{SID}").mock(return_value=httpx.Response(204))
     r = runner.invoke(app, ["schedule", "delete", SID, "--yes"])
     assert r.exit_code == 0, r.output
-    assert "supprimé" in r.output.lower()
+    assert "deleted" in r.output.lower()
 
 
 def test_list_renders_state_and_fee(runner, mock_api) -> None:
@@ -303,7 +303,7 @@ def test_create_period_ignored_by_platform_rolls_back(runner, mock_api) -> None:
                             "--ends-on", "2027-02-19"])
     assert r.exit_code == 1
     assert delete.called
-    assert "période" in " ".join(r.output.split())
+    assert "period" in " ".join(r.output.split())
 
 
 @pytest.mark.parametrize(
@@ -335,7 +335,7 @@ def test_update_period_ignored_by_platform_fails(runner, mock_api) -> None:
     )
     r = runner.invoke(app, ["schedule", "update", SID, "--name", "w2", "--ends-on", "2027-02-19"])
     assert r.exit_code == 1
-    assert "autres modifications" in " ".join(r.output.split())
+    assert "other changes" in " ".join(r.output.split())
 
 
 def test_period_error_code_shown(runner, mock_api) -> None:
@@ -499,3 +499,26 @@ def test_update_invalid_option_checked_before_name_lookup(runner, mock_api) -> N
     r = runner.invoke(app, ["schedule", "update", "mon-planning", "--no-end", "--ends-on", "2027-01-01"])
     assert r.exit_code != 0
     assert not lookup.called
+
+
+
+@pytest.mark.parametrize("lang", ["fr", "en"])
+def test_list_json_is_not_translated(runner, mock_api, monkeypatch, lang) -> None:
+    """`-o json` : valeurs d'avant #2540, quelle que soit la langue (cetic-cloud-platform#2540)."""
+    from cetic import i18n
+
+    mock_api.get("/v1/schedules").mock(return_value=httpx.Response(200, json=[
+        {"id": SID, "name": "a", "windows": [], "enabled": False, "ends_on": "2027-02-19",
+         "ended_at": "2027-02-20T00:01:00Z", "estimated_monthly_fee_cents": 1250}]))
+    monkeypatch.setenv("CCP_LANG", lang)
+    i18n.reset()
+    try:
+        r = runner.invoke(app, ["schedule", "list"], env={"CCP_OUTPUT": "json"})
+    finally:
+        monkeypatch.setenv("CCP_LANG", "en")
+        i18n.reset()
+    row = json.loads(r.output)[0]
+    assert row["period"] == "terminé (2027-02-19)"
+    assert row["enabled"] == "non"
+    assert row["fee"] == "12.50 €/mois"
+    assert row["windows"] == "-"

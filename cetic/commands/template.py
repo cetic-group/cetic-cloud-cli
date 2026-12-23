@@ -1,4 +1,4 @@
-"""cetic template — gestion des templates customs (snapshot container/VM
+"""cetic template : gestion des templates customs (snapshot container/VM
 réutilisable comme image de base par toute l'organisation).
 
 Endpoints API :
@@ -17,56 +17,52 @@ from rich.table import Table
 
 from cetic import client, config
 from cetic.commands._render import render_list, render_one
+from cetic.i18n import tr
 
-app = typer.Typer(help="Templates custom (snapshots container/VM réutilisables)")
+app = typer.Typer(help=tr("Custom templates (reusable container/VM snapshots)"))
 
 
 _LIST_COLUMNS = [
     ("id", "ID"),
-    ("name", "Nom"),
+    ("name", tr("Name")),
     ("template_type", "Type"),
     ("os_family", "OS"),
-    ("region", "Région"),
-    ("status", "Statut"),
-    ("disk_gb", "Disque GB"),
+    ("region", tr("Region")),
+    ("status", tr("Status")),
+    ("disk_gb", tr("Disk GB")),
     ("source_instance_type", "Source"),
 ]
 
 
-@app.command(name="list")
+@app.command(name="list", help=tr("List the custom templates of the organization."))
 def list_templates() -> None:
-    """Liste les templates customs de l'organisation."""
     try:
         items = client.get("/v1/custom-templates")
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
-    render_list(items, title="Templates custom", columns=_LIST_COLUMNS)
+    render_list(items, title=tr("Custom templates"), columns=_LIST_COLUMNS)
 
 
-@app.command()
-def get(template_id: str = typer.Argument(..., help="UUID du template")) -> None:
-    """Affiche un template custom."""
+@app.command(help=tr("Show a custom template."))
+def get(template_id: str = typer.Argument(..., help=tr("Template UUID"))) -> None:
     try:
         tpl = client.get(f"/v1/custom-templates/{template_id}")
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
     render_one(tpl, title=f"Template {tpl.get('name', '')}")
 
 
-@app.command(name="create-from-container")
+@app.command(name="create-from-container", help=tr(
+    "Create a template from a container snapshot.\n\n"
+    "No need to stop it: the platform stops it while cloning, then restarts it. "
+    "Creation is asynchronous: check the state with `cetic template get <id>`."))
 def create_from_container(
-    container_id: str = typer.Argument(..., help="UUID du container source"),
-    name: str = typer.Option(..., "--name", "-n", help="Nom du template"),
+    container_id: str = typer.Argument(..., help=tr("Source container UUID")),
+    name: str = typer.Option(..., "--name", "-n", help=tr("Template name")),
     description: str | None = typer.Option(None, "--description", "-d"),
 ) -> None:
-    """Crée un template à partir d'un snapshot container.
-
-    Inutile de l'arrêter : la plateforme l'arrête le temps du clonage puis le
-    redémarre. La création est asynchrone — vérifier l'état avec
-    `cetic template get <id>`.
-    """
     body: dict = {"name": name}
     if description:
         body["description"] = description
@@ -75,75 +71,70 @@ def create_from_container(
             f"/v1/custom-templates/from-container/{container_id}", json=body,
         )
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
     rprint(
-        f"[green]Template en création[/green] : {tpl['name']} "
+        f"[green]{tr('Template being created')}[/green]: {tpl['name']} "
         f"(id={tpl['id']}, status={tpl['status']})",
     )
 
 
-@app.command(name="create-from-vm")
+@app.command(name="create-from-vm", help=tr(
+    "Create a template from a VM snapshot.\n\n"
+    "No need to stop it: the platform stops it while cloning, then restarts it. "
+    "Creation is asynchronous: check the state with `cetic template get <id>`."))
 def create_from_vm(
-    vm_id: str = typer.Argument(..., help="UUID de la VM source"),
-    name: str = typer.Option(..., "--name", "-n", help="Nom du template"),
+    vm_id: str = typer.Argument(..., help=tr("Source VM UUID")),
+    name: str = typer.Option(..., "--name", "-n", help=tr("Template name")),
     description: str | None = typer.Option(None, "--description", "-d"),
 ) -> None:
-    """Crée un template à partir d'un snapshot VM.
-
-    Inutile de l'arrêter : la plateforme l'arrête le temps du clonage puis la
-    redémarre. La création est asynchrone — vérifier l'état avec
-    `cetic template get <id>`.
-    """
     body: dict = {"name": name}
     if description:
         body["description"] = description
     try:
         tpl = client.post(f"/v1/custom-templates/from-vm/{vm_id}", json=body)
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
     rprint(
-        f"[green]Template en création[/green] : {tpl['name']} "
+        f"[green]{tr('Template being created')}[/green]: {tpl['name']} "
         f"(id={tpl['id']}, status={tpl['status']})",
     )
 
 
-@app.command()
+@app.command(help=tr("Update the name or the description of a template."))
 def update(
     template_id: str = typer.Argument(...),
     name: str | None = typer.Option(None, "--name", "-n"),
     description: str | None = typer.Option(None, "--description", "-d"),
 ) -> None:
-    """Met à jour le nom ou la description d'un template."""
     body: dict = {}
     if name:
         body["name"] = name
     if description is not None:
         body["description"] = description
     if not body:
-        rprint("[yellow]Rien à mettre à jour (utiliser --name ou --description).[/yellow]")
+        rprint("[yellow]" + tr("Nothing to update (use --name or --description).") + "[/yellow]")
         return
     try:
         tpl = client.patch(f"/v1/custom-templates/{template_id}", json=body)
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
-    rprint(f"[green]Template mis à jour[/green] : {tpl['name']}")
+    rprint(f"[green]{tr('Template updated')}[/green]: {tpl['name']}")
 
 
-@app.command()
+@app.command(help=tr("Delete a custom template."))
 def delete(
     template_id: str = typer.Argument(...),
-    yes: bool = typer.Option(False, "--yes", "-y", help="Skip la confirmation"),
+    yes: bool = typer.Option(False, "--yes", "-y", help=tr("Skip the confirmation")),
 ) -> None:
-    """Supprime un template custom."""
     if not yes:
-        if not Confirm.ask(f"Supprimer le template {template_id} ?", default=False):
+        if not Confirm.ask(tr("Delete template {id}?").format(id=template_id), default=False):
             raise typer.Exit(0)
     try:
         client.delete(f"/v1/custom-templates/{template_id}")
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
-    rprint(f"[green]Template supprimé[/green]")
+    rprint("[green]" + tr("Template deleted") + "[/green]")

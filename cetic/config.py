@@ -11,7 +11,7 @@ Variables d'environnement (prioritaires sur le fichier) :
   CCP_API_KEY    — clé API CETIC Cloud
   CCP_REGION     — région enregistrée, pas encore lue par les commandes
   CCP_OUTPUT     — format de sortie (table | json | yaml)
-  CCP_LANG       — sans effet (CLI en français)
+  CCP_LANG       — langue de la CLI : en (défaut) ou fr
   CCP_API_URL    — surcharge URL API (dev uniquement)
 """
 
@@ -23,6 +23,8 @@ from pathlib import Path
 from typing import Any
 
 import platformdirs
+
+from cetic.i18n import tr
 
 try:
     import tomllib
@@ -111,10 +113,10 @@ def set_value(key: str, value: str) -> None:
     contenu = _nouveau_contenu(key, value)
     if contenu is None:
         # SystemExit : message sur stderr et code 1, sans trace Python.
-        raise SystemExit(
-            f"Erreur : {config_file()} ne peut pas être réécrit sans perdre des "
-            f"valeurs (clé `{key}` sur plusieurs lignes ou entre guillemets ?). "
-            "Rien n'a été modifié : corrigez le fichier à la main.")
+        raise SystemExit(tr(
+            "Error: {path} cannot be rewritten without losing values (key `{key}` "
+            "spread over several lines or quoted?). Nothing was changed: fix the "
+            "file by hand.").format(path=config_file(), key=key))
     dossier = config_dir()
     dossier.mkdir(mode=0o700, parents=True, exist_ok=True)
     _restreindre(dossier, 0o700)
@@ -212,7 +214,7 @@ def get_output() -> str:
 
 
 def get_lang() -> str:
-    return get("lang") or "fr"
+    return get("lang") or "en"
 
 
 def view_all() -> dict[str, str | None]:

@@ -5,32 +5,31 @@ from rich import print as rprint
 
 from cetic import client
 from cetic.commands._render import render_one, render_list
+from cetic.i18n import tr
 
-app = typer.Typer(help="Quotas et demandes d'augmentation de quota")
+app = typer.Typer(help=tr("Quotas and quota increase requests"))
 
 
-@app.command()
+@app.command(help=tr("Show the quotas and the current usage."))
 def show() -> None:
-    """Affiche les quotas et l'usage courant."""
     try:
         q = client.get("/v1/quotas")
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
     render_one(q, title="Quotas")
 
 
-@app.command(name="requests")
+@app.command(name="requests", help=tr("List my quota increase requests."))
 def list_requests(
     status: str | None = typer.Option(None, "--status", "-s",
                                       help="pending | approved | rejected"),
 ) -> None:
-    """Liste mes demandes d'augmentation de quota."""
     try:
         items = client.get("/v1/quotas/requests",
                            params={"status": status} if status else None)
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
     if status:
         # L'API ignore `?status=` : filtre côté CLI,
@@ -38,23 +37,23 @@ def list_requests(
         items = [r for r in items if (r.get("status") or "").lower() == status.lower()]
     rows = [
         {"id": r["id"], "field": r["field"], "requested": r["requested_value"],
-         "current": r.get("current_value", "—"), "status": r["status"],
+         "current": r.get("current_value", "-"), "status": r["status"],
          "created": r.get("created_at", "")[:10]}
         for r in items
     ]
-    render_list(rows, title=f"Demandes quota ({len(rows)})",
-                columns=[("id", "ID"), ("field", "Champ"), ("requested", "Demandé"),
-                         ("current", "Actuel"), ("status", "Statut"), ("created", "Créé le")])
+    render_list(rows, title=tr("Quota requests ({count})").format(count=len(rows)),
+                columns=[("id", "ID"), ("field", tr("Field")), ("requested", tr("Requested")),
+                         ("current", tr("Current")), ("status", tr("Status")),
+                         ("created", tr("Created on"))])
 
 
-@app.command(name="request")
+@app.command(name="request", help=tr("Submit a quota increase request."))
 def create_request(
     field: str = typer.Option(..., "--field", "-f",
                               help="max_containers | max_cores | max_memory_mb | ..."),
-    value: int = typer.Option(..., "--value", "-v", help="Valeur souhaitée"),
-    reason: str = typer.Option(..., "--reason", "-r", help="Justification de la demande"),
+    value: int = typer.Option(..., "--value", "-v", help=tr("Requested value")),
+    reason: str = typer.Option(..., "--reason", "-r", help=tr("Reason for the request")),
 ) -> None:
-    """Soumet une demande d'augmentation de quota."""
     try:
         r = client.post("/v1/quotas/requests", json={
             "field": field,
@@ -62,6 +61,7 @@ def create_request(
             "reason": reason,
         })
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
-    rprint(f"[green]✓[/green] Demande créée : [bold]{r['id']}[/bold] (statut : {r.get('status', '—')})")
+    rprint("[green]✓[/green] " + tr("Request created: [bold]{id}[/bold] (status: {status})").format(
+        id=r["id"], status=r.get("status", "-")))
