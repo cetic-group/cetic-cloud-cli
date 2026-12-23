@@ -85,6 +85,8 @@ MESSAGES: dict[str, str] = {
         "Poids",
     "Enabled":
         "Activé",
+    "Disabled":
+        "Désactivé",
     "Priority":
         "Priorité",
     "Plan of the gateway; also adjusts the cache template.":
@@ -554,14 +556,16 @@ MESSAGES: dict[str, str] = {
         "\n"
         "Examples:\n"
         "  cetic appgw tg create web-edge --name api-pool\n"
-        "  cetic appgw tg create web-edge --name web-pool --algorithm leastconn"
+        "  cetic appgw tg create web-edge --name web-pool --algorithm leastconn\n"
+        "  cetic appgw tg create web-edge --name unmanaged --no-hc-enabled"
     ):
         (
         "Crée un target group (pool de backends + health check).\n"
         "\n"
         "Exemples :\n"
         "  cetic appgw tg create web-edge --name api-pool\n"
-        "  cetic appgw tg create web-edge --name web-pool --algorithm leastconn"
+        "  cetic appgw tg create web-edge --name web-pool --algorithm leastconn\n"
+        "  cetic appgw tg create web-edge --name unmanaged --no-hc-enabled"
     ),
     "List the target groups of a gateway.":
         "Liste les target groups d'une gateway.",
@@ -577,7 +581,12 @@ MESSAGES: dict[str, str] = {
         "\n"
         "  # Fine-tune the health check\n"
         "  cetic appgw tg update web-edge --tg-id <tg-uuid> \\\n"
-        "    --hc-path /health --hc-interval-sec 10 --hc-healthy-threshold 3"
+        "    --hc-path /health --hc-interval-sec 10 --hc-healthy-threshold 3\n"
+        "\n"
+        "  # Disable the health check (the members become unmonitored)\n"
+        "  cetic appgw tg update web-edge --tg-id <tg-uuid> --no-hc-enabled\n"
+        "\n"
+        "A bucket target group never has a health check: --hc-enabled is refused there."
     ):
         (
         "Met à jour un target group (PATCH partiel, seuls les champs fournis sont modifiés).\n"
@@ -589,7 +598,12 @@ MESSAGES: dict[str, str] = {
         "\n"
         "  # Affiner le health check\n"
         "  cetic appgw tg update web-edge --tg-id <tg-uuid> \\\n"
-        "    --hc-path /health --hc-interval-sec 10 --hc-healthy-threshold 3"
+        "    --hc-path /health --hc-interval-sec 10 --hc-healthy-threshold 3\n"
+        "\n"
+        "  # Désactiver le health check (les membres deviennent non surveillés)\n"
+        "  cetic appgw tg update web-edge --tg-id <tg-uuid> --no-hc-enabled\n"
+        "\n"
+        "Un target group bucket n’a jamais de health check : --hc-enabled y est refusé."
     ),
     (
         "Add a member (container, VM, scale set or raw IP) to a target group.\n"
@@ -773,4 +787,16 @@ MESSAGES: dict[str, str] = {
     ),
     "Change the HTTP policy of a domain without recreating its certificate.":
         "Modifie la politique HTTP d’un domaine sans recréer son certificat.",
+    "Enable or disable the health check (enabled by default)":
+        "Activer ou désactiver le health check (activé par défaut)",
+    "Enable or disable the health check (never on a bucket target group)":
+        "Activer ou désactiver le health check (jamais sur un target group bucket)",
+    "The target group was created, but the API did not confirm the requested health check state. Check the group {id} before going on.":
+        "Le target group a été créé, mais l’API n’a pas confirmé l’état du health check demandé. Vérifiez le groupe {id} avant de poursuivre.",
+    "The API did not confirm the requested health check state. Check the target group {id} before going on.":
+        "L’API n’a pas confirmé l’état du health check demandé. Vérifiez le target group {id} avant de poursuivre.",
+    "Error: a bucket target group has no health check, --hc-enabled is refused.":
+        "Erreur : un target group bucket n’a pas de health check, --hc-enabled est refusé.",
+    "Error: no target group {id} on this gateway. Give its full UUID.":
+        "Erreur : aucun target group {id} sur cette gateway. Fournissez son UUID complet.",
 }

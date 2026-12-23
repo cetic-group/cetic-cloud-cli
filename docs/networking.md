@@ -50,6 +50,12 @@ allow/deny, WAF, CORS, basic auth), all in a single product.
    cetic appgw tg member list web-edge --tg-id <tg-uuid>
    ```
 
+   The health check is enabled by default. For a group without a probe, add
+   `--no-hc-enabled` to `tg create`, or run
+   `tg update web-edge --tg-id <tg-uuid> --no-hc-enabled`. The CLI checks that
+   the API confirms the choice, and `tg list` shows the unmonitored groups. A
+   bucket target group never has a health check: `--hc-enabled` is refused there.
+
 4. **Create a route** (host implied by the listener + path + policies):
 
    ```bash

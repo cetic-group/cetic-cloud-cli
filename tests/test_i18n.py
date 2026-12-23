@@ -149,6 +149,23 @@ def test_every_catalog_module_is_merged() -> None:
     assert on_disk == {m.__name__.rsplit(".", 1)[1] for m in MODULES}
 
 
+def test_catalog_has_no_duplicate_key() -> None:
+    """Une clé répétée dans un même dict littéral écrase la première sans bruit."""
+    dupes = []
+    for path in sorted(CATALOG_DIR.glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Dict):
+                continue
+            seen: set[str] = set()
+            for key in node.keys:
+                if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                    if key.value in seen:
+                        dupes.append(f"{path.name}:{key.lineno}: {key.value!r}")
+                    seen.add(key.value)
+    assert not dupes, "duplicate catalog keys:\n" + "\n".join(dupes)
+
+
 def test_french_catalog_is_complete_and_clean() -> None:
     used = _used_messages()
     entries = _catalog_entries()
