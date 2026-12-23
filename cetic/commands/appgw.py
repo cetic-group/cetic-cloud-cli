@@ -742,8 +742,8 @@ _DOMAIN_CACHE_STATES = {
         "Read or change the HTTP cache of a domain.\n"
         "\n"
         "The cache must first be enabled on the gateway. A historical domain\n"
-        "without a choice keeps an unset state, distinct from disabled. A mTLS\n"
-        "domain is never cached: --enable is refused there.\n"
+        "without a choice keeps an unset state, distinct from disabled. On a mTLS\n"
+        "domain, --enable is stored but no cache is served while mTLS is active.\n"
         "\n"
         "Examples:\n"
         "  cetic appgw listener cache web-edge --listener-id <listener-uuid>\n"
@@ -765,15 +765,6 @@ def listener_cache(
             "Deploy the compatible version before changing it."
         ) + "[/red]")
         raise typer.Exit(1)
-    # L'API enregistre le choix mais ne sert jamais de cache sur un domaine
-    # mTLS (#2481) : refuser l'activation plutôt que d'annoncer un cache absent.
-    if enabled is True and listener.get("mtls"):
-        rprint("[red]" + tr(
-            "Error: a mTLS domain is never cached. Remove mTLS from the domain "
-            "before enabling its cache."
-        ) + "[/red]")
-        raise typer.Exit(1)
-
     if enabled is not None:
         try:
             listener = client.patch(
@@ -788,6 +779,12 @@ def listener_cache(
                 "Read the domain again before going on."
             ) + "[/red]")
             raise typer.Exit(1)
+        # L'API enregistre le choix mais ne sert jamais de cache sur un domaine
+        # mTLS (#2481). Préparer le cache avant de retirer le mTLS reste légitime.
+        if enabled is True and listener.get("mtls"):
+            rprint("[yellow]" + tr(
+                "Stored, but no cache is served while mTLS is active on this domain."
+            ) + "[/yellow]")
 
     supported = "cache_enabled" in listener
     state = listener.get("cache_enabled")

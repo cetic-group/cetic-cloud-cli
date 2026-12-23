@@ -1551,8 +1551,8 @@ def test_listener_cache_rejects_unconfirmed_response(runner, mock_api):
     assert "did not confirm" in result.stdout
 
 
-def test_listener_cache_enable_refused_on_mtls_domain(runner, mock_api):
-    """L'API ne sert jamais de cache sur un domaine mTLS (#2481) : rien n'est envoyé."""
+def test_listener_cache_enable_on_mtls_domain_is_stored_with_warning(runner, mock_api):
+    """L'API enregistre le choix sans servir de cache tant que le mTLS est actif (#2481)."""
     mock_api.get(f"/v1/app-gateways/{GW_ID}/listeners").mock(
         return_value=httpx.Response(200, json=[{
             "id": LISTENER_ID, "cache_enabled": False,
@@ -1560,15 +1560,20 @@ def test_listener_cache_enable_refused_on_mtls_domain(runner, mock_api):
         }])
     )
     patch = mock_api.patch(f"/v1/app-gateways/{GW_ID}/listeners/{LISTENER_ID}/cache").mock(
-        return_value=httpx.Response(200, json={"id": LISTENER_ID, "cache_enabled": True})
+        return_value=httpx.Response(200, json={
+            "id": LISTENER_ID, "cache_enabled": True,
+            "mtls": {"mode": "required", "forward_client_cert": False, "ca_fingerprint": "ab"},
+        })
     )
     result = runner.invoke(
         app, ["appgw", "listener", "cache", GW_ID,
               "--listener-id", LISTENER_ID, "--enable"]
     )
-    assert result.exit_code == 1
-    assert "mTLS" in result.stdout
-    assert not patch.called
+    assert result.exit_code == 0, result.stdout
+    assert patch.called
+    assert json.loads(patch.calls[0].request.content) == {"cache_enabled": True}
+    assert "no cache is served while mTLS is active" in result.stdout
+    assert "Disabled (mTLS domain)" in result.stdout
 
 
 def test_listener_cache_mtls_domain_reads_disabled(runner, mock_api, monkeypatch):
