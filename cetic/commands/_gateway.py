@@ -89,6 +89,26 @@ def target_label(item: dict[str, Any]) -> str:
     return "-"
 
 
+def legacy_cert_expiry_label(not_after: str | None, *, now: datetime | None = None) -> str:
+    """Valeur json/yaml de `cert_expiry_label` : celle d'avant la traduction
+    (cetic-cloud-platform#2540), sans tiret cadratin."""
+    if not not_after:
+        return "-"
+    try:
+        exp = datetime.fromisoformat(not_after)
+    except ValueError:
+        return not_after
+    if exp.tzinfo is None:
+        exp = exp.replace(tzinfo=UTC)
+    days = (exp - (now or datetime.now(UTC))).days
+    date = exp.date().isoformat()
+    if days < 0:
+        return f"[red]{date} (expiré)[/red]"  # i18n: keep
+    if days < CERT_WARN_DAYS:
+        return f"[yellow]{date} (⚠ {days} j)[/yellow]"  # i18n: keep
+    return date
+
+
 def cert_expiry_label(not_after: str | None, *, now: datetime | None = None) -> str:
     """Date d'expiration du certificat client, avec alerte sous 30 jours."""
     if not not_after:

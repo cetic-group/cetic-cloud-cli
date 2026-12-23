@@ -49,8 +49,11 @@ def language() -> str:
 @functools.cache
 def _catalog(lang: str) -> dict[str, str]:
     if lang == "fr":
-        from cetic.locale.fr import MESSAGES
-
+        try:
+            from cetic.locale.fr import MESSAGES
+        except Exception:
+            # Catalogue absent ou cassé (paquet incomplet) : l'anglais, sans planter.
+            return {}
         return MESSAGES
     return {}
 

@@ -103,8 +103,9 @@ cetic config set lang en
 ```
 
 `CCP_LANG` wins over the value stored in the config file. The `--output json`
-and `--output yaml` outputs are never translated (same keys in every language),
-and error messages returned by the API are shown as they are.
+and `--output yaml` outputs are never translated: the keys are the same and the
+values do not depend on the language. Since this version, a missing value is
+`-` in every output. Error messages returned by the API are shown as they are.
 
 ## Documentation
 

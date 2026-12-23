@@ -134,3 +134,115 @@ def test_table_is_translated(runner, mock_api, monkeypatch: pytest.MonkeyPatch) 
     finally:
         monkeypatch.setenv("CCP_LANG", "en")
         i18n.reset()
+
+
+def test_k8s_pool_list_json(lang, runner, mock_api) -> None:
+    """`k8s pool list` : version héritée et disque gardent leur valeur d'avant."""
+    from cetic.commands import k8s
+
+    base = "/v1/k8s/clusters/c1"
+    mock_api.get(f"{base}/node-pools").mock(return_value=httpx.Response(200, json=[
+        {"id": "p1", "name": "a", "plan": "s", "replicas": 1, "status": "running",
+         "k8s_version": None, "disk_gb": 40},
+        {"id": "p2", "name": "b", "plan": "s", "replicas": 1, "status": "running",
+         "k8s_version": "v1.31.2"}]))
+    mock_api.get(base).mock(return_value=httpx.Response(200, json={"k8s_version": "v1.31.0"}))
+    p1, p2 = _json(runner, k8s.app, ["pool", "list", "c1"])
+    assert (p1["version"], p1["disk"]) == ("(héritée: v1.31.0)", "40 Go")
+    assert (p2["version"], p2["disk"]) == ("v1.31.2", "(plan)")
+
+
+GW = "11111111-1111-4111-8111-111111111111"
+ZONE = "22222222-2222-4222-8222-222222222222"
+
+
+def test_appgw_route_list_json(lang, runner, mock_api) -> None:
+    """`appgw route list` : chemin par défaut et strip_prefix figés."""
+    from cetic.commands import appgw
+
+    mock_api.get(f"/v1/app-gateways/{GW}/routes").mock(return_value=httpx.Response(200, json=[
+        {"id": "r1", "priority": 1, "path_match": None, "strip_prefix": True},
+        {"id": "r2", "priority": 2, "path_match": "/api", "strip_prefix": False}]))
+    r1, r2 = _json(runner, appgw.app, ["route", "list", GW])
+    assert (r1["path"], r1["strip_prefix"]) == ("(tous)", "oui")
+    assert (r2["path"], r2["strip_prefix"]) == ("/api", "non")
+
+
+def test_appgw_listener_list_json(lang, runner, mock_api) -> None:
+    """`appgw listener list` : expiration figée (« expiré »), absente = « - »."""
+    from cetic.commands import appgw
+
+    mock_api.get(f"/v1/app-gateways/{GW}/listeners").mock(return_value=httpx.Response(
+        200, json=[{"id": "l1", "hostname": "a.example.com",
+                    "tls_cert_not_after": "2020-01-01T00:00:00+00:00"},
+                   {"id": "l2", "hostname": "b.example.com"}]))
+    l1, l2 = _json(runner, appgw.app, ["listener", "list", GW])
+    assert l1["expires"] == "[red]2020-01-01 (expiré)[/red]"
+    assert l2["expires"] == MISSING
+
+
+def test_ip_types_json(lang, runner, mock_api) -> None:
+    from cetic.commands import ip
+
+    mock_api.get("/v1/public-ips/pools").mock(return_value=httpx.Response(200, json=[
+        {"type": "edge", "available_ips": 3}, {"type": "firewall", "available_ips": 1}]))
+    edge, fw = _json(runner, ip.app, ["types", "--region", "RNN"])
+    assert (edge["label"], edge["default"]) == ("Routée par edge", "oui")
+    assert (fw["label"], fw["default"]) == ("Via firewall", "")
+
+
+def test_ip_list_json(lang, runner, mock_api) -> None:
+    from cetic.commands import ip
+
+    mock_api.get("/v1/public-ips").mock(return_value=httpx.Response(200, json=[
+        {"id": "i1", "region": "RNN", "status": "attached", "egress_vpc_id": "v1",
+         "egress_vpc_name": "prod"},
+        {"id": "i2", "region": "RNN", "status": "free"}]))
+    i1, i2 = _json(runner, ip.app, ["list"])
+    assert i1["attached_to"] == "Sortie VPC prod"
+    assert i2["attached_to"] == MISSING
+
+
+def test_registry_list_json(lang, runner, mock_api) -> None:
+    from cetic.commands import registry
+
+    mock_api.get("/v1/registries").mock(return_value=httpx.Response(200, json=[
+        {"id": "g1", "name": "a", "expose_public": True, "expose_private": True,
+         "storage_used_gb": 2},
+        {"id": "g2", "name": "b", "expose_private": True}]))
+    g1, g2 = _json(runner, registry.app, ["list"])
+    assert (g1["expose"], g1["storage"]) == ("Internet+Privé", "2 Go")
+    assert (g2["expose"], g2["storage"]) == ("Privé", MISSING)
+
+
+def test_support_plan_list_json(lang, runner, mock_api) -> None:
+    from cetic.commands import support
+
+    mock_api.get("/v1/support/plans").mock(return_value=httpx.Response(200, json=[
+        {"key": "pro", "display_name": "Pro", "price_eur_month_cents": 9900,
+         "sla_first_response_hours": 4, "max_priority": "high"}]))
+    (plan,) = _json(runner, support.app, ["plan", "list"])
+    assert plan["price"] == "99.00 €/mois"
+
+
+def test_dns_record_list_json_is_the_api_payload(lang, runner, mock_api) -> None:
+    """`dns record list` : en json, la charge de l'API telle quelle, sans
+    libellé « managed » calculé (ni traduit ni figé)."""
+    from cetic.commands import dns
+
+    mock_api.get(f"/v1/dns/zones/{ZONE}").mock(return_value=httpx.Response(
+        200, json={"id": ZONE, "name": "corp.internal"}))
+    payload = [{"id": "s1", "name": "@", "record_type": "NS", "ttl": 3600,
+                "records": ["ns1."], "is_system_managed": True}]
+    mock_api.get(f"/v1/dns/zones/{ZONE}/records").mock(
+        return_value=httpx.Response(200, json=payload))
+    assert _json(runner, dns.app, ["record", "list", ZONE]) == payload
+
+
+def test_email_account_list_json_is_the_api_payload(lang, runner, mock_api) -> None:
+    """`email account list` : même règle que `dns record list`."""
+    from cetic.commands import email
+
+    payload = [{"id": "a1", "address": "postmaster@example.com", "is_system_managed": True}]
+    mock_api.get(email.ACCOUNTS_PATH).mock(return_value=httpx.Response(200, json=payload))
+    assert _json(runner, email.app, ["account", "list"]) == payload

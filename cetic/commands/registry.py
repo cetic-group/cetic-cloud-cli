@@ -31,7 +31,7 @@ from cetic._secrets import (
     save_admin_password,
 )
 from cetic.commands._registry_cleanup import cleanup_app
-from cetic.commands._render import render_list, render_one
+from cetic.commands._render import render_list, render_one, shown
 from cetic._auth_hint import NON_AUTHENTIFIE
 from cetic.i18n import tr
 
@@ -287,11 +287,11 @@ def _format_expose(reg: dict[str, Any]) -> str:
     pub = bool(reg.get("expose_public"))
     priv = bool(reg.get("expose_private"))
     if pub and priv:
-        return tr("Internet+Private")
+        return shown(tr("Internet+Private"), "Internet+Privé")  # i18n: keep
     if pub:
         return "Internet"
     if priv:
-        return tr("Private")
+        return shown(tr("Private"), "Privé")  # i18n: keep
     return "-"
 
 
@@ -314,7 +314,7 @@ def list_registries(
             "status": r.get("status", "-"),
             "url": r.get("url") or "-",
             "storage": (
-                tr("{size} GB").format(size=r["storage_used_gb"])
+                shown(tr("{size} GB"), "{size} Go").format(size=r["storage_used_gb"])
                 if r.get("storage_used_gb") is not None else "-"
             ),
             "last_push": (r.get("last_push_at") or "-")[:10],

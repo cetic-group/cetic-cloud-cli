@@ -4,7 +4,7 @@ import typer
 from rich import print as rprint
 
 from cetic import client
-from cetic.commands._render import render_list, render_one, filter_region
+from cetic.commands._render import render_list, render_one, shown, filter_region
 from cetic.i18n import tr
 
 app = typer.Typer(help=tr("CETIC Cloud public IPs"))
@@ -18,6 +18,12 @@ VALID_TYPES = ("edge", "firewall", "nat")
 TYPE_LABELS = {
     "edge": tr("Routed by edge"),
     "firewall": tr("Through firewall"),
+    "nat": "NAT 1:1",
+}
+# Valeurs json/yaml d'avant la traduction (cetic-cloud-platform#2540).
+_LEGACY_TYPE_LABELS = {
+    "edge": "Routée par edge",  # i18n: keep
+    "firewall": "Via firewall",
     "nat": "NAT 1:1",
 }
 
@@ -38,7 +44,8 @@ def _attachee_a(p: dict) -> str:
     """Ressource qui tient l'IP. La sortie internet d'un VPC (#1734) n'est
     attachée à aucune instance : elle est nommée par son VPC."""
     if p.get("egress_vpc_id"):
-        return tr("VPC egress {vpc}").format(vpc=p.get("egress_vpc_name") or p["egress_vpc_id"])
+        vpc = p.get("egress_vpc_name") or p["egress_vpc_id"]
+        return shown(tr("VPC egress {vpc}").format(vpc=vpc), f"Sortie VPC {vpc}")
     return (p.get("container_id") or p.get("vm_instance_id")
             or p.get("load_balancer_id") or "-")
 
@@ -83,8 +90,9 @@ def types(region: str = typer.Option(..., "--region", "-r")) -> None:
         t = p.get("type") or "-"
         available[t] = available.get(t, 0) + int(p.get("available_ips") or 0)
     rows = [
-        {"type": t, "label": TYPE_LABELS.get(t, t), "available": n,
-         "default": tr("yes") if i == 0 else ""}
+        {"type": t, "label": shown(TYPE_LABELS.get(t, t), _LEGACY_TYPE_LABELS.get(t, t)),
+         "available": n,
+         "default": shown(tr("yes"), "oui") if i == 0 else ""}
         for i, (t, n) in enumerate(available.items())
     ]
     render_list(rows, title=tr("Public IP types: {region} ({count})").format(

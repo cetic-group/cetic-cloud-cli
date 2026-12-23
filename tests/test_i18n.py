@@ -292,6 +292,33 @@ def test_runtime_message_follows_language(monkeypatch: pytest.MonkeyPatch, runne
     assert "Key 'region' is not set." in res.output
 
 
+def test_broken_catalog_falls_back_to_english(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Catalogue français introuvable ou cassé : l'anglais, sans planter."""
+    import builtins
+
+    from cetic import i18n
+
+    real_import = builtins.__import__
+
+    def broken(name, *args, **kwargs):
+        if name.startswith("cetic.locale"):
+            raise ImportError(name)
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setenv("CCP_LANG", "fr")
+    monkeypatch.setattr(builtins, "__import__", broken)
+    i18n.reset()
+    i18n._catalog.cache_clear()
+    try:
+        assert i18n.tr("Key") == "Key"
+    finally:
+        monkeypatch.setattr(builtins, "__import__", real_import)
+        monkeypatch.setenv("CCP_LANG", "en")
+        i18n.reset()
+        i18n._catalog.cache_clear()
+    assert i18n._catalog("fr")["Key"] == "Clé"
+
+
 @pytest.mark.parametrize("value,expected", [
     ("fr", "fr"), ("FR", "fr"), ("fr_FR.UTF-8", "fr"), ("en", "en"), ("de", "en"), ("", "en"),
 ])

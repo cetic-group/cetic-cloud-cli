@@ -33,6 +33,7 @@ from cetic.commands._catalog import render_compute_plans
 from cetic.commands._gateway import (
     render_acme_providers,
     cert_expiry_label,
+    legacy_cert_expiry_label,
     network_label,
     read_cert_pair,
     read_error_page,
@@ -40,7 +41,7 @@ from cetic.commands._gateway import (
     target_label,
     validate_created_replica_count,
 )
-from cetic.commands._render import render_list, render_one, filter_region
+from cetic.commands._render import render_list, render_one, shown, filter_region
 from cetic._auth_hint import NON_AUTHENTIFIE
 from cetic.i18n import tr
 
@@ -641,7 +642,8 @@ def listener_list(
             "acme_challenge": item.get("acme_challenge") or "-",
             "acme_status": item.get("acme_status", "-"),
             "last_renewal": (item.get("acme_last_renewal_at") or "-")[:10],
-            "expires": cert_expiry_label(item.get("tls_cert_not_after")),
+            "expires": shown(cert_expiry_label(item.get("tls_cert_not_after")),
+                             legacy_cert_expiry_label(item.get("tls_cert_not_after"))),
         }
         for item in items
     ]
@@ -1289,8 +1291,9 @@ def route_list(
             "id": r["id"],
             "priority": str(r.get("priority", "-")),
             "listener": (r.get("listener_id") or "-"),
-            "path": r.get("path_match") or tr("(all)"),
-            "strip_prefix": tr("yes") if r.get("strip_prefix") else tr("no"),
+            "path": r.get("path_match") or shown(tr("(all)"), "(tous)"),  # i18n: keep
+            "strip_prefix": (shown(tr("yes"), "oui") if r.get("strip_prefix")  # i18n: keep
+                             else shown(tr("no"), "non")),  # i18n: keep
             "target_group": (r.get("target_group_id") or "-"),
             "rate_limit": str(r.get("rate_limit_per_sec") or "-"),
             "waf": r.get("waf_preset", "off"),

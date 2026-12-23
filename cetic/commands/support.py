@@ -4,7 +4,7 @@ import typer
 from rich import print as rprint
 
 from cetic import client
-from cetic.commands._render import render_list, render_one
+from cetic.commands._render import render_list, render_one, shown
 from cetic.i18n import tr
 
 app = typer.Typer(help=tr("CETIC Cloud support tickets"))
@@ -140,7 +140,7 @@ def list_plans() -> None:
         {
             "key": p["key"],
             "name": p["display_name"],
-            "price": _format_eur(p["price_eur_month_cents"]) + tr("/month"),
+            "price": _format_eur(p["price_eur_month_cents"]) + shown(tr("/month"), "/mois"),
             "1st_reply": f"{p['sla_first_response_hours']}h",
             "resolution": (
                 f"{p['sla_resolution_hours']}h"

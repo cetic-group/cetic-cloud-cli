@@ -12,7 +12,7 @@ from rich import print as rprint
 
 from cetic import client, config
 from cetic.commands._catalog import render_compute_plans
-from cetic.commands._render import filter_region, render_list, render_one
+from cetic.commands._render import filter_region, render_list, render_one, shown
 from cetic.i18n import tr
 
 
@@ -213,6 +213,15 @@ def _fmt_pool_version(pool_version: str | None, cp_version: str | None = None) -
     if cp_version:
         return tr("(inherited: {version})").format(version=cp_version)
     return tr("(inherited)")
+
+
+def _legacy_pool_version(pool_version: str | None, cp_version: str | None = None) -> str:
+    """Valeur json/yaml figée de `_fmt_pool_version` (avant la traduction)."""
+    if pool_version:
+        return pool_version
+    if cp_version:
+        return f"(héritée: {cp_version})"  # i18n: keep
+    return "(héritée)"  # i18n: keep
 
 # Rich styling par tier — aligné console / docs.
 _TIER_STYLE = {
@@ -2119,8 +2128,12 @@ def list_pools(cluster_id: str = typer.Argument(...)) -> None:
     rows = [
         {"id": p["id"], "name": p["name"], "plan": p["plan"],
          "replicas": p["replicas"],
-         "version": _fmt_pool_version(p.get("k8s_version"), cp_version),
-         "disk": tr("{size} GB").format(size=p["disk_gb"]) if p.get("disk_gb") else "(plan)",
+         # json/yaml : valeurs d'avant la traduction, lues par des scripts (#2540).
+         "version": shown(_fmt_pool_version(p.get("k8s_version"), cp_version),
+                          _legacy_pool_version(p.get("k8s_version"), cp_version)),
+         "disk": (shown(tr("{size} GB").format(size=p["disk_gb"]),
+                        f"{p['disk_gb']} Go")  # i18n: keep
+                  if p.get("disk_gb") else "(plan)"),
          "min": p.get("min_size") or "-",
          "max": p.get("max_size") or "-",
          "status": p["status"]}

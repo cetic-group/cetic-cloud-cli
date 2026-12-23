@@ -21,6 +21,17 @@ def _cell(value: Any) -> str:
     return str(value)
 
 
+def structured() -> bool:
+    """Sortie json/yaml demandée (lue par des scripts, jamais traduite)."""
+    return config.get_output() in ("json", "yaml")
+
+
+def shown(label: str, legacy: Any) -> Any:
+    """`label` (traduit) en table ; `legacy`, la valeur figée d'avant la
+    traduction (cetic-cloud-platform#2540), en json/yaml."""
+    return legacy if structured() else label
+
+
 def _console() -> Console:
     """Console Rich qui ne tronque jamais.
 

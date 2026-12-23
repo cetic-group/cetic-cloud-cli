@@ -161,7 +161,7 @@ def test_types_aggregates_pools_in_platform_order(runner, mock_api, monkeypatch)
     assert result.exit_code == 0, result.output
     rows = json.loads(result.output)
     assert [(r["type"], r["available"], r["default"]) for r in rows] == [
-        ("firewall", 5, "yes"), ("edge", 5, ""),
+        ("firewall", 5, "oui"), ("edge", 5, ""),
     ]
 
 
@@ -189,9 +189,9 @@ def test_list_ip_de_sortie_vpc_sans_type_nommee_par_son_vpc(runner, mock_api, mo
     assert result.exit_code == 0, result.output
     rows = {r["id"]: r for r in json.loads(result.output)}
     assert rows["sortie"]["type"] == "-"
-    assert rows["sortie"]["attached_to"] == "VPC egress prod"
+    assert rows["sortie"]["attached_to"] == "Sortie VPC prod"
     assert rows["client"]["type"] == "edge"
-    assert rows["client"]["attached_to"] != "VPC egress prod"
+    assert rows["client"]["attached_to"] != "Sortie VPC prod"
 
 
 def test_allocate_with_type_refused_before_allocating_on_older_platform(runner, mock_api) -> None:
