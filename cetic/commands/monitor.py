@@ -1,4 +1,4 @@
-"""cetic monitor — CCP Monitor : espaces, clés, ressources connectées, alertes et adresses surveillées.
+"""cetic monitor : CCP Monitor, espaces, clés, ressources connectées, alertes et adresses surveillées.
 
 Une **règle d'alerte** évalue une requête PromQL (signal `metrics`) ou LogQL
 (signal `logs`) d'un espace Monitor et la compare à un seuil. Quand la
@@ -51,36 +51,39 @@ from rich.markup import escape
 from cetic import client, config
 from cetic._auth_hint import NON_AUTHENTIFIE
 from cetic._resolve import looks_like_uuid, resolve_id
+from cetic.i18n import tr
 from cetic.commands._render import render_list, render_one
 
 _err = Console(stderr=True)
 
 WORKSPACES_PATH = "/v1/monitor/workspaces"
 
-app = typer.Typer(help="CCP Monitor — espaces, clés, ressources connectées, alertes et adresses surveillées",
+app = typer.Typer(help=tr("CCP Monitor: workspaces, keys, connected resources, alerts and "
+                          "monitored addresses"),
                   no_args_is_help=True)
 alert_app = typer.Typer(
-    help="Alertes d'un espace Monitor : règles, groupes d'actions, historique",
+    help=tr("Alerts of a Monitor workspace: rules, action groups, history"),
     no_args_is_help=True,
 )
-rule_app = typer.Typer(help="Règles d'alerte (PromQL ou LogQL comparé à un seuil)",
+rule_app = typer.Typer(help=tr("Alert rules (PromQL or LogQL compared with a threshold)"),
                        no_args_is_help=True)
 ag_app = typer.Typer(
-    help="Groupes d'actions : qui notifier (e-mail, webhook signé, Slack, Teams)",
+    help=tr("Action groups: who to notify (email, signed webhook, Slack, Teams)"),
     no_args_is_help=True,
 )
 app.add_typer(alert_app, name="alert")
 alert_app.add_typer(rule_app, name="rule")
 alert_app.add_typer(ag_app, name="action-group")
 probe_app = typer.Typer(
-    help="Adresses surveillées d'un espace Monitor, publiques ou dans un VPC",
+    help=tr("Monitored addresses of a Monitor workspace, public or in a VPC"),
     no_args_is_help=True,
 )
 app.add_typer(probe_app, name="probe")
-workspace_app = typer.Typer(help="Espaces Monitor : où arrivent vos métriques, logs et traces",
+workspace_app = typer.Typer(help=tr("Monitor workspaces: where your metrics, logs and traces "
+                                    "land"),
                             no_args_is_help=True)
 app.add_typer(workspace_app, name="workspace")
-key_app = typer.Typer(help="Clés d'un espace Monitor, pour envoyer ou lire des données",
+key_app = typer.Typer(help=tr("Keys of a Monitor workspace, to send or read data"),
                       no_args_is_help=True)
 app.add_typer(key_app, name="key")
 
@@ -100,20 +103,21 @@ _TEMPLATE_FIELDS = ("signal", "query", "operator", "threshold", "for_seconds", "
 _DURATION_RE = re.compile(r"^\s*(\d+)\s*([smh]?)\s*$", re.IGNORECASE)
 _DURATION_UNITS = {"": 1, "s": 1, "m": 60, "h": 3600}
 
-_WS_OPTION_HELP = "Espace Monitor (UUID ou nom)"
+_WS_OPTION_HELP = tr("Monitor workspace (UUID or name)")
+_YES_HELP = tr("Do not ask for confirmation")
 
 # Messages par code d'erreur structuré de l'API.
 _CODE_MESSAGES = {
-    "monitor_alert_rules_quota": "Plafond atteint : 100 règles d'alerte par espace.",
-    "monitor_action_groups_quota": "Plafond atteint : 20 groupes d'actions par espace.",
-    "monitor_action_group_in_use": (
-        "Ce groupe d'actions est utilisé par au moins une règle : retirez-le des règles "
-        "(`cetic monitor alert rule update … --action-group …` ou `--clear-action-groups`) "
-        "avant de le supprimer."
+    "monitor_alert_rules_quota": tr("Limit reached: 100 alert rules per workspace."),
+    "monitor_action_groups_quota": tr("Limit reached: 20 action groups per workspace."),
+    "monitor_action_group_in_use": tr(
+        "This action group is used by at least one rule: remove it from the rules "
+        "(`cetic monitor alert rule update … --action-group …` or `--clear-action-groups`) "
+        "before deleting it."
     ),
-    "monitor_alerting_unavailable": (
-        "Les alertes ne sont pas encore disponibles dans la région de cet espace "
-        "(pile Monitor de la région pas encore à jour). Réessayez plus tard."
+    "monitor_alerting_unavailable": tr(
+        "Alerts are not available yet in the region of this workspace "
+        "(the Monitor stack of the region is not up to date yet). Try again later."
     ),
 }
 
@@ -129,20 +133,21 @@ def _format_api_error(e: client.APIError) -> str:
     if e.status_code == 401:
         return NON_AUTHENTIFIE
     if e.status_code == 403:
-        return "Accès refusé — droits insuffisants (scope write requis pour modifier)."
+        return tr("Access denied: insufficient rights (write scope required to modify).")
     if e.status_code == 404:
-        return "Introuvable (espace, règle ou groupe d'actions absent de l'organisation)."
+        return tr("Not found (workspace, rule or action group missing from the organization).")
     if e.status_code == 409:
-        return f"Conflit : {e.detail}"
+        return tr("Conflict: {detail}").format(detail=e.detail)
     if e.status_code == 422:
-        return f"Données invalides : {e.detail}"
+        return tr("Invalid data: {detail}").format(detail=e.detail)
     if e.status_code >= 500:
-        return f"Erreur serveur ({e.status_code}). Réessayez plus tard."
-    return e.detail or f"Erreur HTTP {e.status_code}"
+        return tr("Server error ({status}). Try again later.").format(status=e.status_code)
+    return e.detail or tr("HTTP error {status}").format(status=e.status_code)
 
 
 def _bail(e: client.APIError) -> typer.Exit:
-    rprint(f"[red]Erreur : {escape(_format_api_error(e))}[/red]")
+    rprint("[red]" + tr("Error: {message}").format(message=escape(_format_api_error(e)))
+           + "[/red]")
     return typer.Exit(1)
 
 
@@ -176,11 +181,12 @@ def _resolve_in(collection: str, id_or_name: str, what: str) -> str:
         raise _bail(e) from e
     matches = [it for it in items if it.get("name") == id_or_name]
     if not matches:
-        rprint(f"[red]Aucun(e) {what} nommé(e) '{escape(id_or_name)}' dans cet espace.[/red]")
+        rprint("[red]" + tr("No {what} named '{name}' in this workspace.").format(
+            what=what, name=escape(id_or_name)) + "[/red]")
         raise typer.Exit(1)
     if len(matches) > 1:
-        rprint(f"[red]Plusieurs {what}s nommé(e)s '{escape(id_or_name)}'. "
-               "Utilisez l'UUID.[/red]")
+        rprint("[red]" + tr("Several {what} items named '{name}'. Use the UUID.").format(
+            what=what, name=escape(id_or_name)) + "[/red]")
         raise typer.Exit(1)
     return matches[0]["id"]
 
@@ -189,32 +195,35 @@ def _parse_duration(value: str, option: str, lo: int, hi: int) -> int:
     """`300`, `300s`, `5m`, `1h` → secondes, bornées par le contrat."""
     m = _DURATION_RE.match(value)
     if not m:
-        raise _fail(f"{option} invalide : {value!r} (attendu un nombre de secondes, "
-                    "ou 30s, 5m, 1h).")
+        raise _fail(tr("Invalid {option}: {value} (expected a number of seconds, "
+                       "or 30s, 5m, 1h).").format(option=option, value=repr(value)))
     secondes = int(m.group(1)) * _DURATION_UNITS[m.group(2).lower()]
     if not lo <= secondes <= hi:
-        raise _fail(f"{option} hors bornes : {secondes} s (attendu {lo}..{hi} s).")
+        raise _fail(tr("{option} out of range: {seconds} s (expected {lo}..{hi} s).").format(
+            option=option, seconds=secondes, lo=lo, hi=hi))
     return secondes
 
 
 def _parse_operator(value: str) -> str:
     op = _OPERATOR_ALIASES.get(value.strip().lower(), value.strip())
     if op not in OPERATORS:
-        raise _fail(f"--operator invalide : {value!r} (attendu {' '.join(OPERATORS)}, "
-                    "ou gt ge lt le eq ne).")
+        raise _fail(tr("Invalid --operator: {value} (expected {operators}, "
+                       "or gt ge lt le eq ne).").format(value=repr(value),
+                                                         operators=" ".join(OPERATORS)))
     return op
 
 
 def _parse_choice(value: str, option: str, choices: tuple[str, ...]) -> str:
     v = value.strip().lower()
     if v not in choices:
-        raise _fail(f"{option} invalide : {value!r} (attendu {' | '.join(choices)}).")
+        raise _fail(tr("Invalid {option}: {value} (expected {choices}).").format(
+            option=option, value=repr(value), choices=" | ".join(choices)))
     return v
 
 
 def _parse_threshold(value: float) -> float:
     if not math.isfinite(value):
-        raise _fail("--threshold doit être un nombre fini.")
+        raise _fail(tr("--threshold must be a finite number."))
     return value
 
 
@@ -225,16 +234,16 @@ def _parse_labels(specs: list[str]) -> dict[str, str]:
         key, sep, val = spec.partition("=")
         key = key.strip()
         if not sep or not key:
-            raise _fail(f"--label invalide : {spec!r} (attendu cle=valeur).")
+            raise _fail(tr("Invalid --label: {spec} (expected key=value).").format(spec=repr(spec)))
         if key in labels:
-            raise _fail(f"--label {key} donné deux fois.")
+            raise _fail(tr("--label {key} given twice.").format(key=key))
         labels[key] = val
     return labels
 
 
 def _fmt_seconds(value: Any) -> str:
     if not isinstance(value, int):
-        return "—" if value is None else str(value)
+        return "-" if value is None else str(value)
     if value and value % 3600 == 0:
         return f"{value // 3600}h"
     if value and value % 60 == 0:
@@ -254,23 +263,23 @@ def _fetch_templates(ws_path: str) -> list[dict[str, Any]]:
         raise _bail(e) from e
 
 
-@alert_app.command(name="templates")
+@alert_app.command(name="templates",
+                   help=tr("Ready-to-use rule templates (`rule create --from-template ID`)."))
 def list_templates(
     workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
     type_: str | None = typer.Option(
         None, "--type", "-t",
-        help="Seulement les modèles de ce type de ressource (ex. vm, database, bastion, "
-             "load_balancer)"),
+        help=tr("Only the templates of this resource type (e.g. vm, database, bastion, "
+                "load_balancer)")),
 ) -> None:
-    """Modèles de règles prêts à l'emploi (`rule create --from-template ID`)."""
     items = _fetch_templates(_ws_path(workspace))
     if (voulu := _norm_type(type_)) is not None:
         connus = {str(t.get("resource_type")) for t in items}
         if voulu not in connus | set(_TYPE_LABELS):
             # Type inconnu (faute de frappe) : refusé. Un type connu sans
             # modèle rend une liste vide (code 0), pas une erreur.
-            raise _fail(f"--type inconnu : {type_!r} (types des modèles : "
-                        f"{', '.join(sorted(connus))}).")
+            raise _fail(tr("Unknown --type: {value} (template types: {types}).").format(
+                value=repr(type_), types=", ".join(sorted(connus))))
         items = [t for t in items if t.get("resource_type") == voulu]
     if _structured():
         render_list(items, title="", columns=[])
@@ -286,10 +295,10 @@ def list_templates(
         }
         for t in items
     ]
-    render_list(rows, title=f"Modèles d'alerte ({len(rows)})",
-                columns=[("id", "ID"), ("resource_type", "Ressource"), ("signal", "Signal"),
-                         ("condition", "Condition"), ("for", "Durée"),
-                         ("severity", "Sévérité")])
+    render_list(rows, title=tr("Alert templates ({count})").format(count=len(rows)),
+                columns=[("id", "ID"), ("resource_type", tr("Resource")), ("signal", "Signal"),
+                         ("condition", "Condition"), ("for", tr("Duration")),
+                         ("severity", tr("Severity"))])
 
 
 # ---------------------------------------------------------------------------
@@ -305,7 +314,7 @@ def _rule_row(r: dict[str, Any]) -> dict[str, Any]:
         "severity": r.get("severity"),
         "expression": r.get("expression"),
         "for": _fmt_seconds(r.get("for_seconds")),
-        "enabled": "oui" if r.get("enabled", True) else "non",
+        "enabled": tr("yes") if r.get("enabled", True) else tr("no"),
         "sync": r.get("sync_status"),
         "action_groups": len(r.get("action_group_ids") or []),
     }
@@ -316,21 +325,23 @@ def _show_rule(r: dict[str, Any], *, title: str) -> None:
     if _structured():
         return
     if r.get("sync_status") == "error" and r.get("sync_error"):
-        rprint(f"[red]Synchronisation en erreur : {escape(str(r['sync_error']))}[/red]")
+        rprint("[red]" + tr("Synchronization failed: {error}").format(
+            error=escape(str(r["sync_error"]))) + "[/red]")
     elif r.get("sync_status") == "pending":
-        rprint("[dim]Synchronisation en cours (quelques secondes) : relancez "
-               "`cetic monitor alert rule get` pour lire sync_status.[/dim]")
+        rprint("[dim]" + tr("Synchronization in progress (a few seconds): run "
+                            "`cetic monitor alert rule get` again to read sync_status.")
+               + "[/dim]")
 
 
 def _action_group_ids(ws_path: str, refs: list[str]) -> list[str]:
-    return [_resolve_in(f"{ws_path}/action-groups", ref, "groupe d'actions") for ref in refs]
+    return [_resolve_in(f"{ws_path}/action-groups", ref, tr("action group"))
+            for ref in refs]
 
 
-@rule_app.command(name="list")
+@rule_app.command(name="list", help=tr("List the alert rules of the workspace."))
 def list_rules(
     workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
 ) -> None:
-    """Liste les règles d'alerte de l'espace."""
     try:
         items = _items(client.get(f"{_ws_path(workspace)}/alert-rules"))
     except client.APIError as e:
@@ -339,49 +350,52 @@ def list_rules(
         render_list(items, title="", columns=[])
         return
     rows = [_rule_row(r) for r in items]
-    render_list(rows, title=f"Règles d'alerte ({len(rows)})",
-                columns=[("id", "ID"), ("name", "Nom"), ("signal", "Signal"),
-                         ("severity", "Sévérité"), ("expression", "Condition"),
-                         ("for", "Durée"), ("enabled", "Active"), ("sync", "Synchro"),
-                         ("action_groups", "Groupes")])
+    render_list(rows, title=tr("Alert rules ({count})").format(count=len(rows)),
+                columns=[("id", "ID"), ("name", tr("Name")), ("signal", "Signal"),
+                         ("severity", tr("Severity")), ("expression", "Condition"),
+                         ("for", tr("Duration")), ("enabled", tr("Enabled")),
+                         ("sync", tr("Sync")), ("action_groups", tr("Groups"))])
 
 
-@rule_app.command(name="get")
+@rule_app.command(name="get", help=tr("Details of a rule (including sync_status and sync_error)."))
 def get_rule(
-    rule: str = typer.Argument(..., metavar="ID|NOM"),
+    rule: str = typer.Argument(..., metavar="ID|NAME"),
     workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
 ) -> None:
-    """Détails d'une règle (dont sync_status et sync_error)."""
     ws = _ws_path(workspace)
-    rid = _resolve_in(f"{ws}/alert-rules", rule, "règle")
+    rid = _resolve_in(f"{ws}/alert-rules", rule, tr("rule"))
     try:
         r = client.get(f"{ws}/alert-rules/{rid}")
     except client.APIError as e:
         raise _bail(e) from e
-    _show_rule(r, title=f"Règle {r.get('name', rid)}")
+    _show_rule(r, title=tr("Rule {name}").format(name=r.get("name", rid)))
 
 
-_OPT_DESCRIPTION = typer.Option(None, "--description", "-d", help="≤ 1000 caractères")
+_OPT_DESCRIPTION = typer.Option(None, "--description", "-d", help=tr("≤ 1000 characters"))
 _OPT_QUERY = typer.Option(None, "--query", "-q",
-                          help="Requête PromQL (metrics) ou LogQL (logs), ≤ 4096 caractères")
+                          help=tr("PromQL (metrics) or LogQL (logs) query, ≤ 4096 characters"))
 _OPT_OPERATOR = typer.Option(None, "--operator",
-                             help="> >= < <= == != (ou gt ge lt le eq ne) ; mettre entre "
-                                  "guillemets")
-_OPT_THRESHOLD = typer.Option(None, "--threshold", help="Seuil (nombre fini)")
+                             help=tr("> >= < <= == != (or gt ge lt le eq ne); put it in quotes"))
+_OPT_THRESHOLD = typer.Option(None, "--threshold", help=tr("Threshold (finite number)"))
 _OPT_FOR = typer.Option(None, "--for",
-                        help="Durée pendant laquelle la condition doit tenir : secondes, "
-                             "30s, 5m, 1h (0..24h, défaut 5m)")
+                        help=tr("How long the condition must hold: seconds, "
+                                "30s, 5m, 1h (0..24h, default 5m)"))
 _OPT_INTERVAL = typer.Option(None, "--interval",
-                             help="Intervalle d'évaluation : 60s..1h (défaut 1m)")
-_OPT_SEVERITY = typer.Option(None, "--severity", help="critical | warning | info (défaut warning)")
+                             help=tr("Evaluation interval: 60s..1h (default 1m)"))
+_OPT_SEVERITY = typer.Option(None, "--severity",
+                             help=tr("critical | warning | info (default warning)"))
 _OPT_LABEL = typer.Option([], "--label", "-l",
-                          help="Label cle=valeur ajouté aux alertes (répétable, ≤ 10 ; "
-                               "jamais ccp_*, alertname, severity)")
+                          help=tr("key=value label added to the alerts (repeatable, ≤ 10; "
+                                  "never ccp_*, alertname, severity)"))
 _OPT_AG = typer.Option([], "--action-group", "-a",
-                       help="Groupe d'actions à notifier, UUID ou nom (répétable, ≤ 5)")
+                       help=tr("Action group to notify, UUID or name (repeatable, ≤ 5)"))
 _OPT_ENABLED = typer.Option(None, "--enabled/--disabled",
-                            help="Règle active, ou gardée mais retirée de l'évaluation")
-_OPT_TEMPLATE = typer.Option(None, "--template", help="Modèle d'origine (informatif)")
+                            help=tr("Rule enabled, or kept but removed from evaluation"))
+_OPT_TEMPLATE = typer.Option(None, "--template", help=tr("Source template (informative)"))
+
+
+_NAME_HELP = tr("1..100 characters, unique in the workspace")
+_DESCRIPTION_HELP = tr("Description")
 
 
 def _rule_body(
@@ -429,17 +443,18 @@ def _rule_body(
     return body
 
 
-@rule_app.command(name="create")
+@rule_app.command(name="create", help=tr(
+    "Create an alert rule. The query syntax is checked at synchronization."))
 def create_rule(
     workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
-    name: str = typer.Option(..., "--name", "-n", help="1..100 caractères, unique dans l'espace"),
+    name: str = typer.Option(..., "--name", "-n", help=_NAME_HELP),
     from_template: str | None = typer.Option(
         None, "--from-template",
-        help="Préremplit signal, requête, opérateur, seuil, durée et sévérité depuis un modèle "
-             "(`cetic monitor alert templates`) ; les autres options l'emportent",
+        help=tr("Prefill signal, query, operator, threshold, duration and severity from a "
+                "template (`cetic monitor alert templates`); the other options win"),
     ),
     signal: str | None = typer.Option(None, "--signal",
-                                      help="metrics (PromQL) | logs (LogQL) ; immuable"),
+                                      help=tr("metrics (PromQL) | logs (LogQL); immutable")),
     description: str | None = _OPT_DESCRIPTION,
     query: str | None = _OPT_QUERY,
     operator: str | None = _OPT_OPERATOR,
@@ -452,15 +467,15 @@ def create_rule(
     enabled: bool | None = _OPT_ENABLED,
     template: str | None = _OPT_TEMPLATE,
 ) -> None:
-    """Crée une règle d'alerte. La syntaxe de la requête est vérifiée à la synchronisation."""
     ws = _ws_path(workspace)
     body: dict[str, Any] = {}
     if from_template:
         modeles = _fetch_templates(ws)
         modele = next((t for t in modeles if t.get("id") == from_template), None)
         if modele is None:
-            ids = ", ".join(str(t.get("id")) for t in modeles) or "aucun"
-            raise _fail(f"Modèle inconnu : {from_template} (disponibles : {ids}).")
+            ids = ", ".join(str(t.get("id")) for t in modeles) or tr("none")
+            raise _fail(tr("Unknown template: {template} (available: {ids}).").format(
+                template=from_template, ids=ids))
         body = {k: modele[k] for k in _TEMPLATE_FIELDS if modele.get(k) is not None}
         body["template"] = from_template
     if signal is not None:
@@ -475,22 +490,24 @@ def create_rule(
                                         ("threshold", "--threshold"))
                  if champ not in body]
     if manquants:
-        raise _fail(f"Options manquantes : {', '.join(manquants)} (ou --from-template).")
+        raise _fail(tr("Missing options: {options} (or --from-template).").format(
+            options=", ".join(manquants)))
     try:
         r = client.post(f"{ws}/alert-rules", json=body)
     except client.APIError as e:
         raise _bail(e) from e
     if not _structured():
-        rprint(f"[green]✓[/green] Règle créée : [bold]{escape(str(r.get('name')))}[/bold] "
-               f"({r.get('id')})")
-    _show_rule(r, title=f"Règle {r.get('name')}")
+        rprint("[green]✓[/green] " + tr("Rule created: {name} ({id})").format(
+            name=f"[bold]{escape(str(r.get('name')))}[/bold]", id=r.get("id")))
+    _show_rule(r, title=tr("Rule {name}").format(name=r.get("name")))
 
 
-@rule_app.command(name="update")
+@rule_app.command(name="update", help=tr(
+    "Modify a rule (only the given options change; the signal is immutable)."))
 def update_rule(
-    rule: str = typer.Argument(..., metavar="ID|NOM"),
+    rule: str = typer.Argument(..., metavar="ID|NAME"),
     workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
-    name: str | None = typer.Option(None, "--name", "-n", help="Nouveau nom"),
+    name: str | None = typer.Option(None, "--name", "-n", help=tr("New name")),
     description: str | None = _OPT_DESCRIPTION,
     query: str | None = _OPT_QUERY,
     operator: str | None = _OPT_OPERATOR,
@@ -500,26 +517,25 @@ def update_rule(
     severity: str | None = _OPT_SEVERITY,
     labels: list[str] = typer.Option(
         [], "--label", "-l",
-        help="Label cle=valeur (répétable) : REMPLACE tous les labels de la règle",
+        help=tr("key=value label (repeatable): REPLACES all the labels of the rule"),
     ),
-    clear_labels: bool = typer.Option(False, "--clear-labels", help="Retire tous les labels"),
+    clear_labels: bool = typer.Option(False, "--clear-labels", help=tr("Remove all the labels")),
     action_groups: list[str] = typer.Option(
         [], "--action-group", "-a",
-        help="Groupe d'actions, UUID ou nom (répétable) : REMPLACE la liste de la règle",
+        help=tr("Action group, UUID or name (repeatable): REPLACES the list of the rule"),
     ),
     clear_action_groups: bool = typer.Option(
-        False, "--clear-action-groups", help="Retire tous les groupes d'actions de la règle",
+        False, "--clear-action-groups", help=tr("Remove all the action groups of the rule"),
     ),
     enabled: bool | None = _OPT_ENABLED,
     template: str | None = _OPT_TEMPLATE,
 ) -> None:
-    """Modifie une règle (seules les options données changent ; le signal est immuable)."""
     if labels and clear_labels:
-        raise _fail("--label ou --clear-labels, pas les deux.")
+        raise _fail(tr("--label or --clear-labels, not both."))
     if action_groups and clear_action_groups:
-        raise _fail("--action-group ou --clear-action-groups, pas les deux.")
+        raise _fail(tr("--action-group or --clear-action-groups, not both."))
     ws = _ws_path(workspace)
-    rid = _resolve_in(f"{ws}/alert-rules", rule, "règle")
+    rid = _resolve_in(f"{ws}/alert-rules", rule, tr("rule"))
     body = _rule_body(
         ws=ws, name=name, description=description, query=query, operator=operator,
         threshold=threshold, for_=for_, interval=interval, severity=severity,
@@ -530,32 +546,32 @@ def update_rule(
     if clear_action_groups:
         body["action_group_ids"] = []
     if not body:
-        raise _fail("Rien à modifier : précisez au moins une option.")
+        raise _fail(tr("Nothing to modify: give at least one option."))
     try:
         r = client.patch(f"{ws}/alert-rules/{rid}", json=body)
     except client.APIError as e:
         raise _bail(e) from e
     if not _structured():
-        rprint(f"[green]✓[/green] Règle modifiée : [bold]{escape(str(r.get('name')))}[/bold]")
-    _show_rule(r, title=f"Règle {r.get('name')}")
+        rprint("[green]✓[/green] " + tr("Rule modified: {name}").format(
+            name=f"[bold]{escape(str(r.get('name')))}[/bold]"))
+    _show_rule(r, title=tr("Rule {name}").format(name=r.get("name")))
 
 
-@rule_app.command(name="delete")
+@rule_app.command(name="delete", help=tr("Delete a rule (the history of its alerts is kept)."))
 def delete_rule(
-    rule: str = typer.Argument(..., metavar="ID|NOM"),
+    rule: str = typer.Argument(..., metavar="ID|NAME"),
     workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
-    yes: bool = typer.Option(False, "--yes", "-y"),
+    yes: bool = typer.Option(False, "--yes", "-y", help=_YES_HELP),
 ) -> None:
-    """Supprime une règle (l'historique de ses alertes est conservé)."""
     ws = _ws_path(workspace)
-    rid = _resolve_in(f"{ws}/alert-rules", rule, "règle")
-    if not yes and not typer.confirm(f"Supprimer la règle d'alerte {rule} ?"):
+    rid = _resolve_in(f"{ws}/alert-rules", rule, tr("rule"))
+    if not yes and not typer.confirm(tr("Delete the alert rule {rule}?").format(rule=rule)):
         raise typer.Abort()
     try:
         client.delete(f"{ws}/alert-rules/{rid}")
     except client.APIError as e:
         raise _bail(e) from e
-    rprint("[green]✓[/green] Règle supprimée.")
+    rprint("[green]✓[/green] " + tr("Rule deleted."))
 
 
 # ---------------------------------------------------------------------------
@@ -564,14 +580,14 @@ def delete_rule(
 
 
 def _fmt_receiver(rc: dict[str, Any]) -> str:
-    cible = rc.get("address") or rc.get("url_hint") or "—"
+    cible = rc.get("address") or rc.get("url_hint") or "-"
     return f"{rc.get('type')} {cible}"
 
 
 def _ag_display(ag: dict[str, Any]) -> dict[str, Any]:
     """Groupe d'actions lisible en table : récepteurs aplatis, jamais le secret."""
     out = {k: v for k, v in ag.items() if k != "signing_secret"}
-    out["receivers"] = " ; ".join(_fmt_receiver(rc) for rc in ag.get("receivers") or []) or "—"
+    out["receivers"] = " ; ".join(_fmt_receiver(rc) for rc in ag.get("receivers") or []) or "-"
     return out
 
 
@@ -590,17 +606,17 @@ def _reveal_secret(ag: dict[str, Any]) -> None:
         return
     if _structured():
         # La sortie machine porte déjà le secret : avertir sur stderr seulement.
-        _err.print("[yellow]⚠ signing_secret n'est rendu qu'une seule fois : "
-                   "conservez-le maintenant.[/yellow]")
+        _err.print("[yellow]⚠ " + tr("signing_secret is returned only once: keep it now.")
+                   + "[/yellow]")
         return
-    rprint("\n[bold yellow]Secret de signature des webhooks (à copier maintenant — "
-           "ne sera plus jamais affiché) :[/bold yellow]")
+    rprint("\n[bold yellow]" + tr("Webhook signing secret (copy it now, it will never be "
+                                  "shown again):") + "[/bold yellow]")
     # `print` nu : Rich replierait une valeur plus longue que le terminal, et la
     # copie emporterait un saut de ligne.
     print(secret)
-    rprint("[dim]Vérifiez X-CCP-Signature (v1=HMAC-SHA256 de « <X-CCP-Timestamp>.<corps "
-           "brut> ») avec ce secret. Perdu : `cetic monitor alert action-group "
-           "rotate-secret`.[/dim]")
+    rprint("[dim]" + tr("Check X-CCP-Signature (v1=HMAC-SHA256 of \"<X-CCP-Timestamp>.<raw "
+                        "body>\") with this secret. Lost: `cetic monitor alert action-group "
+                        "rotate-secret`.") + "[/dim]")
 
 
 def _show_ag(ag: dict[str, Any], *, title: str) -> None:
@@ -611,20 +627,19 @@ def _show_ag(ag: dict[str, Any], *, title: str) -> None:
 
 
 _OPT_EMAIL = typer.Option([], "--email",
-                          help="Adresse e-mail d'un membre de l'organisation (répétable)")
+                          help=tr("Email address of an organization member (repeatable)"))
 _OPT_WEBHOOK = typer.Option([], "--webhook",
-                            help="URL https d'un webhook signé, port 443 ou 8443 (répétable)")
+                            help=tr("https URL of a signed webhook, port 443 or 8443 (repeatable)"))
 _OPT_SLACK = typer.Option([], "--slack",
-                          help="URL de webhook entrant Slack (hooks.slack.com, répétable)")
+                          help=tr("Slack incoming webhook URL (hooks.slack.com, repeatable)"))
 _OPT_TEAMS = typer.Option([], "--teams",
-                          help="URL de webhook Teams ou Workflows (répétable)")
+                          help=tr("Teams or Workflows webhook URL (repeatable)"))
 
 
-@ag_app.command(name="list")
+@ag_app.command(name="list", help=tr("List the action groups of the workspace."))
 def list_action_groups(
     workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
 ) -> None:
-    """Liste les groupes d'actions de l'espace."""
     try:
         items = _items(client.get(f"{_ws_path(workspace)}/action-groups"))
     except client.APIError as e:
@@ -633,43 +648,41 @@ def list_action_groups(
         render_list(items, title="", columns=[])
         return
     rows = [_ag_display(ag) for ag in items]
-    render_list(rows, title=f"Groupes d'actions ({len(rows)})",
-                columns=[("id", "ID"), ("name", "Nom"), ("receivers", "Récepteurs"),
-                         ("rule_count", "Règles")])
+    render_list(rows, title=tr("Action groups ({count})").format(count=len(rows)),
+                columns=[("id", "ID"), ("name", tr("Name")), ("receivers", tr("Receivers")),
+                         ("rule_count", tr("Rules"))])
 
 
-@ag_app.command(name="get")
+@ag_app.command(name="get", help=tr(
+    "Details of an action group (the URLs are never returned: url_hint)."))
 def get_action_group(
-    action_group: str = typer.Argument(..., metavar="ID|NOM"),
+    action_group: str = typer.Argument(..., metavar="ID|NAME"),
     workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
 ) -> None:
-    """Détails d'un groupe d'actions (les URL ne sont jamais rendues : url_hint)."""
     ws = _ws_path(workspace)
-    agid = _resolve_in(f"{ws}/action-groups", action_group, "groupe d'actions")
+    agid = _resolve_in(f"{ws}/action-groups", action_group, tr("action group"))
     try:
         ag = client.get(f"{ws}/action-groups/{agid}")
     except client.APIError as e:
         raise _bail(e) from e
-    _show_ag(ag, title=f"Groupe d'actions {ag.get('name', agid)}")
+    _show_ag(ag, title=tr("Action group {name}").format(name=ag.get("name", agid)))
 
 
-@ag_app.command(name="create")
+@ag_app.command(name="create", help=tr(
+    "Create an action group (1 to 10 receivers).\n\n"
+    "The webhook signing secret is shown ONLY ONCE."))
 def create_action_group(
     workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
-    name: str = typer.Option(..., "--name", "-n", help="1..100 caractères, unique dans l'espace"),
-    description: str | None = typer.Option(None, "--description", "-d"),
+    name: str = typer.Option(..., "--name", "-n", help=_NAME_HELP),
+    description: str | None = typer.Option(None, "--description", "-d", help=_DESCRIPTION_HELP),
     emails: list[str] = _OPT_EMAIL,
     webhooks: list[str] = _OPT_WEBHOOK,
     slacks: list[str] = _OPT_SLACK,
     teams: list[str] = _OPT_TEAMS,
 ) -> None:
-    """Crée un groupe d'actions (1 à 10 récepteurs).
-
-    Le secret de signature des webhooks est affiché UNE SEULE FOIS.
-    """
     receivers = _receivers(emails, webhooks, slacks, teams)
     if not receivers:
-        raise _fail("Au moins un récepteur : --email, --webhook, --slack ou --teams.")
+        raise _fail(tr("At least one receiver: --email, --webhook, --slack or --teams."))
     body: dict[str, Any] = {"name": name, "receivers": receivers}
     if description is not None:
         body["description"] = description
@@ -678,28 +691,26 @@ def create_action_group(
     except client.APIError as e:
         raise _bail(e) from e
     if not _structured():
-        rprint(f"[green]✓[/green] Groupe d'actions créé : "
-               f"[bold]{escape(str(ag.get('name')))}[/bold] ({ag.get('id')})")
-    _show_ag(ag, title=f"Groupe d'actions {ag.get('name')}")
+        rprint("[green]✓[/green] " + tr("Action group created: {name} ({id})").format(
+            name=f"[bold]{escape(str(ag.get('name')))}[/bold]", id=ag.get("id")))
+    _show_ag(ag, title=tr("Action group {name}").format(name=ag.get("name")))
     _reveal_secret(ag)
 
 
-@ag_app.command(name="update")
+@ag_app.command(name="update", help=tr(
+    "Modify an action group.\n\n"
+    "A receiver option REPLACES the whole list: give again all the receivers "
+    "to keep, URLs included (the API never returns them)."))
 def update_action_group(
-    action_group: str = typer.Argument(..., metavar="ID|NOM"),
+    action_group: str = typer.Argument(..., metavar="ID|NAME"),
     workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
-    name: str | None = typer.Option(None, "--name", "-n", help="Nouveau nom"),
-    description: str | None = typer.Option(None, "--description", "-d"),
+    name: str | None = typer.Option(None, "--name", "-n", help=tr("New name")),
+    description: str | None = typer.Option(None, "--description", "-d", help=_DESCRIPTION_HELP),
     emails: list[str] = _OPT_EMAIL,
     webhooks: list[str] = _OPT_WEBHOOK,
     slacks: list[str] = _OPT_SLACK,
     teams: list[str] = _OPT_TEAMS,
 ) -> None:
-    """Modifie un groupe d'actions.
-
-    Une option de récepteur REMPLACE la liste entière : redonnez tous les
-    récepteurs à garder, URL comprises (l'API ne les rend jamais).
-    """
     receivers = _receivers(emails, webhooks, slacks, teams)
     body: dict[str, Any] = {}
     if name is not None:
@@ -709,51 +720,53 @@ def update_action_group(
     if receivers:
         body["receivers"] = receivers
     if not body:
-        raise _fail("Rien à modifier : précisez au moins une option.")
+        raise _fail(tr("Nothing to modify: give at least one option."))
     ws = _ws_path(workspace)
-    agid = _resolve_in(f"{ws}/action-groups", action_group, "groupe d'actions")
+    agid = _resolve_in(f"{ws}/action-groups", action_group, tr("action group"))
     try:
         ag = client.patch(f"{ws}/action-groups/{agid}", json=body)
     except client.APIError as e:
         raise _bail(e) from e
     if not _structured():
-        rprint(f"[green]✓[/green] Groupe d'actions modifié : "
-               f"[bold]{escape(str(ag.get('name')))}[/bold]")
+        rprint("[green]✓[/green] " + tr("Action group modified: {name}").format(
+            name=f"[bold]{escape(str(ag.get('name')))}[/bold]"))
         if receivers:
-            rprint(f"[dim]Récepteurs remplacés : {len(receivers)} désormais.[/dim]")
-    _show_ag(ag, title=f"Groupe d'actions {ag.get('name')}")
+            rprint("[dim]" + tr("Receivers replaced: {count} now.").format(count=len(receivers))
+                   + "[/dim]")
+    _show_ag(ag, title=tr("Action group {name}").format(name=ag.get("name")))
 
 
-@ag_app.command(name="delete")
+@ag_app.command(name="delete", help=tr(
+    "Delete an action group (refused while a rule still uses it)."))
 def delete_action_group(
-    action_group: str = typer.Argument(..., metavar="ID|NOM"),
+    action_group: str = typer.Argument(..., metavar="ID|NAME"),
     workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
-    yes: bool = typer.Option(False, "--yes", "-y"),
+    yes: bool = typer.Option(False, "--yes", "-y", help=_YES_HELP),
 ) -> None:
-    """Supprime un groupe d'actions (refusé s'il est encore utilisé par une règle)."""
     ws = _ws_path(workspace)
-    agid = _resolve_in(f"{ws}/action-groups", action_group, "groupe d'actions")
-    if not yes and not typer.confirm(f"Supprimer le groupe d'actions {action_group} ?"):
+    agid = _resolve_in(f"{ws}/action-groups", action_group, tr("action group"))
+    if not yes and not typer.confirm(
+            tr("Delete the action group {name}?").format(name=action_group)):
         raise typer.Abort()
     try:
         client.delete(f"{ws}/action-groups/{agid}")
     except client.APIError as e:
         raise _bail(e) from e
-    rprint("[green]✓[/green] Groupe d'actions supprimé.")
+    rprint("[green]✓[/green] " + tr("Action group deleted."))
 
 
-@ag_app.command(name="rotate-secret")
+@ag_app.command(name="rotate-secret", help=tr(
+    "Regenerate the webhook signing secret (the old one stops signing at once)."))
 def rotate_action_group_secret(
-    action_group: str = typer.Argument(..., metavar="ID|NOM"),
+    action_group: str = typer.Argument(..., metavar="ID|NAME"),
     workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
-    yes: bool = typer.Option(False, "--yes", "-y"),
+    yes: bool = typer.Option(False, "--yes", "-y", help=_YES_HELP),
 ) -> None:
-    """Régénère le secret de signature des webhooks (l'ancien cesse de signer aussitôt)."""
     ws = _ws_path(workspace)
-    agid = _resolve_in(f"{ws}/action-groups", action_group, "groupe d'actions")
+    agid = _resolve_in(f"{ws}/action-groups", action_group, tr("action group"))
     if not yes and not typer.confirm(
-        f"Régénérer le secret de {action_group} ? Les webhooks qui vérifient l'ancien "
-        "refuseront les notifications jusqu'à leur mise à jour."
+        tr("Regenerate the secret of {name}? The webhooks that check the old one will "
+           "refuse the notifications until they are updated.").format(name=action_group)
     ):
         raise typer.Abort()
     try:
@@ -763,22 +776,21 @@ def rotate_action_group_secret(
     if _structured():
         render_one(ag, title="")
     else:
-        rprint(f"[green]✓[/green] Secret régénéré pour "
-               f"[bold]{escape(str(ag.get('name', agid)))}[/bold].")
+        rprint("[green]✓[/green] " + tr("Secret regenerated for {name}.").format(
+            name=f"[bold]{escape(str(ag.get('name', agid)))}[/bold]"))
     _reveal_secret(ag)
 
 
-@ag_app.command(name="test")
+@ag_app.command(name="test", help=tr(
+    "Request a test notification to all the receivers (counts in the hourly limit).\n\n"
+    "The API answers 202: the notification is queued, its result per receiver "
+    "is then read in the history."))
 def test_action_group(
-    action_group: str = typer.Argument(..., metavar="ID|NOM"),
+    action_group: str = typer.Argument(..., metavar="ID|NAME"),
     workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
 ) -> None:
-    """Demande une notification de test vers tous les récepteurs (compte dans le plafond horaire).
-
-    L'API répond 202 : la notification est mise en file, son résultat par
-    récepteur se lit ensuite dans l'historique."""
     ws = _ws_path(workspace)
-    agid = _resolve_in(f"{ws}/action-groups", action_group, "groupe d'actions")
+    agid = _resolve_in(f"{ws}/action-groups", action_group, tr("action group"))
     try:
         res = client.post(f"{ws}/action-groups/{agid}/test") or {}
     except client.APIError as e:
@@ -786,9 +798,10 @@ def test_action_group(
     if _structured():
         render_one(res, title="")
         return
-    rprint(f"[green]✓[/green] Notification de test demandée (événement {res.get('event_id')}).")
-    rprint(f"[dim]Résultat par récepteur : cetic monitor alert history -w {escape(workspace)}"
-           "[/dim]")
+    rprint("[green]✓[/green] " + tr("Test notification requested (event {event}).").format(
+        event=res.get("event_id")))
+    rprint("[dim]" + tr("Result per receiver: {command}").format(
+        command=f"cetic monitor alert history -w {escape(workspace)}") + "[/dim]")
 
 
 # ---------------------------------------------------------------------------
@@ -798,28 +811,28 @@ def test_action_group(
 
 def _fmt_deliveries(deliveries: list[dict[str, Any]] | None) -> str:
     if not deliveries:
-        return "—"
+        return "-"
     return " ; ".join(f"{d.get('type')} {d.get('target')} : {d.get('status')}"
                       + (f" ({d['error']})" if d.get("error") else "")
                       for d in deliveries)
 
 
-@alert_app.command(name="history")
+@alert_app.command(name="history", help=tr(
+    "History of the alerts and tests (90 days, most recent first)."))
 def history(
     workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
-    rule: str | None = typer.Option(None, "--rule", "-r", help="Règle (UUID ou nom)"),
-    limit: int = typer.Option(50, "--limit", min=1, max=200, help="1..200 (défaut 50)"),
+    rule: str | None = typer.Option(None, "--rule", "-r", help=tr("Rule (UUID or name)")),
+    limit: int = typer.Option(50, "--limit", min=1, max=200, help=tr("1..200 (default 50)")),
     before: str | None = typer.Option(
-        None, "--before", help="Événements reçus avant cet instant ISO 8601 (page suivante)",
+        None, "--before", help=tr("Events received before this ISO 8601 instant (next page)"),
     ),
 ) -> None:
-    """Historique des alertes et des tests (90 jours, du plus récent au plus ancien)."""
     ws = _ws_path(workspace)
     params: dict[str, Any] = {"limit": limit}
     if before:
         params["before"] = before
     if rule:
-        params["rule_id"] = _resolve_in(f"{ws}/alert-rules", rule, "règle")
+        params["rule_id"] = _resolve_in(f"{ws}/alert-rules", rule, tr("rule"))
     try:
         data = client.get(f"{ws}/alert-events", params=params)
     except client.APIError as e:
@@ -837,9 +850,9 @@ def history(
         alertes = len(ev.get("alerts") or []) + int(ev.get("truncated_alerts") or 0)
         rows.append({
             "received_at": ev.get("received_at"),
-            "last_received_at": ev.get("last_received_at") or "—",
+            "last_received_at": ev.get("last_received_at") or "-",
             "kind": ev.get("kind"),
-            "rule": ev.get("rule_name") or "—",
+            "rule": ev.get("rule_name") or "-",
             "status": ev.get("status"),
             "severity": ev.get("severity"),
             "alerts": f"≤ {alertes}" if occurrences > 1 else alertes,
@@ -847,15 +860,16 @@ def history(
             "notification": ev.get("notification_status"),
             "deliveries": _fmt_deliveries(ev.get("deliveries")),
         })
-    render_list(rows, title=f"Historique des alertes ({len(rows)})",
-                columns=[("received_at", "Reçu"), ("last_received_at", "Dernière"),
-                         ("kind", "Type"), ("rule", "Règle"),
-                         ("status", "État"), ("severity", "Sévérité"),
-                         ("alerts", "Alertes"), ("occurrences", "Notifications"),
-                         ("notification", "Notification"), ("deliveries", "Envois")])
+    render_list(rows, title=tr("Alert history ({count})").format(count=len(rows)),
+                columns=[("received_at", tr("Received")), ("last_received_at", tr("Last")),
+                         ("kind", "Type"), ("rule", tr("Rule")),
+                         ("status", tr("State")), ("severity", tr("Severity")),
+                         ("alerts", tr("Alerts")), ("occurrences", "Notifications"),
+                         ("notification", "Notification"), ("deliveries", tr("Deliveries"))])
     next_before = data.get("next_before") if isinstance(data, dict) else None
     if next_before:
-        rprint(f"[dim]Suite : --before {escape(str(next_before))}[/dim]")
+        rprint("[dim]" + tr("Next page: {option}").format(
+            option=f"--before {escape(str(next_before))}") + "[/dim]")
 
 
 # ---------------------------------------------------------------------------
@@ -867,16 +881,16 @@ PROBE_SCOPES = ("public", "private")
 _PROBE_INTERVALS = (60, 300)
 
 _PROBE_ERRORS = {
-    "dns": "nom introuvable",
-    "timeout": "pas de réponse",
-    "connection": "connexion impossible",
-    "certificate": "certificat invalide",
-    "tls": "connexion sécurisée en échec",
-    "http_status": "le site répond par une erreur",
-    "invalid_response": "réponse HTTP invalide",
-    "outside_vpc": "adresse hors du VPC",
-    "no_private_dns": "plus de DNS privé dans le VPC",
-    "tester_unavailable": "test impossible",
+    "dns": tr("name not found"),
+    "timeout": tr("no response"),
+    "connection": tr("connection failed"),
+    "certificate": tr("invalid certificate"),
+    "tls": tr("secure connection failed"),
+    "http_status": tr("the site answers with an error"),
+    "invalid_response": tr("invalid HTTP response"),
+    "outside_vpc": tr("address outside the VPC"),
+    "no_private_dns": tr("no private DNS left in the VPC"),
+    "tester_unavailable": tr("test impossible"),
 }
 
 
@@ -885,10 +899,10 @@ def _probe_bail(e: client.APIError) -> typer.Exit:
     if e.status_code == 401:
         message = NON_AUTHENTIFIE
     elif e.status_code >= 500 and e.body is None:
-        message = f"Erreur serveur ({e.status_code}). Réessayez plus tard."
+        message = tr("Server error ({status}). Try again later.").format(status=e.status_code)
     else:
-        message = e.detail or f"Erreur HTTP {e.status_code}"
-    rprint(f"[red]Erreur : {escape(message)}[/red]")
+        message = e.detail or tr("HTTP error {status}").format(status=e.status_code)
+    rprint("[red]" + tr("Error: {message}").format(message=escape(message)) + "[/red]")
     # 402 (carte, plafond) : où agir. L'API rend l'URL à côté du message.
     if url := (e.body or {}).get("action_url"):
         rprint(f"[yellow]→ {escape(str(url))}[/yellow]")
@@ -909,7 +923,8 @@ def _find_probe(ws_path: str, id_or_name: str) -> dict[str, Any]:
     for p in _probes(ws_path):
         if p.get(cle) == voulu:
             return p
-    rprint(f"[red]Aucune adresse surveillée '{escape(id_or_name)}' dans cet espace.[/red]")
+    rprint("[red]" + tr("No monitored address '{name}' in this workspace.").format(
+        name=escape(id_or_name)) + "[/red]")
     raise typer.Exit(1)
 
 
@@ -921,25 +936,27 @@ def _probe_id(ws_path: str, id_or_name: str) -> str:
 
 def _probe_state(p: dict[str, Any]) -> str:
     if not p.get("enabled", True):
-        return "en pause"
+        return tr("paused")
     erreur = p.get("last_error")
     if erreur == "tester_unavailable":
-        return "inconnu"
+        return tr("unknown")
     if p.get("last_ok") is None:
-        return "en attente"
+        return tr("pending")
     if p["last_ok"]:
-        return "en ligne"
-    return f"hors ligne ({_PROBE_ERRORS.get(erreur, erreur)})" if erreur else "hors ligne"
+        return tr("online")
+    if erreur:
+        return tr("offline ({reason})").format(reason=_PROBE_ERRORS.get(erreur, erreur))
+    return tr("offline")
 
 
 def _probe_scope(p: dict[str, Any]) -> str:
-    return "privée" if p.get("scope") == "private" else "publique"
+    return tr("private") if p.get("scope") == "private" else tr("public")
 
 
 def _parse_probe_interval(value: str) -> int:
     secondes = _parse_duration(value, "--interval", 60, 300)
     if secondes not in _PROBE_INTERVALS:
-        raise _fail(f"--interval invalide : {value!r} (attendu 1m ou 5m).")
+        raise _fail(tr("Invalid --interval: {value} (expected 1m or 5m).").format(value=repr(value)))
     return secondes
 
 
@@ -954,12 +971,12 @@ def _show_probe(p: dict[str, Any], *, title: str) -> None:
         "kind": p.get("kind"),
         "scope": _probe_scope(p),
         "interval": _fmt_seconds(p.get("interval_seconds")),
-        "état": _probe_state(p),
-        "depuis": p.get("state_since"),
-        "dernier test": p.get("last_run_at"),
-        "durée (ms)": p.get("last_duration_ms"),
-        "code HTTP": p.get("last_status_code"),
-        "certificat jusqu'au": p.get("last_cert_expires_at"),
+        tr("state"): _probe_state(p),
+        tr("since"): p.get("state_since"),
+        tr("last test"): p.get("last_run_at"),
+        tr("duration (ms)"): p.get("last_duration_ms"),
+        tr("HTTP code"): p.get("last_status_code"),
+        tr("certificate valid until"): p.get("last_cert_expires_at"),
     }
     if p.get("scope") == "private":
         champs |= {
@@ -971,24 +988,23 @@ def _show_probe(p: dict[str, Any], *, title: str) -> None:
     if p.get("scope") != "private":
         return
     if p.get("tester_status") == "error":
-        rprint("[yellow]Testeur du VPC en erreur : les adresses privées de ce VPC ne sont pas "
-               "testées. Si cela dure, contactez le support.[/yellow]")
+        rprint("[yellow]" + tr("VPC tester in error: the private addresses of this VPC are not "
+                               "tested. If it lasts, contact support.") + "[/yellow]")
     elif p.get("tester_status") == "stopped":
-        rprint("[yellow]Testeur du VPC arrêté : les adresses privées de ce VPC ne sont pas "
-               "testées.[/yellow]")
+        rprint("[yellow]" + tr("VPC tester stopped: the private addresses of this VPC are not "
+                               "tested.") + "[/yellow]")
     elif p.get("tester_ips"):
-        rprint("[dim]Le test part de : " + ", ".join(p["tester_ips"])
-               + ". Autorisez ces adresses dans votre pare-feu.[/dim]")
+        rprint("[dim]" + tr("The test comes from: {ips}. Allow these addresses in your "
+                            "firewall.").format(ips=", ".join(p["tester_ips"])) + "[/dim]")
     elif p.get("tester_status") == "creating":
-        rprint("[dim]Testeur du VPC en cours de création : relancez `cetic monitor probe get` "
-               "pour lire ses adresses IP, à autoriser dans votre pare-feu.[/dim]")
+        rprint("[dim]" + tr("VPC tester being created: run `cetic monitor probe get` again "
+                            "to read its IP addresses, to allow in your firewall.") + "[/dim]")
 
 
-@probe_app.command(name="list")
+@probe_app.command(name="list", help=tr("List the monitored addresses of the workspace and their state."))
 def list_probes(
     workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
 ) -> None:
-    """Liste les adresses surveillées de l'espace et leur état."""
     items = _probes(_ws_path(workspace))
     if _structured():
         render_list(items, title="", columns=[])
@@ -1007,44 +1023,44 @@ def list_probes(
         }
         for p in items
     ]
-    columns = [("id", "ID"), ("name", "Nom"), ("target", "Adresse"), ("scope", "Portée"),
-               ("interval", "Fréquence"), ("state", "État"), ("since", "Depuis")]
+    columns = [("id", "ID"), ("name", tr("Name")), ("target", tr("Address")),
+               ("scope", tr("Scope")), ("interval", tr("Frequency")), ("state", tr("State")),
+               ("since", tr("Since"))]
     if any(p.get("scope") == "private" for p in items):
-        columns += [("vpc", "VPC"), ("tester", "Testeur")]
-    render_list(rows, title=f"Adresses surveillées ({len(rows)})", columns=columns)
+        columns += [("vpc", "VPC"), ("tester", tr("Tester"))]
+    render_list(rows, title=tr("Monitored addresses ({count})").format(count=len(rows)),
+                columns=columns)
 
 
-@probe_app.command(name="get")
+@probe_app.command(name="get", help=tr("Details of a monitored address: last test, VPC tester."))
 def get_probe(
-    probe: str = typer.Argument(..., metavar="ID|NOM"),
+    probe: str = typer.Argument(..., metavar="ID|NAME"),
     workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
 ) -> None:
-    """Détails d'une adresse surveillée : dernier test, testeur du VPC."""
     p = _find_probe(_ws_path(workspace), probe)
-    _show_probe(p, title=f"Adresse surveillée {p.get('name')}")
+    _show_probe(p, title=tr("Monitored address {name}").format(name=p.get("name")))
 
 
-@probe_app.command(name="create")
+@probe_app.command(name="create", help=tr(
+    "Monitor an address, public or private.\n\n"
+    "A private address (`--vpc`) is tested from inside the VPC, by a tester "
+    "created with the first address. Each private address is charged: the "
+    "first one of a VPC, tester included, then each of the next ones. The right "
+    "to read the VPC is required."))
 def create_probe(
     workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
-    name: str = typer.Option(..., "--name", "-n", help="1..100 caractères, unique dans l'espace"),
+    name: str = typer.Option(..., "--name", "-n", help=_NAME_HELP),
     target: str = typer.Option(
-        ..., "--target", "-t", help="https://… ou http://… (kind http), hôte:port (kind tcp)"),
-    kind: str = typer.Option("http", "--kind", "-k", help="http | tcp ; immuable"),
-    interval: str | None = typer.Option(None, "--interval", help="1m (défaut) ou 5m"),
+        ..., "--target", "-t", help=tr("https://… or http://… (kind http), host:port (kind tcp)")),
+    kind: str = typer.Option("http", "--kind", "-k", help=tr("http | tcp; immutable")),
+    interval: str | None = typer.Option(None, "--interval", help=tr("1m (default) or 5m")),
     scope: str | None = typer.Option(
-        None, "--scope", help="public (défaut, depuis Internet) | private (depuis un VPC) ; immuable"),
+        None, "--scope",
+        help=tr("public (default, from the Internet) | private (from a VPC); immutable")),
     vpc: str | None = typer.Option(
-        None, "--vpc", help="VPC d'où tester une adresse privée, UUID ou nom ; implique "
-                            "--scope private ; immuable"),
+        None, "--vpc", help=tr("VPC from which to test a private address, UUID or name; implies "
+                               "--scope private; immutable")),
 ) -> None:
-    """Surveille une adresse, publique ou privée.
-
-    Une adresse privée (`--vpc`) est testée depuis l'intérieur du VPC, par un
-    testeur créé avec la première adresse. Chaque adresse privée est payante :
-    la première d'un VPC, testeur compris, puis chacune des suivantes. Droit
-    de consulter le VPC requis.
-    """
     body: dict[str, Any] = {"name": name, "target": target,
                             "kind": _parse_choice(kind, "--kind", PROBE_KINDS)}
     if interval is not None:
@@ -1052,9 +1068,9 @@ def create_probe(
     if scope is not None:
         scope = _parse_choice(scope, "--scope", PROBE_SCOPES)
     if scope == "private" and vpc is None:
-        raise _fail("--scope private demande un VPC : ajoutez --vpc.")
+        raise _fail(tr("--scope private needs a VPC: add --vpc."))
     if scope == "public" and vpc is not None:
-        raise _fail("--vpc ne vaut que pour une adresse privée (--scope private).")
+        raise _fail(tr("--vpc only applies to a private address (--scope private)."))
     ws = _ws_path(workspace)
     if vpc is not None:
         body |= {"scope": "private", "vpc_id": resolve_id("/v1/vpcs", vpc)}
@@ -1063,27 +1079,25 @@ def create_probe(
     except client.APIError as e:
         raise _probe_bail(e) from e
     if not _structured():
-        rprint(f"[green]✓[/green] Adresse surveillée : "
-               f"[bold]{escape(str(p.get('name')))}[/bold] ({p.get('id')})")
-    _show_probe(p, title=f"Adresse surveillée {p.get('name')}")
+        rprint("[green]✓[/green] " + tr("Monitored address: {name} ({id})").format(
+            name=f"[bold]{escape(str(p.get('name')))}[/bold]", id=p.get("id")))
+    _show_probe(p, title=tr("Monitored address {name}").format(name=p.get("name")))
 
 
-@probe_app.command(name="update")
+@probe_app.command(name="update", help=tr(
+    "Modify a monitored address, pause it or resume it.\n\n"
+    "The kind, the scope and the VPC do not change: delete then create again."))
 def update_probe(
-    probe: str = typer.Argument(..., metavar="ID|NOM"),
+    probe: str = typer.Argument(..., metavar="ID|NAME"),
     workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
-    name: str | None = typer.Option(None, "--name", "-n", help="Nouveau nom"),
+    name: str | None = typer.Option(None, "--name", "-n", help=tr("New name")),
     target: str | None = typer.Option(None, "--target", "-t",
-                                      help="Nouvelle adresse (efface le dernier résultat)"),
-    interval: str | None = typer.Option(None, "--interval", help="1m ou 5m"),
+                                      help=tr("New address (clears the last result)")),
+    interval: str | None = typer.Option(None, "--interval", help=tr("1m or 5m")),
     enabled: bool | None = typer.Option(
         None, "--enabled/--disabled",
-        help="Reprendre, ou mettre en pause (une adresse privée en pause reste facturée)"),
+        help=tr("Resume, or pause (a paused private address is still charged)")),
 ) -> None:
-    """Modifie une adresse surveillée, la met en pause ou la reprend.
-
-    Le type, la portée et le VPC ne changent pas : supprimez puis recréez.
-    """
     body: dict[str, Any] = {}
     if name is not None:
         body["name"] = name
@@ -1094,7 +1108,7 @@ def update_probe(
     if enabled is not None:
         body["enabled"] = enabled
     if not body:
-        raise _fail("Rien à modifier : précisez au moins une option.")
+        raise _fail(tr("Nothing to modify: give at least one option."))
     ws = _ws_path(workspace)
     pid = _probe_id(ws, probe)
     try:
@@ -1102,27 +1116,27 @@ def update_probe(
     except client.APIError as e:
         raise _probe_bail(e) from e
     if not _structured():
-        rprint(f"[green]✓[/green] Adresse surveillée modifiée : "
-               f"[bold]{escape(str(p.get('name')))}[/bold]")
-    _show_probe(p, title=f"Adresse surveillée {p.get('name')}")
+        rprint("[green]✓[/green] " + tr("Monitored address modified: {name}").format(
+            name=f"[bold]{escape(str(p.get('name')))}[/bold]"))
+    _show_probe(p, title=tr("Monitored address {name}").format(name=p.get("name")))
 
 
-@probe_app.command(name="delete")
+@probe_app.command(name="delete", help=tr(
+    "Stop monitoring an address (the measures already written stay)."))
 def delete_probe(
-    probe: str = typer.Argument(..., metavar="ID|NOM"),
+    probe: str = typer.Argument(..., metavar="ID|NAME"),
     workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
-    yes: bool = typer.Option(False, "--yes", "-y"),
+    yes: bool = typer.Option(False, "--yes", "-y", help=_YES_HELP),
 ) -> None:
-    """Arrête de surveiller une adresse (les mesures déjà écrites restent)."""
     ws = _ws_path(workspace)
     pid = _probe_id(ws, probe)
-    if not yes and not typer.confirm(f"Ne plus surveiller {probe} ?"):
+    if not yes and not typer.confirm(tr("Stop monitoring {probe}?").format(probe=probe)):
         raise typer.Abort()
     try:
         client.delete(f"{ws}/probes/{pid}")
     except client.APIError as e:
         raise _probe_bail(e) from e
-    rprint(f"[green]✓[/green] Adresse supprimée : {escape(probe)}")
+    rprint("[green]✓[/green] " + tr("Address deleted: {probe}").format(probe=escape(probe)))
 
 
 # ---------------------------------------------------------------------------
@@ -1134,8 +1148,11 @@ def _resolve(items: list[dict[str, Any]], name: str, what: str) -> str:
     """UUID de la seule ressource de `items` qui porte ce nom."""
     matches = [it for it in items if it.get("name") == name]
     if len(matches) != 1:
-        trop = " : plusieurs portent ce nom, utilisez l'UUID" if matches else " : nom introuvable"
-        rprint(f"[red]{what} '{escape(name)}'{trop}.[/red]")
+        if matches:
+            message = tr("{what} '{name}': several have this name, use the UUID.")
+        else:
+            message = tr("{what} '{name}': name not found.")
+        rprint("[red]" + message.format(what=what, name=escape(name)) + "[/red]")
         raise typer.Exit(1)
     return matches[0]["id"]
 
@@ -1148,7 +1165,7 @@ def _workspace_path(id_or_name: str) -> str:
         items = _items(client.get(WORKSPACES_PATH))
     except client.APIError as e:
         raise _probe_bail(e) from e
-    return f"{WORKSPACES_PATH}/{_resolve(items, id_or_name, 'Espace Monitor')}"
+    return f"{WORKSPACES_PATH}/{_resolve(items, id_or_name, tr('Monitor workspace'))}"
 
 
 def _confirm(question: str) -> None:
@@ -1177,34 +1194,34 @@ def _show_workspace(w: dict[str, Any]) -> None:
         return
     champs = {
         "id": w.get("id"),
-        "nom": w.get("name"),
+        tr("name"): w.get("name"),
         "description": w.get("description"),
-        "région": w.get("region"),
-        "statut": w.get("status"),
-        "erreur": w.get("error_message"),
-        "point d'envoi OTLP": w.get("otlp_endpoint"),
-        "rétention métriques (j)": w.get("metrics_retention_days"),
-        "rétention logs (j)": w.get("logs_retention_days"),
-        "rétention traces (j)": w.get("traces_retention_days"),
-        "créé le": w.get("created_at"),
+        tr("region"): w.get("region"),
+        tr("status"): w.get("status"),
+    }
+    if w.get("error_message"):
+        champs[tr("error")] = w.get("error_message")
+    champs |= {
+        tr("OTLP endpoint"): w.get("otlp_endpoint"),
+        tr("metrics retention (d)"): w.get("metrics_retention_days"),
+        tr("logs retention (d)"): w.get("logs_retention_days"),
+        tr("traces retention (d)"): w.get("traces_retention_days"),
+        tr("created at"): w.get("created_at"),
     }
     if (plafond := w.get("daily_cap_cents")) is not None:
-        champs["plafond par jour"] = f"{plafond / 100:.2f} €"
-        champs["alerte du plafond (%)"] = w.get("daily_cap_alert_pct")
-    if not champs["erreur"]:
-        del champs["erreur"]
+        champs[tr("daily cap")] = f"{plafond / 100:.2f} €"
+        champs[tr("cap alert (%)")] = w.get("daily_cap_alert_pct")
     render_one({k: _escaped(v) for k, v in champs.items()},
-               title=f"Espace Monitor {escape(str(w.get('name')))}")
+               title=tr("Monitor workspace {name}").format(name=escape(str(w.get("name")))))
     if w.get("daily_cap_reached"):
-        rprint("[yellow]Plafond du jour atteint : les données envoyées sont refusées jusqu'à "
-               "minuit UTC.[/yellow]")
+        rprint("[yellow]" + tr("Daily cap reached: the data sent is refused until "
+                               "midnight UTC.") + "[/yellow]")
     if w.get("status") == "deleting":
-        rprint("[dim]Suppression en cours : elle prend plusieurs heures.[/dim]")
+        rprint("[dim]" + tr("Deletion in progress: it takes several hours.") + "[/dim]")
 
 
-@workspace_app.command(name="list")
+@workspace_app.command(name="list", help=tr("List the Monitor workspaces of the organization."))
 def list_workspaces() -> None:
-    """Liste les espaces Monitor de l'organisation."""
     try:
         items = _items(client.get(WORKSPACES_PATH))
     except client.APIError as e:
@@ -1213,14 +1230,14 @@ def list_workspaces() -> None:
         render_list(items, title="", columns=[])
         return
     rows = [{k: _escaped(v) for k, v in w.items()} for w in items]
-    render_list(rows, title=f"Espaces Monitor ({len(rows)})",
-                columns=[("id", "ID"), ("name", "Nom"), ("region", "Région"),
-                         ("status", "Statut"), ("created_at", "Créé le")])
+    render_list(rows, title=tr("Monitor workspaces ({count})").format(count=len(rows)),
+                columns=[("id", "ID"), ("name", tr("Name")), ("region", tr("Region")),
+                         ("status", tr("Status")), ("created_at", tr("Created at"))])
 
 
-@workspace_app.command(name="get")
-def get_workspace(workspace: str = typer.Argument(..., metavar="ID|NOM")) -> None:
-    """Détails d'un espace : statut, point d'envoi OTLP, rétentions, plafond."""
+@workspace_app.command(name="get", help=tr(
+    "Details of a workspace: status, OTLP endpoint, retentions, cap."))
+def get_workspace(workspace: str = typer.Argument(..., metavar="ID|NAME")) -> None:
     try:
         w = client.get(_workspace_path(workspace))
     except client.APIError as e:
@@ -1228,34 +1245,34 @@ def get_workspace(workspace: str = typer.Argument(..., metavar="ID|NOM")) -> Non
     _show_workspace(w)
 
 
-@workspace_app.command(name="create")
+@workspace_app.command(name="create", help=tr(
+    "Create a Monitor workspace. The data sent is charged.\n\n"
+    "The workspace is ready when its status becomes `active`: the keys are "
+    "created afterwards (`cetic monitor key create`)."))
 def create_workspace(
     name: str = typer.Option(..., "--name", "-n",
-                             help="1..100 caractères, unique dans l'organisation"),
-    region: str = typer.Option(..., "--region", "-r", help="Région de l'espace, ex. RNN"),
+                             help=tr("1..100 characters, unique in the organization")),
+    region: str = typer.Option(..., "--region", "-r", help=tr("Region of the workspace, e.g. RNN")),
     description: str | None = _OPT_DESCRIPTION,
     metrics_retention: int | None = typer.Option(
-        None, "--metrics-retention", help="Rétention des métriques, en jours (1..400, défaut 30)"),
+        None, "--metrics-retention",
+        help=tr("Retention of the metrics, in days (1..400, default 30)")),
     logs_retention: int | None = typer.Option(
-        None, "--logs-retention", help="Rétention des logs, en jours (1..400, défaut 30)"),
+        None, "--logs-retention", help=tr("Retention of the logs, in days (1..400, default 30)")),
     traces_retention: int | None = typer.Option(
-        None, "--traces-retention", help="Rétention des traces, en jours (1..400, défaut 30)"),
+        None, "--traces-retention",
+        help=tr("Retention of the traces, in days (1..400, default 30)")),
     daily_cap: float | None = typer.Option(
         None, "--daily-cap",
-        help="Plafond de dépense par jour, de 1 à 100000 euros (défaut : aucun) ; une fois atteint, les "
-             "données envoyées sont refusées jusqu'à minuit UTC"),
+        help=tr("Daily spending cap, from 1 to 100000 euros (default: none); once reached, the "
+                "data sent is refused until midnight UTC")),
     daily_cap_alert: int | None = typer.Option(
-        None, "--daily-cap-alert", help="E-mail d'alerte à ce % du plafond (défaut 80)"),
+        None, "--daily-cap-alert", help=tr("Alert email at this % of the cap (default 80)")),
 ) -> None:
-    """Crée un espace Monitor. Les données envoyées sont payantes.
-
-    L'espace est prêt quand son statut passe à `active` : les clés se créent
-    ensuite (`cetic monitor key create`).
-    """
     body: dict[str, Any] = {"name": name, "region": region}
     if daily_cap is not None:
         if not math.isfinite(daily_cap):
-            raise _fail("--daily-cap doit être un montant en euros.")
+            raise _fail(tr("--daily-cap must be an amount in euros."))
         body["daily_cap_cents"] = round(daily_cap * 100)
     for champ, valeur in (("description", description),
                           ("metrics_retention_days", metrics_retention),
@@ -1269,26 +1286,25 @@ def create_workspace(
     except client.APIError as e:
         raise _probe_bail(e) from e
     if not _structured():
-        rprint(f"[green]✓[/green] Espace en cours de création : "
-               f"[bold]{escape(str(w.get('name')))}[/bold] ({w.get('id')})")
+        rprint("[green]✓[/green] " + tr("Workspace being created: {name} ({id})").format(
+            name=f"[bold]{escape(str(w.get('name')))}[/bold]", id=w.get("id")))
     _show_workspace(w)
     if not _structured() and w.get("status") != "active":
-        rprint(f"[dim]Suivre le statut : cetic monitor workspace get {w.get('id')}[/dim]")
+        rprint("[dim]" + tr("Follow the status: {command}").format(
+            command=f"cetic monitor workspace get {w.get('id')}") + "[/dim]")
 
 
-@workspace_app.command(name="delete")
+@workspace_app.command(name="delete", help=tr(
+    "Delete a workspace and all its data. The deletion takes several hours.\n\n"
+    "Its keys are revoked and its resources disconnected at once."))
 def delete_workspace(
-    workspace: str = typer.Argument(..., metavar="ID|NOM"),
-    yes: bool = typer.Option(False, "--yes", "-y"),
+    workspace: str = typer.Argument(..., metavar="ID|NAME"),
+    yes: bool = typer.Option(False, "--yes", "-y", help=_YES_HELP),
 ) -> None:
-    """Supprime un espace et toutes ses données. La suppression prend plusieurs heures.
-
-    Ses clés sont révoquées et ses ressources déconnectées aussitôt.
-    """
     chemin = _workspace_path(workspace)
     if not yes:
-        _confirm(f"Supprimer l'espace Monitor {workspace} et toutes ses données ? "
-                 "Ses clés seront révoquées aussitôt.")
+        _confirm(tr("Delete the Monitor workspace {workspace} and all its data? "
+                    "Its keys will be revoked at once.").format(workspace=workspace))
     try:
         res = client.delete(chemin) or {}
     except client.APIError as e:
@@ -1296,9 +1312,10 @@ def delete_workspace(
     if _structured():
         render_one(res, title="")
         return
-    rprint(f"[green]✓[/green] Suppression lancée : {escape(workspace)}")
-    rprint("[dim]Elle prend plusieurs heures. D'ici là, l'espace reste listé au statut "
-           "deleting et son nom reste pris.[/dim]")
+    rprint("[green]✓[/green] " + tr("Deletion started: {workspace}").format(
+        workspace=escape(workspace)))
+    rprint("[dim]" + tr("It takes several hours. Until then, the workspace stays listed with "
+                        "the deleting status and its name stays taken.") + "[/dim]")
 
 
 # ---------------------------------------------------------------------------
@@ -1307,8 +1324,8 @@ def delete_workspace(
 
 KEY_SIGNALS = ("metrics", "logs", "traces")
 KEY_KINDS = ("ingest", "read")
-_KEY_KIND_LABELS = {"ingest": "ingestion", "read": "lecture"}
-_KEY_ARG = typer.Argument(..., metavar="ID|NOM")
+_KEY_KIND_LABELS = {"ingest": tr("ingestion"), "read": tr("read")}
+_KEY_ARG = typer.Argument(..., metavar="ID|NAME")
 
 
 def _parse_key_signals(specs: list[str]) -> list[str]:
@@ -1330,7 +1347,7 @@ def _key_lookup(ws_path: str, id_or_name: str, *, revoked: bool = False
         raise _probe_bail(e) from e
     homonymes = [k for k in cles if k.get("name") == id_or_name]
     preferees = [k for k in homonymes if bool(k.get("revoked_at")) is revoked]
-    key_id = _resolve(preferees or homonymes, id_or_name, "Clé")
+    key_id = _resolve(preferees or homonymes, id_or_name, tr("Key"))
     return key_id, next((k for k in homonymes if k.get("id") == key_id), None)
 
 
@@ -1341,18 +1358,30 @@ def _key_path(ws_path: str, id_or_name: str) -> str:
 def _key_display(k: dict[str, Any]) -> dict[str, Any]:
     """Clé lisible en table, jamais le jeton."""
     kind = str(k.get("kind") or "ingest")
+    if k.get("revoked_at"):
+        statut = tr("revoked on {date}").format(date=k["revoked_at"])
+    else:
+        statut = tr("active")
     return {
         "id": k.get("id"),
-        "nom": escape(str(k.get("name"))),
+        "name": escape(str(k.get("name"))),
         "type": escape(_KEY_KIND_LABELS.get(kind, kind)),
-        "signaux": ", ".join(k.get("signals") or []),
-        "préfixe": escape(str(k.get("prefix"))),
-        "gérée par": "CCP" if k.get("managed_by_ccp") else "vous",
-        "statut": f"révoquée le {k['revoked_at']}" if k.get("revoked_at") else "active",
-        "créée le": k.get("created_at"),
-        "renouvelée le": k.get("rotated_at"),
-        "dernier usage": k.get("last_used_at"),
+        "signals": ", ".join(k.get("signals") or []),
+        "prefix": escape(str(k.get("prefix"))),
+        "managed_by": "CCP" if k.get("managed_by_ccp") else tr("you"),
+        "status": statut,
+        "created_at": k.get("created_at"),
+        "rotated_at": k.get("rotated_at"),
+        "last_used_at": k.get("last_used_at"),
     }
+
+
+def _key_labels() -> dict[str, str]:
+    """Libellés des champs de `_key_display`, dans la langue de la CLI."""
+    return {"id": "id", "name": tr("name"), "type": "type", "signals": tr("signals"),
+            "prefix": tr("prefix"), "managed_by": tr("managed by"), "status": tr("status"),
+            "created_at": tr("created at"), "rotated_at": tr("rotated at"),
+            "last_used_at": tr("last used")}
 
 
 def _show_key(k: dict[str, Any]) -> None:
@@ -1361,25 +1390,27 @@ def _show_key(k: dict[str, Any]) -> None:
     if _structured():
         render_one(k, title="")
         if token:
-            _err.print("[yellow]⚠ token n'est rendu qu'une seule fois : "
-                       "conservez-le maintenant.[/yellow]")
+            _err.print("[yellow]⚠ " + tr("token is returned only once: keep it now.")
+                       + "[/yellow]")
         return
-    render_one(_key_display(k), title=f"Clé {escape(str(k.get('name')))}")
+    labels = _key_labels()
+    render_one({labels[c]: v for c, v in _key_display(k).items()},
+               title=tr("Key {name}").format(name=escape(str(k.get("name")))))
     if token:
-        rprint("\n[bold yellow]Jeton de la clé (à copier maintenant — ne sera plus jamais "
-               "affiché) :[/bold yellow]")
+        rprint("\n[bold yellow]" + tr("Key token (copy it now, it will never be shown "
+                                      "again):") + "[/bold yellow]")
         # `print` nu : Rich replierait le jeton sur un terminal étroit.
         print(token)
-        rprint("[dim]Perdu : `cetic monitor key rotate`.[/dim]")
+        rprint("[dim]" + tr("Lost: `cetic monitor key rotate`.") + "[/dim]")
 
 
-@key_app.command(name="list")
+@key_app.command(name="list", help=tr(
+    "List the keys of the workspace, the last revoked ones included."))
 def list_keys(
     workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
     kind: str | None = typer.Option(None, "--kind", "-k",
-                                    help="ingest (envoi) | read (lecture) ; défaut : toutes"),
+                                    help=tr("ingest (send) | read (read); default: all")),
 ) -> None:
-    """Liste les clés de l'espace, les dernières révoquées comprises."""
     params = {"kind": _parse_choice(kind, "--kind", KEY_KINDS)} if kind is not None else None
     try:
         items = _items(client.get(f"{_workspace_path(workspace)}/keys", params=params))
@@ -1389,26 +1420,25 @@ def list_keys(
         render_list(items, title="", columns=[])
         return
     rows = [_key_display(k) for k in items]
-    render_list(rows, title=f"Clés ({len(rows)})",
-                columns=[("id", "ID"), ("nom", "Nom"), ("type", "Type"), ("signaux", "Signaux"),
-                         ("préfixe", "Préfixe"), ("gérée par", "Gérée par"),
-                         ("statut", "Statut"), ("dernier usage", "Dernier usage")])
+    render_list(rows, title=tr("Keys ({count})").format(count=len(rows)),
+                columns=[("id", "ID"), ("name", tr("Name")), ("type", "Type"),
+                         ("signals", tr("Signals")), ("prefix", tr("Prefix")),
+                         ("managed_by", tr("Managed by")), ("status", tr("Status")),
+                         ("last_used_at", tr("Last used"))])
 
 
-@key_app.command(name="create")
+@key_app.command(name="create", help=tr(
+    "Create a key on an active workspace. Its token is shown ONLY ONCE.\n\n"
+    "A read key needs the right to read each of its signals."))
 def create_key(
     workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
-    name: str = typer.Option(..., "--name", "-n", help="1..100 caractères"),
+    name: str = typer.Option(..., "--name", "-n", help=tr("1..100 characters")),
     signals: list[str] = typer.Option(
-        ..., "--signals", "-s", help="metrics, logs, traces : séparés par des virgules"),
+        ..., "--signals", "-s", help=tr("metrics, logs, traces: separated by commas")),
     kind: str = typer.Option(
         "ingest", "--kind", "-k",
-        help="ingest (envoyer des données) | read (les lire, par exemple depuis Grafana)"),
+        help=tr("ingest (send data) | read (read it, for example from Grafana)")),
 ) -> None:
-    """Crée une clé sur un espace actif. Son jeton est affiché UNE SEULE FOIS.
-
-    Une clé de lecture demande le droit de lire chacun de ses signaux.
-    """
     body = {"name": name, "signals": _parse_key_signals(signals),
             "kind": _parse_choice(kind, "--kind", KEY_KINDS)}
     _printable_stdout()
@@ -1417,46 +1447,45 @@ def create_key(
     except client.APIError as e:
         raise _probe_bail(e) from e
     if not _structured():
-        rprint(f"[green]✓[/green] Clé créée : [bold]{escape(str(k.get('name')))}[/bold] "
-               f"({k.get('id')})")
+        rprint("[green]✓[/green] " + tr("Key created: {name} ({id})").format(
+            name=f"[bold]{escape(str(k.get('name')))}[/bold]", id=k.get("id")))
     _show_key(k)
 
 
-@key_app.command(name="rotate")
+@key_app.command(name="rotate", help=tr(
+    "Rotate a key: new token shown ONLY ONCE, the old one is refused.\n\n"
+    "For the logs key managed by CCP, no token is shown: CCP updates it "
+    "itself in your machines."))
 def rotate_key(
     key: str = _KEY_ARG,
     workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
-    yes: bool = typer.Option(False, "--yes", "-y"),
+    yes: bool = typer.Option(False, "--yes", "-y", help=_YES_HELP),
 ) -> None:
-    """Renouvelle une clé : nouveau jeton affiché UNE SEULE FOIS, l'ancien est refusé.
-
-    Pour la clé des logs gérée par CCP, aucun jeton n'est affiché : CCP le
-    met à jour lui-même dans vos machines.
-    """
     chemin = _key_path(_workspace_path(workspace), key)
     if not yes:
-        _confirm(f"Renouveler la clé {key} ? L'ancien jeton ne marchera plus.")
+        _confirm(tr("Rotate the key {key}? The old token will stop working.").format(key=key))
     _printable_stdout()
     try:
         k = client.post(f"{chemin}/rotate")
     except client.APIError as e:
         raise _probe_bail(e) from e
     if not _structured():
-        rprint(f"[green]✓[/green] Clé renouvelée : [bold]{escape(str(k.get('name')))}[/bold]")
+        rprint("[green]✓[/green] " + tr("Key rotated: {name}").format(
+            name=f"[bold]{escape(str(k.get('name')))}[/bold]"))
     _show_key(k)
     # Clé gérée par CCP : 202 sans `token`.
     if not _structured() and not k.get("token"):
-        rprint("[dim]Clé gérée par CCP : rien à copier, CCP met à jour vos machines. Des logs "
-               "peuvent manquer le temps de cette mise à jour.[/dim]")
+        rprint("[dim]" + tr("Key managed by CCP: nothing to copy, CCP updates your machines. "
+                            "Some logs may be missing during this update.") + "[/dim]")
 
 
-@key_app.command(name="revoke")
+@key_app.command(name="revoke", help=tr(
+    "Revoke a key, for good: its token is refused within 30 seconds."))
 def revoke_key(
     key: str = _KEY_ARG,
     workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
-    yes: bool = typer.Option(False, "--yes", "-y"),
+    yes: bool = typer.Option(False, "--yes", "-y", help=_YES_HELP),
 ) -> None:
-    """Révoque une clé, définitivement : son jeton est refusé en 30 secondes au plus."""
     ws_path = _workspace_path(workspace)
     key_id, trouvee = _key_lookup(ws_path, key)
     if trouvee is None:  # UUID donné : la liste dit si elle est déjà révoquée
@@ -1467,40 +1496,38 @@ def revoke_key(
             trouvee = None  # sans droit de lister : l'API décide, sans rien affirmer de plus
     if trouvee and trouvee.get("revoked_at"):  # révocation idempotente : rien à faire
         if not _structured():
-            rprint(f"[yellow]⚠ Clé déjà révoquée le {escape(str(trouvee['revoked_at']))} : "
-                   f"{escape(key)}[/yellow]")
+            rprint("[yellow]⚠ " + tr("Key already revoked on {date}: {key}").format(
+                date=escape(str(trouvee["revoked_at"])), key=escape(key)) + "[/yellow]")
         return
     if not yes:
-        _confirm(f"Révoquer la clé {key} ? Son jeton ne marchera plus.")
+        _confirm(tr("Revoke the key {key}? Its token will stop working.").format(key=key))
     try:
         client.delete(f"{ws_path}/keys/{key_id}")
     except client.APIError as e:
         raise _probe_bail(e) from e
     if not _structured():  # 204 : aucun JSON à rendre
-        rprint(f"[green]✓[/green] Clé révoquée : {escape(key)}")
+        rprint("[green]✓[/green] " + tr("Key revoked: {key}").format(key=escape(key)))
 
 
-@key_app.command(name="delete")
+@key_app.command(name="delete", help=tr(
+    "Delete for good a REVOKED key, which disappears from the list.\n\n"
+    "An active key is refused: revoke it first (`cetic monitor key revoke`). "
+    "Without this command, a revoked key is removed after 30 days."))
 def delete_key(
     key: str = _KEY_ARG,
     workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
-    yes: bool = typer.Option(False, "--yes", "-y"),
+    yes: bool = typer.Option(False, "--yes", "-y", help=_YES_HELP),
 ) -> None:
-    """Supprime définitivement une clé RÉVOQUÉE, qui disparaît de la liste.
-
-    Une clé active est refusée : révoquez-la d'abord (`cetic monitor key revoke`).
-    Sans cette commande, une clé révoquée est retirée au bout de 30 jours.
-    """
     ws_path = _workspace_path(workspace)
     key_id, _ = _key_lookup(ws_path, key, revoked=True)
     if not yes:
-        _confirm(f"Supprimer définitivement la clé révoquée {key} ?")
+        _confirm(tr("Delete for good the revoked key {key}?").format(key=key))
     try:
         client.delete(f"{ws_path}/keys/revoked/{key_id}")
     except client.APIError as e:
         raise _probe_bail(e) from e
     if not _structured():  # 204 : aucun JSON à rendre
-        rprint(f"[green]✓[/green] Clé supprimée : {escape(key)}")
+        rprint("[green]✓[/green] " + tr("Key deleted: {key}").format(key=escape(key)))
 
 
 # ---------------------------------------------------------------------------
@@ -1508,7 +1535,7 @@ def delete_key(
 # ---------------------------------------------------------------------------
 
 source_app = typer.Typer(
-    help="Ressources CCP connectées à un espace : métriques collectées sans agent",
+    help=tr("CCP resources connected to a workspace: metrics collected without an agent"),
     no_args_is_help=True,
 )
 app.add_typer(source_app, name="source")
@@ -1522,14 +1549,14 @@ _TYPE_LABELS = {
     "vm_scale_set": "VM Scale Set",
     "container": "Container",
     "container_scale_set": "Container Scale Set",
-    "database": "Base de données",
-    "vpn_gateway": "Passerelle VPN",
+    "database": tr("Database"),
+    "vpn_gateway": tr("VPN gateway"),
     "registry": "Registry",
     "load_balancer": "Load balancer",
     "application_gateway": "Application Gateway",
     "bastion": "Bastion",
-    "ccks_cluster": "Cluster CCKS",
-    "probe": "Adresse surveillée",
+    "ccks_cluster": tr("CCKS cluster"),
+    "probe": tr("Monitored address"),
     "application": "Application",
 }
 #: Raccourcis acceptés par `--type`.
@@ -1542,34 +1569,35 @@ _TYPE_ALIASES = {
 #: la console dit la même chose. Un type absent de la table et refusé par
 #: l'API est une plateforme où les logs par agent ne sont pas encore ouverts.
 _LOGS_SANS_AGENT = {
-    "database": "Aucun agent de logs n'est installé dans une base de données.",
-    "vpn_gateway": ("Pas d'agent : les connexions, déconnexions et changements de peers "
-                    "partent dans les logs de l'espace dès la connexion."),
-    "registry": ("Le journal de la registry (push, pull, échecs d'accès, nettoyages) est "
-                 "inclus dès la connexion, sans agent."),
-    "load_balancer": "Les logs ne sont pas encore proposés pour les load balancers.",
-    "application_gateway": "Les logs ne sont pas encore proposés pour les Application Gateways.",
-    "bastion": ("Le journal d'audit du bastion est exporté avec ses métriques : aucun agent "
-                "de logs n'est nécessaire."),
+    "database": tr("No logs agent is installed in a database."),
+    "vpn_gateway": tr("No agent: the connections, disconnections and peer changes "
+                      "go to the logs of the workspace as soon as it is connected."),
+    "registry": tr("The registry log (push, pull, access failures, cleanups) is "
+                   "included as soon as it is connected, without an agent."),
+    "load_balancer": tr("Logs are not offered yet for load balancers."),
+    "application_gateway": tr("Logs are not offered yet for Application Gateways."),
+    "bastion": tr("The audit log of the bastion is exported with its metrics: no logs "
+                  "agent is needed."),
 }
 #: Types dont le journal part avec la connexion (colonne Logs : « inclus »).
 _LOGS_INCLUS = ("vpn_gateway", "registry", "bastion")
 
-_SOURCE_STATUS = {"activating": "activation…", "active": "connectée", "error": "erreur"}
-_LOGS_STATUS = {"off": "coupés", "installing": "installation…", "active": "actifs",
-                "error": "erreur", "removing": "retrait…"}
+_SOURCE_STATUS = {"activating": tr("activating…"), "active": tr("connected"), "error": tr("error")}
+_LOGS_STATUS = {"off": tr("off"), "installing": tr("installing…"), "active": tr("on"),
+                "error": tr("error"), "removing": tr("removing…")}
 _REASONS = {
-    "other_region": "autre région ({region}) que l'espace",
-    "not_running": "en création ou en erreur",
-    "connected_elsewhere": "connectée à un autre espace Monitor de l'organisation",
+    "other_region": tr("other region ({region}) than the workspace"),
+    "not_running": tr("being created or in error"),
+    "connected_elsewhere": tr("connected to another Monitor workspace of the organization"),
 }
 _STALE = {
-    "workspace_inactive": "espace inactif : collecte suspendue",
-    "no_recent_collection": "en attente : aucune collecte depuis 5 min",
+    "workspace_inactive": tr("inactive workspace: collection suspended"),
+    "no_recent_collection": tr("pending: no collection for 5 min"),
 }
 SOURCES_PAR_REQUETE_MAX = 50
-_SOURCE_ARG_HELP = "Nom ou UUID de la ressource (ou UUID de sa source)"
-_SOURCES_ARG = typer.Argument(..., metavar="NOM|ID...", help=_SOURCE_ARG_HELP)
+_TYPE_HELP = tr("Type, if the name is ambiguous")
+_SOURCE_ARG_HELP = tr("Name or UUID of the resource (or UUID of its source)")
+_SOURCES_ARG = typer.Argument(..., metavar="NAME|ID...", help=_SOURCE_ARG_HELP)
 
 
 def _type_label(type_: Any) -> str:
@@ -1579,6 +1607,18 @@ def _type_label(type_: Any) -> str:
 #: Libellé affiché (« Load balancer », « Passerelle VPN ») → valeur de l'API :
 #: `--type` accepte aussi ce que montrent les tableaux.
 _TYPE_PAR_LIBELLE = {libelle.lower(): type_ for type_, libelle in _TYPE_LABELS.items()}
+# Libellés français acceptés quelle que soit la langue : les scripts écrits
+# quand la CLI était en français continuent de marcher.
+_TYPE_PAR_LIBELLE |= {
+    "base de données": "database",  # noqa: i18n
+    "passerelle vpn": "vpn_gateway",
+    "cluster ccks": "ccks_cluster",
+    "adresse surveillée": "probe",  # noqa: i18n
+    "database": "database",
+    "vpn gateway": "vpn_gateway",
+    "ccks cluster": "ccks_cluster",
+    "monitored address": "probe",
+}
 
 
 def _norm_type(value: str | None) -> str | None:
@@ -1620,7 +1660,8 @@ def _filter_type(cands: list[dict[str, Any]], type_: str | None) -> list[dict[st
         return cands
     connus = set(_SOURCE_TYPES) | {str(c.get("type")) for c in cands}
     if type_ not in connus:
-        raise _fail(f"--type inconnu : {type_!r} (types : {', '.join(sorted(connus))}).")
+        raise _fail(tr("Unknown --type: {value} (types: {types}).").format(
+            value=repr(type_), types=", ".join(sorted(connus))))
     return [c for c in cands if c.get("type") == type_]
 
 
@@ -1637,36 +1678,41 @@ def _find_candidate(cands: list[dict[str, Any]], ref: str, type_: str | None) ->
     if len(trouves) == 1:
         return trouves[0]
     if not trouves:
-        de_type = f" de type {type_}" if type_ else ""
-        raise _erreur(f"Aucune ressource connectable '{escape(ref)}'{escape(de_type)} dans cet "
-                      "espace (`cetic monitor source list`).")
+        if type_:
+            message = tr("No connectable resource '{ref}' of type {type} in this "
+                         "workspace (`cetic monitor source list`).")
+        else:
+            message = tr("No connectable resource '{ref}' in this workspace "
+                         "(`cetic monitor source list`).")
+        raise _erreur(message.format(ref=escape(ref), type=escape(str(type_))))
     types = sorted({str(c.get("type")) for c in trouves})
     if len(types) > 1:
-        raise _erreur(f"Plusieurs ressources s'appellent '{escape(ref)}' "
-                      f"({escape(', '.join(types))}) : précisez --type ou donnez l'UUID.")
+        raise _erreur(tr("Several resources are named '{ref}' ({types}): give --type or "
+                         "the UUID.").format(ref=escape(ref), types=escape(", ".join(types))))
     # Même type, même nom : --type n'y change rien, seul l'UUID désigne.
     ids = ", ".join(str(c.get("id")) for c in trouves)
-    raise _erreur(f"Plusieurs ressources {escape(_type_label(types[0]))} s'appellent "
-                  f"'{escape(ref)}' : donnez l'UUID ({escape(ids)}).")
+    raise _erreur(tr("Several {type} resources are named '{ref}': give the UUID "
+                     "({ids}).").format(type=escape(_type_label(types[0])), ref=escape(ref),
+                                        ids=escape(ids)))
 
 
 def _reason(c: dict[str, Any]) -> str:
     raison = c.get("reason")
     modele = _REASONS.get(str(raison))
     if modele is None:
-        return str(raison) if raison else "non éligible"
+        return str(raison) if raison else tr("not eligible")
     return modele.format(region=c.get("region"))
 
 
 def _logs_cell(c: dict[str, Any]) -> str:
     s = c.get("source")
     if s is None:
-        return "—"
+        return "-"
     if c.get("type") in _LOGS_INCLUS:
-        return "inclus"
+        return tr("included")
     logs = s.get("logs") or {}
     if not s.get("logs_enabled") and logs.get("status") in (None, "off"):
-        return "coupés" if c.get("logs_available") else "—"
+        return tr("off") if c.get("logs_available") else "-"
     statut = str(logs.get("status") or "installing")
     texte = _LOGS_STATUS.get(statut, statut)
     total = logs.get("machines_total")
@@ -1680,7 +1726,9 @@ def _logs_cell(c: dict[str, Any]) -> str:
 def _supervision(c: dict[str, Any]) -> str:
     s = c.get("source")
     if s is None:
-        return "connectable" if c.get("eligible") else f"non connectable : {_reason(c)}"
+        if c.get("eligible"):
+            return tr("connectable")
+        return tr("not connectable: {reason}").format(reason=_reason(c))
     statut = str(s.get("status"))
     texte = _SOURCE_STATUS.get(statut, statut)
     if s.get("stale") and s.get("stale_reason"):
@@ -1691,9 +1739,9 @@ def _supervision(c: dict[str, Any]) -> str:
 def _candidate_row(c: dict[str, Any]) -> dict[str, Any]:
     return {
         "type": _type_label(c.get("type")),
-        "nom": escape(str(c.get("name"))),
+        "name": escape(str(c.get("name"))),
         "id": c.get("id"),
-        "région": c.get("region"),
+        "region": c.get("region"),
         "instances": c.get("instance_count"),
         "supervision": escape(_supervision(c)),
         "logs": escape(_logs_cell(c)),
@@ -1701,22 +1749,20 @@ def _candidate_row(c: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-@source_app.command(name="list")
+@source_app.command(name="list", help=tr(
+    "Resources of the organization connectable to the workspace, and their state.\n\n"
+    "Only the families you can read are listed, plus the ones already connected "
+    "to the workspace."))
 def list_sources(
     workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
     type_: str | None = typer.Option(
         None, "--type", "-t",
-        help="vm, vm_scale_set, container, container_scale_set, database, vpn_gateway, "
-             "registry, load_balancer, application_gateway, bastion (ou vmss, css, db, vpn, "
-             "lb, appgw)"),
-    connected: bool = typer.Option(False, "--connected", help="Seulement les ressources "
-                                   "connectées à l'espace"),
+        help=tr("vm, vm_scale_set, container, container_scale_set, database, vpn_gateway, "
+                "registry, load_balancer, application_gateway, bastion (or vmss, css, db, vpn, "
+                "lb, appgw)")),
+    connected: bool = typer.Option(False, "--connected",
+                                   help=tr("Only the resources connected to the workspace")),
 ) -> None:
-    """Ressources de l'organisation connectables à l'espace, et leur état.
-
-    Seules les familles que vous pouvez consulter sont listées, plus celles
-    déjà connectées à l'espace.
-    """
     cands = _filter_type(_candidates(_workspace_path(workspace)), _norm_type(type_))
     if connected:
         cands = [c for c in cands if c.get("source") is not None]
@@ -1724,21 +1770,23 @@ def list_sources(
         render_list(cands, title="", columns=[])
         return
     rows = [_candidate_row(c) for c in cands]
-    columns = [("type", "Type"), ("nom", "Nom"), ("id", "ID"), ("région", "Région")]
+    columns = [("type", "Type"), ("name", tr("Name")), ("id", "ID"), ("region", tr("Region"))]
     if any(c.get("instance_count") is not None for c in cands):
         columns.append(("instances", "Instances"))
-    columns += [("supervision", "Supervision"), ("logs", "Logs")]
-    titre = "Ressources connectées" if connected else "Ressources connectables"
-    render_list(rows, title=f"{titre} ({len(rows)})", columns=columns)
+    columns += [("supervision", tr("Monitoring")), ("logs", "Logs")]
+    if connected:
+        titre = tr("Connected resources ({count})")
+    else:
+        titre = tr("Connectable resources ({count})")
+    render_list(rows, title=titre.format(count=len(rows)), columns=columns)
 
 
-@source_app.command(name="get")
+@source_app.command(name="get", help=tr("State of a resource: eligibility, collection, logs."))
 def get_source(
-    resource: str = typer.Argument(..., metavar="NOM|ID", help=_SOURCE_ARG_HELP),
+    resource: str = typer.Argument(..., metavar="NAME|ID", help=_SOURCE_ARG_HELP),
     workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
-    type_: str | None = typer.Option(None, "--type", "-t", help="Type, si le nom est ambigu"),
+    type_: str | None = typer.Option(None, "--type", "-t", help=_TYPE_HELP),
 ) -> None:
-    """État d'une ressource : éligibilité, collecte, logs."""
     c = _find_candidate(_candidates(_workspace_path(workspace)), resource, _norm_type(type_))
     if _structured():
         render_one(c, title="")
@@ -1747,24 +1795,24 @@ def get_source(
     logs = s.get("logs") or {}
     champs: dict[str, Any] = {
         "type": _type_label(c.get("type")),
-        "nom": c.get("name"),
+        tr("name"): c.get("name"),
         "id": c.get("id"),
-        "région": c.get("region"),
+        tr("region"): c.get("region"),
         "plan": c.get("plan"),
         "instances": c.get("instance_count"),
-        "statut de la ressource": c.get("status"),
-        "supervision": _supervision(c),
-        "échantillons par minute (estimés)": c.get("estimated_samples_per_min"),
+        tr("resource status"): c.get("status"),
+        tr("monitoring"): _supervision(c),
+        tr("samples per minute (estimated)"): c.get("estimated_samples_per_min"),
     }
     if s:
         champs |= {
             "source": s.get("id"),
-            "connectée le": s.get("created_at"),
-            "dernière collecte": s.get("last_collected_at"),
-            "erreur de collecte": (f"{s.get('error_code')} : {s.get('error_message')}"
-                                   if s.get("error_code") else s.get("error_message")),
+            tr("connected at"): s.get("created_at"),
+            tr("last collection"): s.get("last_collected_at"),
+            tr("collection error"): (f"{s.get('error_code')}: {s.get('error_message')}"
+                                     if s.get("error_code") else s.get("error_message")),
             "logs": _logs_cell(c),
-            "erreur des logs": logs.get("error_message"),
+            tr("logs error"): logs.get("error_message"),
         }
     render_one({k: _escaped(v) for k, v in champs.items() if v is not None},
                title=f"{_type_label(c.get('type'))} {escape(str(c.get('name')))}")
@@ -1772,20 +1820,18 @@ def get_source(
         rprint(f"[dim]{escape(_LOGS_SANS_AGENT[str(c['type'])])}[/dim]")
 
 
-@source_app.command(name="connect")
+@source_app.command(name="connect", help=tr(
+    "Connect 1 to 50 resources to an active workspace, all or nothing.\n\n"
+    "The collection of the metrics starts within a minute, without an agent. "
+    "The resources must be in the region of the workspace and feed no other "
+    "workspace. The data sent is charged (ingestion)."))
 def connect_sources(
     resources: list[str] = _SOURCES_ARG,
     workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
     type_: str | None = typer.Option(
         None, "--type", "-t",
-        help="Type, si un nom est ambigu (s'applique à toutes les ressources nommées)"),
+        help=tr("Type, if a name is ambiguous (applies to all the named resources)")),
 ) -> None:
-    """Connecte 1 à 50 ressources à un espace actif, tout ou rien.
-
-    La collecte des métriques démarre dans la minute, sans agent. Les
-    ressources doivent être dans la région de l'espace et n'alimenter aucun
-    autre espace. Les données envoyées sont payantes (ingestion).
-    """
     ws_path = _workspace_path(workspace)
     cands = _candidates(ws_path)
     voulus: dict[tuple[str, str], dict[str, Any]] = {}
@@ -1797,16 +1843,18 @@ def connect_sources(
     refusees = [c for c in a_connecter if not c.get("eligible")]
     if refusees:
         for c in refusees:
-            _err.print(f"[red]{escape(_type_label(c.get('type')))} '{escape(str(c.get('name')))}' "
-                       f"non connectable : {escape(_reason(c))}.[/red]")
+            _err.print("[red]" + tr("{type} '{name}' not connectable: {reason}.").format(
+                type=escape(_type_label(c.get("type"))), name=escape(str(c.get("name"))),
+                reason=escape(_reason(c))) + "[/red]")
         raise typer.Exit(1)
     if len(a_connecter) > SOURCES_PAR_REQUETE_MAX:
-        raise _fail(f"Au plus {SOURCES_PAR_REQUETE_MAX} ressources par commande "
-                    f"({len(a_connecter)} demandées).")
+        raise _fail(tr("At most {max} resources per command ({count} requested).").format(
+            max=SOURCES_PAR_REQUETE_MAX, count=len(a_connecter)))
     if not _structured():
         for c in deja:
-            rprint(f"[yellow]Déjà connectée à l'espace : {escape(_type_label(c.get('type')))} "
-                   f"'{escape(str(c.get('name')))}'[/yellow]")
+            rprint("[yellow]" + tr("Already connected to the workspace: {type} '{name}'").format(
+                type=escape(_type_label(c.get("type"))), name=escape(str(c.get("name"))))
+                   + "[/yellow]")
     if not a_connecter:
         if _structured():
             render_list([], title="", columns=[])
@@ -1820,82 +1868,90 @@ def connect_sources(
         render_list(creees, title="", columns=[])
         return
     for c in a_connecter:
-        rprint(f"[green]✓[/green] Connectée : {escape(_type_label(c.get('type')))} "
-               f"[bold]{escape(str(c.get('name')))}[/bold]")
-    rprint("[dim]Collecte au plus tard dans la minute (statut activation…, puis connectée) : "
-           "cetic monitor source list --connected[/dim]")
+        rprint("[green]✓[/green] " + tr("Connected: {type} {name}").format(
+            type=escape(_type_label(c.get("type"))),
+            name=f"[bold]{escape(str(c.get('name')))}[/bold]"))
+    rprint("[dim]" + tr("Collection within a minute at most (status activating…, then "
+                        "connected): cetic monitor source list --connected") + "[/dim]")
     if any(c.get("logs_available") for c in a_connecter):
-        rprint("[dim]Logs par agent (VM, containers) : cetic monitor source logs NOM --enable[/dim]")
+        rprint("[dim]" + tr("Agent logs (VM, containers): cetic monitor source logs NAME "
+                            "--enable") + "[/dim]")
 
 
-@source_app.command(name="disconnect")
+@source_app.command(name="disconnect", help=tr(
+    "Disconnect a resource: the collection stops, the data received stays in "
+    "the workspace until the end of its retention. Also turns off its logs."))
 def disconnect_source(
-    resource: str = typer.Argument(..., metavar="NOM|ID", help=_SOURCE_ARG_HELP),
+    resource: str = typer.Argument(..., metavar="NAME|ID", help=_SOURCE_ARG_HELP),
     workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
-    type_: str | None = typer.Option(None, "--type", "-t", help="Type, si le nom est ambigu"),
-    yes: bool = typer.Option(False, "--yes", "-y"),
+    type_: str | None = typer.Option(None, "--type", "-t", help=_TYPE_HELP),
+    yes: bool = typer.Option(False, "--yes", "-y", help=_YES_HELP),
 ) -> None:
-    """Déconnecte une ressource : la collecte s'arrête, les données reçues restent
-    dans l'espace jusqu'à la fin de leur rétention. Coupe aussi ses logs."""
     ws_path = _workspace_path(workspace)
     c = _find_candidate(_candidates(ws_path), resource, _norm_type(type_))
     s = c.get("source")
     libelle = f"{_type_label(c.get('type'))} '{c.get('name')}'"
     if s is None:
-        raise _erreur(f"{escape(libelle)} n'est pas connectée à cet espace.")
+        raise _erreur(tr("{resource} is not connected to this workspace.").format(
+            resource=escape(libelle)))
     if not yes:
-        suite = " Ses logs par agent seront coupés et l'agent retiré." if s.get("logs_enabled") else ""
-        _confirm(f"Déconnecter {libelle} de l'espace ?{suite}")
+        if s.get("logs_enabled"):
+            question = tr("Disconnect {resource} from the workspace? Its agent logs will be "
+                          "turned off and the agent removed.")
+        else:
+            question = tr("Disconnect {resource} from the workspace?")
+        _confirm(question.format(resource=libelle))
     try:
         client.delete(f"{ws_path}/sources/{s.get('id')}")
     except client.APIError as e:
         raise _probe_bail(e) from e
     if not _structured():  # 204 : aucun JSON à rendre
-        rprint(f"[green]✓[/green] Déconnectée : {escape(libelle)}")
+        rprint("[green]✓[/green] " + tr("Disconnected: {resource}").format(
+            resource=escape(libelle)))
 
 
-@source_app.command(name="logs")
+@source_app.command(name="logs", help=tr(
+    "Turn on or off the agent logs of a connected resource.\n\n"
+    "Only for VMs, containers and their scale sets: CCP installs an agent in "
+    "each machine (Linux with systemd). The ingested logs are charged. The "
+    "metrics go on in all cases."))
 def source_logs(
-    resource: str = typer.Argument(..., metavar="NOM|ID", help=_SOURCE_ARG_HELP),
+    resource: str = typer.Argument(..., metavar="NAME|ID", help=_SOURCE_ARG_HELP),
     enable: bool = typer.Option(..., "--enable/--disable",
-                                help="Installer l'agent de logs, ou le retirer"),
+                                help=tr("Install the logs agent, or remove it")),
     workspace: str = typer.Option(..., "--workspace", "-w", help=_WS_OPTION_HELP),
-    type_: str | None = typer.Option(None, "--type", "-t", help="Type, si le nom est ambigu"),
-    yes: bool = typer.Option(False, "--yes", "-y"),
+    type_: str | None = typer.Option(None, "--type", "-t", help=_TYPE_HELP),
+    yes: bool = typer.Option(False, "--yes", "-y", help=_YES_HELP),
 ) -> None:
-    """Active ou coupe les logs par agent d'une ressource connectée.
-
-    Réservé aux VM, containers et leurs scale sets : CCP installe un agent
-    dans chaque machine (Linux avec systemd). Les logs ingérés sont payants.
-    Les métriques continuent dans tous les cas.
-    """
     ws_path = _workspace_path(workspace)
     c = _find_candidate(_candidates(ws_path), resource, _norm_type(type_))
     s = c.get("source")
     libelle = f"{_type_label(c.get('type'))} '{c.get('name')}'"
     if s is None:
-        raise _erreur(f"{escape(libelle)} n'est pas connectée à cet espace : "
-                      "`cetic monitor source connect` d'abord.")
+        raise _erreur(tr("{resource} is not connected to this workspace: "
+                         "`cetic monitor source connect` first.").format(resource=escape(libelle)))
     if enable and not c.get("logs_available"):
         # Même refus que l'API (409 `monitor_logs_non_disponibles` ou
         # `monitor_logs_indisponible`), sans l'appeler.
         motif = _LOGS_SANS_AGENT.get(str(c.get("type")),
-                                     "Les logs par agent ne sont pas encore disponibles.")
-        raise _erreur(f"Logs par agent non proposés pour {escape(libelle)}. {escape(motif)}")
+                                     tr("Agent logs are not available yet."))
+        raise _erreur(tr("Agent logs not offered for {resource}. {reason}").format(
+            resource=escape(libelle), reason=escape(motif)))
     if not enable and not s.get("logs_enabled"):
         if _structured():
             render_one(s, title="")
         else:
-            rprint(f"[yellow]Logs déjà coupés : {escape(libelle)}[/yellow]")
+            rprint("[yellow]" + tr("Logs already off: {resource}").format(
+                resource=escape(libelle)) + "[/yellow]")
         return
     if enable and not yes and not s.get("logs_enabled"):
         estimation = c.get("estimated_logs_gb_per_month")
         prix = c.get("logs_price_cents_per_gb")
         cout = ""
         if estimation and prix is not None:
-            cout = (f" Estimation : {estimation:g} Go/mois, soit environ "
-                    f"{estimation * prix / 100:.2f} € par mois.")
-        _confirm(f"Installer l'agent de logs dans {libelle} ?{cout}")
+            cout = " " + tr("Estimate: {volume} GB/month, about {cost} € per month.").format(
+                volume=f"{estimation:g}", cost=f"{estimation * prix / 100:.2f}")
+        _confirm(tr("Install the logs agent in {resource}?").format(resource=libelle) + cout)
     try:
         r = client.put(f"{ws_path}/sources/{s.get('id')}/logs", json={"enabled": enable})
     except client.APIError as e:
@@ -1904,5 +1960,5 @@ def source_logs(
         render_one(r, title="")
         return
     etat = _logs_cell({**c, "source": r})
-    rprint(f"[green]✓[/green] Logs {'activés' if enable else 'coupés'} : {escape(libelle)} "
-           f"({escape(etat)})")
+    message = tr("Logs on: {resource} ({state})") if enable else tr("Logs off: {resource} ({state})")
+    rprint("[green]✓[/green] " + message.format(resource=escape(libelle), state=escape(etat)))

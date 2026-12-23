@@ -30,6 +30,7 @@ from cetic._load import _load_policy_file
 from cetic._resolve import resolve_id, resolve_principal
 from cetic.commands._render import render_list, render_one
 from cetic._auth_hint import NON_AUTHENTIFIE
+from cetic.i18n import tr
 
 
 IAM_ROLES_PATH = "/v1/iam/roles"
@@ -40,9 +41,9 @@ IAM_PRINCIPALS_PATH = "/v1/iam/principals"
 PRINCIPAL_TYPES = ("org_member", "api_key", "service_account", "ccks_workload")
 
 
-app = typer.Typer(help="IAM Roles v1 — gestion des rôles et permissions")
-roles_app = typer.Typer(help="Rôles IAM (custom + built-in)")
-builtins_app = typer.Typer(help="Catalogue des rôles built-in CETIC")
+app = typer.Typer(help=tr("IAM Roles v1: roles and permissions management"))
+roles_app = typer.Typer(help=tr("IAM roles (custom + built-in)"))
+builtins_app = typer.Typer(help=tr("Catalog of the CETIC built-in roles"))
 app.add_typer(roles_app, name="roles")
 app.add_typer(builtins_app, name="built-ins")
 
@@ -61,20 +62,20 @@ def _format_api_error(e: client.APIError) -> str:
     if e.status_code == 401:
         return NON_AUTHENTIFIE
     if e.status_code == 403:
-        return "Accès refusé — droits insuffisants pour cette opération."
+        return tr("Access denied: insufficient rights for this operation.")
     if e.status_code == 404:
-        return "Ressource introuvable."
+        return tr("Resource not found.")
     if e.status_code == 409:
-        return f"Conflit : {e.detail}"
+        return tr("Conflict: {detail}").format(detail=e.detail)
     if e.status_code == 422:
-        return f"Données invalides : {e.detail}"
+        return tr("Invalid data: {detail}").format(detail=e.detail)
     if e.status_code >= 500:
-        return f"Erreur serveur ({e.status_code}). Réessayez plus tard."
-    return e.detail or f"Erreur HTTP {e.status_code}"
+        return tr("Server error ({status}). Try again later.").format(status=e.status_code)
+    return e.detail or tr("HTTP error {status}").format(status=e.status_code)
 
 
 def _bail(e: client.APIError) -> typer.Exit:
-    rprint(f"[red]Erreur : {_format_api_error(e)}[/red]")
+    rprint("[red]" + tr("Error: {detail}").format(detail=_format_api_error(e)) + "[/red]")
     return typer.Exit(1)
 
 
@@ -86,7 +87,8 @@ def _redact_role(item: dict[str, Any]) -> dict[str, Any]:
     """Cache `policy_document` (sauf si --reveal-policy)."""
     out = dict(item)
     if out.get("policy_document"):
-        out["policy_document"] = "<masqué — utilisez --reveal-policy>"
+        # Valeur aussi rendue en JSON : non traduite.
+        out["policy_document"] = "<hidden: use --reveal-policy>"
     return out
 
 
@@ -95,14 +97,14 @@ def _redact_role(item: dict[str, Any]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-@roles_app.command(name="list")
+@roles_app.command(name="list", help=tr(
+    "List the IAM roles visible to the tenant (custom + built-ins)."))
 def roles_list(
-    built_in: bool = typer.Option(False, "--built-in", help="Filtre : built-ins uniquement"),
-    custom: bool = typer.Option(False, "--custom", help="Filtre : rôles custom uniquement"),
+    built_in: bool = typer.Option(False, "--built-in", help=tr("Filter: built-ins only")),
+    custom: bool = typer.Option(False, "--custom", help=tr("Filter: custom roles only")),
 ) -> None:
-    """Liste les rôles IAM visibles par le tenant (custom + built-ins)."""
     if built_in and custom:
-        rprint("[red]Les flags --built-in et --custom sont mutuellement exclusifs.[/red]")
+        rprint("[red]" + tr("The --built-in and --custom flags are mutually exclusive.") + "[/red]")
         raise typer.Exit(1)
     params: dict[str, Any] = {}
     if built_in:
@@ -119,55 +121,51 @@ def roles_list(
             "name": r["name"],
             "kind": "built-in" if r.get("is_built_in") else "custom",
             "statements": str(len((r.get("policy_document") or {}).get("statements") or [])),
-            "description": (r.get("description") or "—"),
+            "description": (r.get("description") or "-"),
         }
         for r in items
     ]
     render_list(
         rows,
-        title=f"Rôles IAM ({len(rows)})",
+        title=tr("IAM roles ({count})").format(count=len(rows)),
         columns=[
             ("id", "ID"),
-            ("name", "Nom"),
-            ("kind", "Type"),
+            ("name", tr("Name")),
+            ("kind", tr("Type")),
             ("statements", "Stmts"),
             ("description", "Description"),
         ],
     )
 
 
-@roles_app.command()
+@roles_app.command(help=tr("Details of an IAM role. Policy hidden by default."))
 def get(
     id_or_name: str = typer.Argument(..., metavar="ID|NAME"),
     reveal_policy: bool = typer.Option(
         False, "--reveal-policy",
-        help="Affiche le `policy_document` complet (masqué par défaut)",
+        help=tr("Show the full `policy_document` (hidden by default)"),
     ),
 ) -> None:
-    """Détails d'un rôle IAM. Policy masquée par défaut."""
     rid = _resolve_role(id_or_name)
     try:
         role = client.get(f"{IAM_ROLES_PATH}/{rid}")
     except client.APIError as e:
         raise _bail(e) from e
     payload = role if reveal_policy else _redact_role(role)
-    render_one(payload, title=f"Rôle {role.get('name', rid)}")
+    render_one(payload, title=tr("Role {name}").format(name=role.get("name", rid)))
 
 
-@roles_app.command()
+@roles_app.command(help=tr(
+    "Create a custom IAM role from a JSON policy file. The ARNs in `resources` "
+    "are validated by the CLI (strict parsing) BEFORE the API call."))
 def create(
     name: str = typer.Option(..., "--name", "-n"),
     policy_file: str = typer.Option(
         ..., "--policy-file",
-        help="Fichier JSON contenant le policy_document",
+        help=tr("JSON file holding the policy_document"),
     ),
     description: str | None = typer.Option(None, "--description", "-d"),
 ) -> None:
-    """Crée un rôle IAM custom à partir d'un fichier policy JSON.
-
-    Les ARN dans `resources` sont validés côté CLI (parse strict)
-    AVANT l'appel API.
-    """
     doc = _load_policy_file(policy_file)
     body: dict[str, Any] = {"name": name, "policy_document": doc}
     if description is not None:
@@ -176,24 +174,23 @@ def create(
         role = client.post(IAM_ROLES_PATH, json=body)
     except client.APIError as e:
         raise _bail(e) from e
-    rprint(f"[green]✓[/green] Rôle créé : [bold]{role['name']}[/bold] ({role['id']})")
+    rprint("[green]✓[/green] " + tr("Role created: [bold]{name}[/bold] ({id})").format(
+        name=role["name"], id=role["id"]))
 
 
-@roles_app.command()
+@roles_app.command(help=tr("Change a custom role. Refused on the built-ins (403)."))
 def update(
     id_or_name: str = typer.Argument(..., metavar="ID|NAME"),
     policy_file: str | None = typer.Option(
         None, "--policy-file",
-        help="Nouveau policy_document JSON (remplace)",
+        help=tr("New JSON policy_document (replaces)"),
     ),
     description: str | None = typer.Option(None, "--description", "-d"),
 ) -> None:
-    """Modifie un rôle custom. Refusé sur les built-ins (403)."""
     if policy_file is None and description is None:
-        rprint(
-            "[red]Aucune modification demandée. "
-            "Fournissez `--policy-file` et/ou `--description`.[/red]"
-        )
+        rprint("[red]" + tr(
+            "No change requested. Pass `--policy-file` and/or `--description`."
+        ) + "[/red]")
         raise typer.Exit(1)
     body: dict[str, Any] = {}
     if policy_file is not None:
@@ -205,23 +202,23 @@ def update(
         role = client.patch(f"{IAM_ROLES_PATH}/{rid}", json=body)
     except client.APIError as e:
         raise _bail(e) from e
-    rprint(f"[green]✓[/green] Rôle mis à jour : [bold]{role.get('name', rid)}[/bold]")
+    rprint("[green]✓[/green] " + tr("Role updated: [bold]{name}[/bold]").format(
+        name=role.get("name", rid)))
 
 
-@roles_app.command()
+@roles_app.command(help=tr("Delete a custom role. Refused if assignments exist (409)."))
 def delete(
     id_or_name: str = typer.Argument(..., metavar="ID|NAME"),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Supprime un rôle custom. Refusé si des assignments existent (409)."""
     rid = _resolve_role(id_or_name)
-    if not yes and not typer.confirm(f"Supprimer le rôle {id_or_name} ?"):
+    if not yes and not typer.confirm(tr("Delete role {name}?").format(name=id_or_name)):
         raise typer.Abort()
     try:
         client.delete(f"{IAM_ROLES_PATH}/{rid}")
     except client.APIError as e:
         raise _bail(e) from e
-    rprint("[green]✓[/green] Rôle supprimé.")
+    rprint("[green]✓[/green] " + tr("Role deleted."))
 
 
 # ---------------------------------------------------------------------------
@@ -231,31 +228,29 @@ def delete(
 
 def _validate_principal_type(value: str) -> str:
     if value not in PRINCIPAL_TYPES:
-        rprint(
-            f"[red]--principal-type doit être un de {list(PRINCIPAL_TYPES)} "
-            f"(reçu {value!r}).[/red]"
-        )
+        rprint("[red]" + tr("--principal-type must be one of {allowed} (got {value}).").format(
+            allowed=list(PRINCIPAL_TYPES), value=repr(value)) + "[/red]")
         raise typer.Exit(1)
     return value
 
 
-@roles_app.command()
+@roles_app.command(help=tr(
+    "Attach a role to a principal (member / api_key / service_account / ccks_workload)."))
 def attach(
     role_id_or_name: str = typer.Argument(..., metavar="ROLE_ID|NAME"),
     principal_type: str = typer.Option(
         ..., "--principal-type",
-        help=f"Type de principal : {' | '.join(PRINCIPAL_TYPES)}",
+        help=tr("Principal type: {types}").format(types=" | ".join(PRINCIPAL_TYPES)),
     ),
     principal_id: str = typer.Option(
         ..., "--principal-id",
-        help="UUID ou nom/email du principal (résolu via /v1/api-keys, /v1/members, etc.)",
+        help=tr("UUID or name/email of the principal (resolved via /v1/api-keys, /v1/members, etc.)"),
     ),
     expires_at: str | None = typer.Option(
         None, "--expires-at",
-        help="Date ISO 8601 d'expiration (ex: 2027-05-10T00:00:00Z)",
+        help=tr("ISO 8601 expiration date (e.g. 2027-05-10T00:00:00Z)"),
     ),
 ) -> None:
-    """Attache un rôle à un principal (member / api_key / service_account / ccks_workload)."""
     ptype = _validate_principal_type(principal_type)
     pid = resolve_principal(ptype, principal_id)
     role_id = _resolve_role(role_id_or_name)
@@ -267,26 +262,19 @@ def attach(
         a = client.post(f"{IAM_ROLES_PATH}/{role_id}/assignments", json=body)
     except client.APIError as e:
         raise _bail(e) from e
-    rprint(
-        f"[green]✓[/green] Rôle attaché : assignment [bold]{a['id']}[/bold] "
-        f"({ptype} → {pid[:8]})"
-    )
+    rprint("[green]✓[/green] " + tr(
+        "Role attached: assignment [bold]{id}[/bold] ({type} → {principal})"
+    ).format(id=a["id"], type=ptype, principal=pid[:8]))
 
 
-@roles_app.command()
+# L'API expose `DELETE /v1/iam/roles/{role_id}/assignments/{id}` : la CLI
+# cherche d'abord le rôle qui porte l'assignment parmi les rôles du tenant.
+@roles_app.command(help=tr("Detach a role from a principal (by assignment ID)."))
 def detach(
-    assignment_id: str = typer.Argument(..., help="UUID de l'assignment à supprimer"),
+    assignment_id: str = typer.Argument(..., help=tr("UUID of the assignment to delete")),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Détache un rôle d'un principal (par ID d'assignment).
-
-    Note : l'API expose `DELETE /v1/iam/roles/{role_id}/assignments/{id}`.
-    Le CLI résout d'abord l'assignment côté serveur via une recherche
-    cross-roles (peut nécessiter plusieurs tentatives si l'ID seul est
-    fourni — pour optimiser, fournir aussi `--role` n'est pas requis :
-    on liste les rôles attachés au tenant et on cherche l'assignment).
-    """
-    if not yes and not typer.confirm(f"Détacher l'assignment {assignment_id} ?"):
+    if not yes and not typer.confirm(tr("Detach assignment {id}?").format(id=assignment_id)):
         raise typer.Abort()
     # Trouver le role_id qui contient cet assignment.
     try:
@@ -303,15 +291,14 @@ def detach(
             role_id_found = r["id"]
             break
     if role_id_found is None:
-        rprint(
-            f"[red]Assignment {assignment_id} introuvable parmi les rôles du tenant.[/red]"
-        )
+        rprint("[red]" + tr("Assignment {id} not found among the roles of the tenant.").format(
+            id=assignment_id) + "[/red]")
         raise typer.Exit(1)
     try:
         client.delete(f"{IAM_ROLES_PATH}/{role_id_found}/assignments/{assignment_id}")
     except client.APIError as e:
         raise _bail(e) from e
-    rprint("[green]✓[/green] Assignment supprimé.")
+    rprint("[green]✓[/green] " + tr("Assignment deleted."))
 
 
 # ---------------------------------------------------------------------------
@@ -319,9 +306,9 @@ def detach(
 # ---------------------------------------------------------------------------
 
 
-@builtins_app.command(name="list")
+@builtins_app.command(name="list", help=tr(
+    "List the 10 CETIC built-in roles (AdminAll, RegistryAdmin, ...)."))
 def builtins_list() -> None:
-    """Liste les 10 rôles built-in CETIC (AdminAll, RegistryAdmin, ...)."""
     try:
         items = client.get(IAM_BUILT_INS_PATH)
     except client.APIError as e:
@@ -331,16 +318,16 @@ def builtins_list() -> None:
             "id": r["id"],
             "name": r["name"],
             "statements": str(len((r.get("policy_document") or {}).get("statements") or [])),
-            "description": (r.get("description") or "—"),
+            "description": (r.get("description") or "-"),
         }
         for r in items
     ]
     render_list(
         rows,
-        title=f"Built-in roles ({len(rows)})",
+        title=tr("Built-in roles ({count})").format(count=len(rows)),
         columns=[
             ("id", "ID"),
-            ("name", "Nom"),
+            ("name", tr("Name")),
             ("statements", "Stmts"),
             ("description", "Description"),
         ],
@@ -352,27 +339,25 @@ def builtins_list() -> None:
 # ---------------------------------------------------------------------------
 
 
-@app.command(name="who-am-i")
+@app.command(name="who-am-i", help=tr(
+    "Show the current identity of the caller (from /v1/tenants/me). With "
+    "`--effective-permissions`, list the statements (effect / actions / resources) "
+    "resolved by the server-side evaluator."))
 def who_am_i(
     effective_permissions: bool = typer.Option(
         False, "--effective-permissions",
-        help="Affiche aussi les statements effectifs résolus côté serveur",
+        help=tr("Also show the effective statements resolved by the server"),
     ),
 ) -> None:
-    """Affiche l'identité courante du caller (depuis /v1/tenants/me).
-
-    Avec `--effective-permissions`, liste les statements (effect / actions /
-    resources) résolus par l'évaluateur côté serveur.
-    """
     try:
         me = client.get("/v1/tenants/me")
     except client.APIError as e:
         raise _bail(e) from e
-    rprint(f"[bold]Email[/bold]   : {me.get('email', '—')}")
-    rprint(f"[bold]Tenant[/bold]  : {me.get('id', '—')}")
-    rprint(f"[bold]Statut[/bold]  : {me.get('status', '—')}")
+    rprint("[bold]Email[/bold]   : " + str(me.get("email", "-")))
+    rprint("[bold]Tenant[/bold]  : " + str(me.get("id", "-")))
+    rprint("[bold]" + tr("Status") + "[/bold]  : " + str(me.get("status", "-")))
     if me.get("company_name"):
-        rprint(f"[bold]Société[/bold] : {me['company_name']}")
+        rprint("[bold]" + tr("Company") + "[/bold] : " + str(me["company_name"]))
 
     if not effective_permissions:
         return
@@ -383,7 +368,8 @@ def who_am_i(
     # affiche un message UX.
     email = me.get("email")
     if not email:
-        rprint("[yellow]Impossible de résoudre le principal courant (email manquant).[/yellow]")
+        rprint("[yellow]" + tr("Cannot resolve the current principal (email missing).")
+               + "[/yellow]")
         return
     try:
         members = client.get("/v1/members")
@@ -391,10 +377,10 @@ def who_am_i(
         raise _bail(e) from e
     me_member = next((m for m in members if m.get("email") == email), None)
     if me_member is None:
-        rprint(
-            "[yellow]Aucun assignment IAM résolu — l'identité courante n'est pas "
-            "un membre invité (owner short-circuit, ou auth via API key/SA).[/yellow]"
-        )
+        rprint("[yellow]" + tr(
+            "No IAM assignment resolved: the current identity is not an invited "
+            "member (owner short-circuit, or auth via API key/SA)."
+        ) + "[/yellow]")
         return
     pid = me_member["id"]
     try:
@@ -404,23 +390,23 @@ def who_am_i(
     except client.APIError as e:
         raise _bail(e) from e
     if not perms:
-        rprint("[dim]Aucune permission effective (rôle non assigné).[/dim]")
+        rprint("[dim]" + tr("No effective permission (no role assigned).") + "[/dim]")
         return
     rows = [
         {
-            "role": p.get("role_name", "—"),
-            "effect": p.get("effect", "—"),
+            "role": p.get("role_name", "-"),
+            "effect": p.get("effect", "-"),
             "actions": ",".join(p.get("actions", [])),
             "resources": ",".join(p.get("resources", [])),
-            "sid": p.get("statement_sid") or "—",
+            "sid": p.get("statement_sid") or "-",
         }
         for p in perms
     ]
     render_list(
         rows,
-        title=f"Permissions effectives ({len(rows)})",
+        title=tr("Effective permissions ({count})").format(count=len(rows)),
         columns=[
-            ("role", "Rôle"),
+            ("role", tr("Role")),
             ("effect", "Effect"),
             ("actions", "Actions"),
             ("resources", "Resources"),
@@ -429,33 +415,31 @@ def who_am_i(
     )
 
 
-@app.command()
+@app.command(help=tr(
+    "Simulate an IAM decision for (principal, action, resource). The ARN is validated "
+    "by the CLI (strict parsing) before the POST. The output color reflects the "
+    "decision: green=Allow, red=ExplicitDeny, grey=ImplicitDeny."))
 def simulate(
     action: str = typer.Option(..., "--action",
-                                help="Action testée, ex: registry:Pull, bucket:GetObject"),
+                                help=tr("Action to test, e.g. registry:Pull, bucket:GetObject")),
     resource: str = typer.Option(..., "--resource",
-                                  help="ARN ciblé (ex: arn:ccp:bucket:rnn:UUID:bucket/foo)"),
+                                  help=tr("Target ARN (e.g. arn:ccp:bucket:rnn:UUID:bucket/foo)")),
     principal_type: str | None = typer.Option(
         None, "--principal-type",
-        help=f"Type de principal simulé : {' | '.join(PRINCIPAL_TYPES)} (default: org_member courant)",
+        help=tr("Simulated principal type: {types} (default: current org_member)").format(
+            types=" | ".join(PRINCIPAL_TYPES)),
     ),
     principal_id: str | None = typer.Option(
         None, "--principal-id",
-        help="UUID/nom/email du principal simulé (default: caller)",
+        help=tr("UUID/name/email of the simulated principal (default: caller)"),
     ),
 ) -> None:
-    """Simule une décision IAM pour (principal, action, resource).
-
-    Valide l'ARN côté CLI (parse strict) avant le POST. La couleur de
-    sortie reflète la décision : vert=Allow, rouge=ExplicitDeny,
-    gris=ImplicitDeny.
-    """
     # Validation ARN côté CLI (sauf wildcard global).
     if resource != "*":
         try:
             parse_arn(resource)
         except ValueError as e:
-            rprint(f"[red]ARN invalide : {e}[/red]")
+            rprint("[red]" + tr("Invalid ARN: {error}").format(error=e) + "[/red]")
             raise typer.Exit(1) from e
 
     # Résoudre le principal — fallback sur le caller si non fourni.
@@ -478,18 +462,16 @@ def simulate(
                 members = []
         me_member = next((m for m in members if m.get("email") == email), None)
         if me_member is None:
-            rprint(
-                "[yellow]Impossible de déduire le principal courant — "
-                "fournissez --principal-type et --principal-id.[/yellow]"
-            )
+            rprint("[yellow]" + tr(
+                "Cannot infer the current principal: pass --principal-type and "
+                "--principal-id."
+            ) + "[/yellow]")
             raise typer.Exit(1)
         ptype = "org_member"
         pid = me_member["id"]
     else:
         if principal_type is None or principal_id is None:
-            rprint(
-                "[red]Fournissez à la fois --principal-type et --principal-id.[/red]"
-            )
+            rprint("[red]" + tr("Pass both --principal-type and --principal-id.") + "[/red]")
             raise typer.Exit(1)
         ptype = _validate_principal_type(principal_type)
         pid = resolve_principal(ptype, principal_id)
@@ -513,22 +495,22 @@ def simulate(
     rprint(_format_decision(decision))
     matched = resp.get("matched_statements") or []
     if matched:
-        rprint("\n[bold]Statements évalués[/bold] :")
+        rprint("\n[bold]" + tr("Evaluated statements") + "[/bold]:")
         rows = [
             {
-                "role": m.get("role_name", "—"),
-                "effect": m.get("effect", "—"),
+                "role": m.get("role_name", "-"),
+                "effect": m.get("effect", "-"),
                 "actions": ",".join(m.get("actions", [])),
                 "resources": ",".join(m.get("resources", [])),
-                "sid": m.get("statement_sid") or "—",
+                "sid": m.get("statement_sid") or "-",
             }
             for m in matched
         ]
         render_list(
             rows,
-            title="Permissions effectives",
+            title=tr("Effective permissions"),
             columns=[
-                ("role", "Rôle"),
+                ("role", tr("Role")),
                 ("effect", "Effect"),
                 ("actions", "Actions"),
                 ("resources", "Resources"),

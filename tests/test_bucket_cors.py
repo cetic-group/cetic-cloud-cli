@@ -107,7 +107,7 @@ def test_set_sans_origine(runner, mock_api) -> None:
     mock_api.get(URL).mock(return_value=httpx.Response(200, json=_cfg()))
     r = runner.invoke(app, ["bucket", "cors", "set", BID, "--preset", "read"])
     assert r.exit_code == 1
-    assert "origine" in r.output
+    assert "origin" in r.output
 
 
 def test_set_methode_invalide(runner, mock_api) -> None:
@@ -130,7 +130,7 @@ def test_test_autorise(runner, mock_api) -> None:
         200, json={"allowed": True, "rule_index": 0, "reason": None, "header": None, "ignored_headers": []}))
     r = runner.invoke(app, ["bucket", "cors", "test", BID, "-o", "https://app.example.com"])
     assert r.exit_code == 0, r.output
-    assert "Autorisé" in r.output
+    assert "Allowed" in r.output
 
 
 def test_test_refuse(runner, mock_api) -> None:
@@ -139,4 +139,4 @@ def test_test_refuse(runner, mock_api) -> None:
                    "ignored_headers": ["Origin"]}))
     r = runner.invoke(app, ["bucket", "cors", "test", BID, "-o", "https://app.example.com", "-m", "PUT"])
     assert r.exit_code == 1
-    assert "méthode" in r.output
+    assert "method" in r.output

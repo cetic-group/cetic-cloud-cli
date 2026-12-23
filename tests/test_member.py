@@ -41,7 +41,7 @@ def test_member_orgs_tableau_sans_keyerror(runner, mock_api, monkeypatch) -> Non
     result = runner.invoke(app, ["member", "orgs"])
 
     assert result.exit_code == 0, result.output
-    assert "Comptes accessibles (2)" in result.output
+    assert "Accessible accounts (2)" in result.output
     assert "Exemple SAS" in result.output
 
 
@@ -53,4 +53,4 @@ def test_member_orgs_champs_absents(runner, mock_api, monkeypatch) -> None:
     result = runner.invoke(app, ["member", "orgs"])
 
     assert result.exit_code == 0, result.output
-    assert json.loads(result.output) == [{"tenant_id": "—", "name": "—", "role": "—"}]
+    assert json.loads(result.output) == [{"tenant_id": "-", "name": "-", "role": "-"}]

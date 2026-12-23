@@ -14,7 +14,7 @@ from cetic.main import app
 def test_sso_unknown_provider_rejected(runner):
     result = runner.invoke(app, ["auth", "login", "--sso", "facebook"])
     assert result.exit_code == 1
-    assert "inconnu" in (result.stdout + result.stderr)
+    assert "unknown SSO provider" in (result.stdout + result.stderr)
 
 
 def test_sso_stores_tokens(runner, monkeypatch: pytest.MonkeyPatch):
@@ -107,7 +107,7 @@ def test_login_signale_que_ccp_api_key_prime(runner, mock_api, monkeypatch: pyte
     _cle_valide(mock_api)
     result = runner.invoke(app, ["auth", "login", "--api-key"], input=f"{CLE}\n")
     assert result.exit_code == 0
-    assert "CCP_API_KEY est définie" in result.stderr
+    assert "CCP_API_KEY variable is set" in result.stderr
 
 
 def test_login_api_key_refusee_n_ecrit_rien(runner, mock_api, monkeypatch: pytest.MonkeyPatch):
@@ -118,7 +118,7 @@ def test_login_api_key_refusee_n_ecrit_rien(runner, mock_api, monkeypatch: pytes
     _cle_valide(mock_api, cle="une-autre-cle-valide-xyz")
     result = runner.invoke(app, ["auth", "login", "--api-key"], input=f"{CLE}\n")
     assert result.exit_code == 1
-    assert "refusée" in result.stderr
+    assert "refused" in result.stderr
     assert stored == {}
 
 
@@ -138,7 +138,7 @@ def test_login_api_key_vide(runner, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(auth_cmd.config, "set_value", lambda k, v: stored.__setitem__(k, v))
     result = runner.invoke(app, ["auth", "login", "--api-key"], input="\n")
     assert result.exit_code == 1
-    assert "Aucune clé" in result.stderr
+    assert "No key read" in result.stderr
     assert stored == {}
 
 
@@ -148,7 +148,7 @@ def test_sso_et_api_key_exclusifs(runner, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(auth_cmd, "_login_api_key", lambda: appels.append("cle"))
     result = runner.invoke(app, ["auth", "login", "--sso", "github", "--api-key"])
     assert result.exit_code == 2
-    assert "exclusifs" in result.stderr
+    assert "mutually exclusive" in result.stderr
     assert appels == []
 
 
@@ -249,8 +249,8 @@ def test_login_api_key_403_enregistre_avec_avertissement(
     result = runner.invoke(app, ["auth", "login", "--api-key"], input=f"{CLE}\n")
     assert result.exit_code == 0, result.stdout + result.stderr
     assert stored == {"api_key": CLE, "refresh_token": ""}
-    assert "lire le profil" in result.stderr
-    assert "Clé refusée" not in result.stderr
+    assert "not allowed to read" in result.stderr
+    assert "Key refused" not in result.stderr
 
 
 def test_migration_legacy_en_0600(tmp_path, monkeypatch: pytest.MonkeyPatch):

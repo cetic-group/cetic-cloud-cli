@@ -39,6 +39,7 @@ from rich import print as rprint
 from cetic import client, config
 from cetic._resolve import looks_like_uuid, resolve_id
 from cetic.commands._render import render_list, render_one
+from cetic.i18n import tr
 
 ZONES_PATH = "/v1/dns/zones"
 
@@ -48,9 +49,9 @@ ZONES_PATH = "/v1/dns/zones"
 #: délègue rien.
 RECORD_TYPES: tuple[str, ...] = ("A", "AAAA", "CNAME", "MX", "TXT", "SRV", "CAA", "NS")
 
-app = typer.Typer(help="DNS privé — zones et enregistrements servis dans votre réseau")
-zone_app = typer.Typer(help="Zones DNS privées")
-record_app = typer.Typer(help="Enregistrements d'une zone (rrsets)")
+app = typer.Typer(help=tr("Private DNS: zones and records served in your network"))
+zone_app = typer.Typer(help=tr("Private DNS zones"))
+record_app = typer.Typer(help=tr("Records of a zone (rrsets)"))
 app.add_typer(zone_app, name="zone")
 app.add_typer(record_app, name="record")
 
@@ -98,16 +99,16 @@ def normalize_record_type(value: str) -> str:
     rtype = (value or "").strip().upper()
     if rtype not in RECORD_TYPES:
         raise typer.BadParameter(
-            f"Type d'enregistrement invalide : {value!r}. "
-            f"Attendu un de {', '.join(RECORD_TYPES)}."
+            tr("Invalid record type: {value}. Expected one of {allowed}.").format(
+                value=repr(value), allowed=", ".join(RECORD_TYPES))
         )
     return rtype
 
 
 def _fmt_values(values: Any) -> str:
     if isinstance(values, list):
-        return ", ".join(str(v) for v in values) if values else "—"
-    return str(values) if values else "—"
+        return ", ".join(str(v) for v in values) if values else "-"
+    return str(values) if values else "-"
 
 
 # ---------------------------------------------------------------------------
@@ -132,7 +133,7 @@ def _bail(e: client.APIError) -> typer.Exit:
     perd sa zone : `_expire_unverified_zones` la supprime 7 jours après sa
     CRÉATION, pas après la dernière tentative.
     """
-    rprint(f"[red]Erreur : {e.detail}[/red]")
+    rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
     return typer.Exit(1)
 
 
@@ -150,7 +151,7 @@ def _zone_by_name(name: str) -> str:
         raise _bail(e) from e
     matches = [z for z in zones if str(z.get("name", "")).lower() == wanted]
     if not matches:
-        rprint(f"[red]Aucune zone DNS nommée '{name}'.[/red]")
+        rprint("[red]" + tr("No DNS zone named '{name}'.").format(name=name) + "[/red]")
         raise typer.Exit(1)
     return matches[0]["id"]
 
@@ -177,10 +178,10 @@ def _print_challenge(zone: dict[str, Any]) -> None:
     challenge = zone.get("ownership_challenge")
     if not challenge:
         return
-    rprint(
-        "\n[yellow]Ce nom est un domaine public : publiez cet enregistrement "
-        "dans son DNS public, puis relancez la vérification.[/yellow]"
-    )
+    rprint("\n[yellow]" + tr(
+        "This name is a public domain: publish this record in its public DNS, "
+        "then run the verification again."
+    ) + "[/yellow]")
     render_list(
         [
             {
@@ -189,10 +190,11 @@ def _print_challenge(zone: dict[str, Any]) -> None:
                 "value": challenge.get("record_value"),
             }
         ],
-        title="Enregistrement de possession à publier",
-        columns=[("type", "Type"), ("name", "Nom"), ("value", "Valeur")],
+        title=tr("Ownership record to publish"),
+        columns=[("type", tr("Type")), ("name", tr("Name")), ("value", tr("Value"))],
     )
-    rprint(f"[dim]Puis : cetic dns zone verify {zone.get('name') or zone.get('id')}[/dim]")
+    rprint("[dim]" + tr("Then: cetic dns zone verify {zone}").format(
+        zone=zone.get("name") or zone.get("id")) + "[/dim]")
 
 
 # ---------------------------------------------------------------------------
@@ -200,9 +202,8 @@ def _print_challenge(zone: dict[str, Any]) -> None:
 # ---------------------------------------------------------------------------
 
 
-@zone_app.command(name="list")
+@zone_app.command(name="list", help=tr("List the private DNS zones of the organization."))
 def list_zones() -> None:
-    """Liste les zones DNS privées de l'organisation."""
     try:
         items = client.get(ZONES_PATH)
     except client.APIError as e:
@@ -229,22 +230,22 @@ def list_zones() -> None:
     ]
     render_list(
         rows,
-        title=f"Zones DNS ({len(rows)})",
+        title=tr("DNS zones ({count})").format(count=len(rows)),
         columns=[
             ("id", "ID"),
             ("name", "Zone"),
             ("vpc_id", "VPC"),
-            ("region", "Région"),
-            ("status", "Statut"),
+            ("region", tr("Region")),
+            ("status", tr("Status")),
             ("default_ttl", "TTL"),
-            ("record_sets_count", "Enregistrements"),
+            ("record_sets_count", tr("Records")),
         ],
     )
 
 
-@zone_app.command(name="get")
-def get_zone(zone: str = typer.Argument(..., help="UUID ou nom de la zone")) -> None:
-    """Fiche d'une zone : état, résolveur à interroger, preuve de possession."""
+@zone_app.command(name="get", help=tr(
+    "Zone sheet: state, resolver to query, ownership proof."))
+def get_zone(zone: str = typer.Argument(..., help=tr("UUID or name of the zone"))) -> None:
     z = _fetch_zone(zone)
 
     if config.get_output() in ("json", "yaml"):
@@ -287,76 +288,74 @@ def get_zone(zone: str = typer.Argument(..., help="UUID ou nom de la zone")) -> 
                 }
                 for ep in endpoints
             ],
-            title="Résolveur — une adresse par sous-réseau",
+            title=tr("Resolver: one address per subnet"),
             columns=[
-                ("address", "Adresse"),
-                ("vnet_name", "Sous-réseau"),
+                ("address", tr("Address")),
+                ("vnet_name", tr("Subnet")),
                 ("vnet_cidr", "CIDR"),
-                ("vnet_id", "ID sous-réseau"),
+                ("vnet_id", tr("Subnet ID")),
             ],
         )
-        rprint(
-            "[dim]Depuis une machine, utilisez l'adresse de SON sous-réseau : "
-            "une adresse prise dans un autre réseau ne répond pas.[/dim]"
-        )
+        rprint("[dim]" + tr(
+            "From a machine, use the address of ITS subnet: an address taken from "
+            "another network does not answer."
+        ) + "[/dim]")
     elif resolver.get("addresses"):
         # Repli : une API antérieure au champ `endpoints` ne rend que les adresses.
-        rprint(f"Résolveur : {', '.join(resolver['addresses'])}")
+        rprint(tr("Resolver: {addresses}").format(addresses=", ".join(resolver["addresses"])))
     else:
-        rprint("[dim]Résolveur pas encore debout : aucune adresse à interroger.[/dim]")
+        rprint("[dim]" + tr("Resolver not up yet: no address to query.") + "[/dim]")
 
     if resolver.get("applies_to_new_guests_only"):
-        rprint(
-            "[yellow]⚠[/yellow] Les machines reçoivent ce résolveur [bold]à leur "
-            "création[/bold] : celles qui existaient déjà dans ce réseau gardent "
-            "le leur et ne verront pas la zone."
-        )
+        rprint("[yellow]⚠[/yellow] " + tr(
+            "Machines receive this resolver [bold]when they are created[/bold]: "
+            "those that already existed in this network keep theirs and will not "
+            "see the zone."
+        ))
 
     _print_challenge(z)
 
 
-@zone_app.command(name="create")
+@zone_app.command(name="create", help=tr(
+    "Create a private DNS zone served in a VPC. An internal suffix (`corp.internal`, "
+    "`home.arpa`, `lan`) goes straight to provisioning. A **public domain** "
+    "(`example.com`) starts pending proof: nothing is created until the TXT shown "
+    "here is published in its public DNS and checked by `cetic dns zone verify`."))
 def create_zone(
-    name: str = typer.Argument(..., help="Nom de la zone, ex. corp.internal"),
+    name: str = typer.Argument(..., help=tr("Name of the zone, e.g. corp.internal")),
     vpc: str = typer.Option(
         ...,
         "--vpc",
-        help=(
-            "UUID ou nom du VPC servi. C'est le RÉSEAU PRIVÉ, pas le sous-réseau : "
-            "le résolveur a une patte dans chacun d'eux et y répond les mêmes zones."
+        help=tr(
+            "UUID or name of the served VPC. It is the PRIVATE NETWORK, not the subnet: "
+            "the resolver has a leg in each of them and answers the same zones there."
         ),
     ),
     tier: str = typer.Option(
         "dev",
         "--tier",
         case_sensitive=False,
-        help=(
-            "dev = un serveur, prod = paire redondante (bascule auto). Propriété du "
-            "RÉSEAU : toutes les zones du VPC la partagent. Un niveau différent de "
-            "celui déjà en place est refusé (409), avec le niveau effectif."
+        help=tr(
+            "dev = one server, prod = redundant pair (automatic failover). Property of "
+            "the NETWORK: all the zones of the VPC share it. A tier other than the one "
+            "already in place is refused (409), with the effective tier."
         ),
     ),
     ttl: int | None = typer.Option(
         None,
         "--ttl",
-        help="TTL par défaut des enregistrements (60 à 604800 s). Omis = réglage plateforme.",
+        help=tr("Default TTL of the records (60 to 604800 s). Omitted = platform setting."),
     ),
     dnssec: bool = typer.Option(
         False,
         "--dnssec",
-        help="Signer la zone. Sans objet sur une zone privée (aucune chaîne de confiance).",
+        help=tr("Sign the zone. Pointless on a private zone (no chain of trust)."),
     ),
 ) -> None:
-    """Crée une zone DNS privée servie dans un VPC.
-
-    Un suffixe interne (`corp.internal`, `home.arpa`, `lan`) part directement en
-    provisionnement. Un **domaine public** (`exemple.com`) naît en attente de
-    preuve : rien n'est créé tant que le TXT rendu ici n'est pas publié dans son
-    DNS public et constaté par `cetic dns zone verify`.
-    """
     tier_norm = tier.lower()
     if tier_norm not in ("dev", "prod"):
-        rprint(f"[red]--tier invalide : '{tier}'. Valeurs autorisées : dev, prod.[/red]")
+        rprint("[red]" + tr("Invalid --tier: '{tier}'. Allowed values: dev, prod.").format(tier=tier)
+               + "[/red]")
         raise typer.Exit(1)
 
     vpc_id = resolve_id("/v1/vpcs", vpc)
@@ -376,23 +375,21 @@ def create_zone(
     except client.APIError as e:
         raise _bail(e) from e
 
-    rprint(f"[green]✓[/green] Zone créée : [bold]{z['id']}[/bold] (statut : {z.get('status', '?')})")
+    rprint("[green]✓[/green] " + tr("Zone created: [bold]{id}[/bold] (status: {status})").format(
+        id=z["id"], status=z.get("status", "?")))
     if z.get("status") == "pending_verification":
         _print_challenge(z)
     else:
-        rprint(
-            "[dim]Le résolveur est provisionné en quelques minutes. "
-            f"Suivre avec : cetic dns zone get {z.get('name') or z['id']}[/dim]"
-        )
+        rprint("[dim]" + tr(
+            "The resolver is provisioned in a few minutes. Follow with: "
+            "cetic dns zone get {zone}"
+        ).format(zone=z.get("name") or z["id"]) + "[/dim]")
 
 
-@zone_app.command(name="verify")
-def verify_zone(zone: str = typer.Argument(..., help="UUID ou nom de la zone")) -> None:
-    """Constate la preuve de possession d'un domaine public, puis provisionne.
-
-    Sans objet sur un suffixe interne : personne ne possède `.local`, il n'y a
-    rien à prouver.
-    """
+@zone_app.command(name="verify", help=tr(
+    "Check the ownership proof of a public domain, then provision. Pointless on an "
+    "internal suffix: nobody owns `.local`, there is nothing to prove."))
+def verify_zone(zone: str = typer.Argument(..., help=tr("UUID or name of the zone"))) -> None:
     z = _fetch_zone(zone)
     try:
         z = client.post(f"{ZONES_PATH}/{z['id']}/verify")
@@ -401,35 +398,33 @@ def verify_zone(zone: str = typer.Argument(..., help="UUID ou nom de la zone")) 
 
     status = z.get("status", "?")
     if status == "pending_verification":
-        rprint("[yellow]Preuve non constatée : la zone reste en attente.[/yellow]")
+        rprint("[yellow]" + tr("Proof not found: the zone stays pending.") + "[/yellow]")
         _print_challenge(z)
         raise typer.Exit(1)
-    rprint(f"[green]✓[/green] Zone vérifiée : [bold]{z.get('name')}[/bold] (statut : {status})")
+    rprint("[green]✓[/green] " + tr("Zone verified: [bold]{name}[/bold] (status: {status})").format(
+        name=z.get("name"), status=status))
 
 
-@zone_app.command(name="delete")
+@zone_app.command(name="delete", help=tr(
+    "Delete a zone. Refused while it holds records. If it is the last zone of the "
+    "network, the resolver is removed, and the machines already created keep querying "
+    "it first: each uncached resolution waits for its timeout before falling back on "
+    "the platform relay, until they are recreated."))
 def delete_zone(
-    zone: str = typer.Argument(..., help="UUID ou nom de la zone"),
+    zone: str = typer.Argument(..., help=tr("UUID or name of the zone")),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Supprime une zone. Refusée tant qu'elle porte des enregistrements.
-
-    ⚠️ Si c'est la dernière zone du réseau, le résolveur est démonté — et les
-    machines déjà créées continuent de l'interroger en premier : chaque
-    résolution non mise en cache attend son délai d'expiration avant de basculer
-    sur le relais de la plateforme, jusqu'à leur recréation.
-    """
     z = _fetch_zone(zone)
     if not yes and not typer.confirm(
-        f"Supprimer la zone {z.get('name')} ? "
-        "Si c'est la dernière du réseau, son résolveur sera démonté."
+        tr("Delete zone {name}? If it is the last one of the network, its resolver "
+           "will be removed.").format(name=z.get("name"))
     ):
         raise typer.Abort()
     try:
         client.delete(f"{ZONES_PATH}/{z['id']}")
     except client.APIError as e:
         raise _bail(e) from e
-    rprint("[green]✓[/green] Zone supprimée.")
+    rprint("[green]✓[/green] " + tr("Zone deleted."))
 
 
 # ---------------------------------------------------------------------------
@@ -437,13 +432,10 @@ def delete_zone(
 # ---------------------------------------------------------------------------
 
 
-@record_app.command(name="list")
-def list_records(zone: str = typer.Argument(..., help="UUID ou nom de la zone")) -> None:
-    """Liste les enregistrements de la zone, valeurs comprises.
-
-    Ceux posés par la plateforme (le NS de l'apex) apparaissent en lecture seule :
-    ils décrivent la zone, ils ne se modifient pas.
-    """
+@record_app.command(name="list", help=tr(
+    "List the records of the zone, values included. Those set by the platform (the "
+    "NS of the apex) are read-only: they describe the zone, they cannot be changed."))
+def list_records(zone: str = typer.Argument(..., help=tr("UUID or name of the zone"))) -> None:
     z = _fetch_zone(zone)
     try:
         items = client.get(f"{ZONES_PATH}/{z['id']}/records")
@@ -461,49 +453,46 @@ def list_records(zone: str = typer.Argument(..., help="UUID ou nom de la zone"))
             "record_type": r.get("record_type"),
             "ttl": r.get("ttl"),
             "records": _fmt_values(r.get("records")),
-            "managed": "plateforme" if r.get("is_system_managed") else "—",
+            "managed": tr("platform") if r.get("is_system_managed") else "-",
         }
         for r in items
     ]
     render_list(
         rows,
-        title=f"Enregistrements de {z.get('name')} ({len(rows)})",
+        title=tr("Records of {zone} ({count})").format(zone=z.get("name"), count=len(rows)),
         columns=[
-            ("name", "Nom"),
-            ("record_type", "Type"),
+            ("name", tr("Name")),
+            ("record_type", tr("Type")),
             ("ttl", "TTL"),
-            ("records", "Valeurs"),
-            ("managed", "Géré par"),
+            ("records", tr("Values")),
+            ("managed", tr("Managed by")),
         ],
     )
 
 
-@record_app.command(name="set")
+@record_app.command(name="set", help=tr(
+    "Set the (name, type) pair and ALL its values. [bold]REPLACES, does not add.[/bold] "
+    "The unit of editing is the rrset: `cetic dns record set corp.internal www A "
+    "10.0.0.11` on a name that already held `10.0.0.10` [bold]deletes[/bold] "
+    "`10.0.0.10`. To add a value, list first (`cetic dns record list`) and send the "
+    "full list again. That is why the command is called `set`: an `add` would lie."))
 def set_record(
-    zone: str = typer.Argument(..., help="UUID ou nom de la zone"),
+    zone: str = typer.Argument(..., help=tr("UUID or name of the zone")),
     name: str = typer.Argument(
         ...,
-        help="Nom relatif (www), absolu, ou @ pour l'apex "
-             "(253 caractères au plus, nom de la zone compris)",
+        help=tr("Relative name (www), absolute name, or @ for the apex "
+                "(253 characters at most, zone name included)"),
     ),
-    record_type: str = typer.Argument(..., help=f"Type : {', '.join(RECORD_TYPES)}"),
+    record_type: str = typer.Argument(
+        ..., help=tr("Type: {types}").format(types=", ".join(RECORD_TYPES))),
     values: list[str] = typer.Argument(
         ...,
-        help="Valeurs, dans la syntaxe de présentation ('10 mail.exemple.com.', '\"v=spf1 -all\"')",
+        help=tr("Values, in presentation syntax ('10 mail.example.com.', '\"v=spf1 -all\"')"),
     ),
     ttl: int | None = typer.Option(
-        None, "--ttl", help="TTL en secondes (60 à 604800). Défaut API : 3600."
+        None, "--ttl", help=tr("TTL in seconds (60 to 604800). API default: 3600.")
     ),
 ) -> None:
-    """Pose le couple (nom, type) et TOUTES ses valeurs.
-
-    ⚠️ [bold]REMPLACE, n'ajoute pas.[/bold] L'unité d'édition est le rrset :
-    `cetic dns record set corp.internal www A 10.0.0.11` sur un nom qui portait
-    déjà `10.0.0.10` [bold]supprime[/bold] `10.0.0.10`. Pour ajouter une valeur,
-    listez d'abord (`cetic dns record list`) et renvoyez la liste complète.
-
-    C'est pour cela que la commande s'appelle `set` : un `add` mentirait.
-    """
     rtype = normalize_record_type(record_type)
     z = _fetch_zone(zone)
     fqdn = qualify(name, z.get("name", ""))
@@ -526,7 +515,7 @@ def set_record(
             if ttl is not None:
                 body["ttl"] = ttl
             r = client.post(f"{ZONES_PATH}/{z['id']}/records", json=body)
-            action = "créé"
+            created = True
         else:
             patch: dict[str, Any] = {"records": list(values)}
             if ttl is not None:
@@ -534,28 +523,28 @@ def set_record(
             r = client.patch(
                 f"{ZONES_PATH}/{z['id']}/records/{current['id']}", json=patch
             )
-            action = "remplacé"
+            created = False
     except client.APIError as e:
         raise _bail(e) from e
 
-    rprint(
-        f"[green]✓[/green] Enregistrement {action} : "
-        f"[bold]{r.get('name', fqdn)} {rtype}[/bold] → {_fmt_values(r.get('records'))}"
-    )
+    message = (tr("Record created: [bold]{name} {type}[/bold] → {values}") if created
+               else tr("Record replaced: [bold]{name} {type}[/bold] → {values}"))
+    rprint("[green]✓[/green] " + message.format(
+        name=r.get("name", fqdn), type=rtype, values=_fmt_values(r.get("records"))))
 
 
-@record_app.command(name="delete")
+@record_app.command(name="delete", help=tr("Delete the (name, type) pair and all its values."))
 def delete_record(
-    zone: str = typer.Argument(..., help="UUID ou nom de la zone"),
+    zone: str = typer.Argument(..., help=tr("UUID or name of the zone")),
     name: str = typer.Argument(
         ...,
-        help="Nom relatif (www), absolu, ou @ pour l'apex "
-             "(253 caractères au plus, nom de la zone compris)",
+        help=tr("Relative name (www), absolute name, or @ for the apex "
+                "(253 characters at most, zone name included)"),
     ),
-    record_type: str = typer.Argument(..., help=f"Type : {', '.join(RECORD_TYPES)}"),
+    record_type: str = typer.Argument(
+        ..., help=tr("Type: {types}").format(types=", ".join(RECORD_TYPES))),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Supprime le couple (nom, type) et toutes ses valeurs."""
     rtype = normalize_record_type(record_type)
     z = _fetch_zone(zone)
     fqdn = qualify(name, z.get("name", ""))
@@ -566,11 +555,12 @@ def delete_record(
         raise _bail(e) from e
     current = find_record_set(existing, fqdn=fqdn, record_type=rtype)
     if current is None:
-        rprint(f"[red]Aucun enregistrement {rtype} sur '{fqdn}'.[/red]")
+        rprint("[red]" + tr("No {type} record on '{name}'.").format(type=rtype, name=fqdn) + "[/red]")
         raise typer.Exit(1)
 
     if not yes and not typer.confirm(
-        f"Supprimer {fqdn} {rtype} ({_fmt_values(current.get('records'))}) ?"
+        tr("Delete {name} {type} ({values})?").format(
+            name=fqdn, type=rtype, values=_fmt_values(current.get("records")))
     ):
         raise typer.Abort()
 
@@ -578,4 +568,5 @@ def delete_record(
         client.delete(f"{ZONES_PATH}/{z['id']}/records/{current['id']}")
     except client.APIError as e:
         raise _bail(e) from e
-    rprint(f"[green]✓[/green] Enregistrement supprimé : [bold]{fqdn} {rtype}[/bold].")
+    rprint("[green]✓[/green] " + tr("Record deleted: [bold]{name} {type}[/bold].").format(
+        name=fqdn, type=rtype))

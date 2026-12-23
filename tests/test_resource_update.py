@@ -30,7 +30,7 @@ def test_vm_update_body(runner, mock_api) -> None:
 def test_vm_update_nothing(runner, mock_api) -> None:
     r = runner.invoke(app, ["vm", "update", RID])
     assert r.exit_code == 0
-    assert "Rien à modifier" in r.output
+    assert "Nothing to change" in r.output
 
 
 def test_bucket_update_public(runner, mock_api) -> None:

@@ -7,6 +7,7 @@ from rich.console import Console
 from rich.table import Table
 
 from cetic import config
+from cetic.i18n import tr
 
 
 def _cell(value: Any) -> str:
@@ -16,7 +17,7 @@ def _cell(value: Any) -> str:
     JSON/YAML, pour rester exploitables par copier-coller / scripts.
     """
     if value is None:
-        return "—"
+        return "-"
     return str(value)
 
 
@@ -75,14 +76,14 @@ def render_one(item: dict[str, Any], *, title: str) -> None:
         return
 
     table = Table(title=title, show_header=False)
-    table.add_column("Champ", style="cyan", overflow="fold", no_wrap=False)
-    table.add_column("Valeur", style="white", overflow="fold", no_wrap=False)
+    table.add_column(tr("Field"), style="cyan", overflow="fold", no_wrap=False)
+    table.add_column(tr("Value"), style="white", overflow="fold", no_wrap=False)
     for k, v in item.items():
         if isinstance(v, list) and all(isinstance(x, str | int | float) for x in v):
-            v = ", ".join(str(x) for x in v) if v else "—"
+            v = ", ".join(str(x) for x in v) if v else "-"
         elif isinstance(v, list | dict):
             v = str(v)
-        table.add_row(k, "—" if v is None else str(v))
+        table.add_row(k, "-" if v is None else str(v))
     _console().print(table)
 
 

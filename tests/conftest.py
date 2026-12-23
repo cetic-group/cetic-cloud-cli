@@ -10,12 +10,18 @@ Comprend :
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 import pytest
 import respx
 from typer.testing import CliRunner
 
+
+# Langue figée avant tout import de `cetic` : les aides sont évaluées à
+# l'import, et ni l'environnement ni `~/.ccp/config` du poste ne doivent
+# changer la langue des tests (anglais, la langue par défaut).
+os.environ["CCP_LANG"] = "en"
 
 API_URL = "https://api.test.cetic-group.com"
 
@@ -35,6 +41,7 @@ def cfg_env(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFa
     monkeypatch.setenv("CCP_API_URL", API_URL)
     monkeypatch.setenv("CCP_API_KEY", "test-token")
     monkeypatch.setenv("CCP_OUTPUT", "table")
+    monkeypatch.setenv("CCP_LANG", "en")
     # Empêche la lecture du fichier user.
     monkeypatch.setattr(
         "cetic.config._load_file", lambda: {}, raising=True

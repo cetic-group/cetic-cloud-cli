@@ -11,6 +11,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from cetic.i18n import tr
+
 # Plafond appliqué par l'API (`validate_custom_error_page`) : 7 Kio en octets
 # UTF-8. Vérifié ici pour échouer avant l'appel, avec un message clair.
 ERROR_PAGE_MAX_BYTES = 7 * 1024
@@ -25,22 +27,22 @@ def read_error_page(path: Path) -> str:
     try:
         raw = path.read_bytes()
     except OSError as e:
-        raise ValueError(f"Lecture impossible de « {path} » : {e.strerror}.") from e
+        raise ValueError(tr("Cannot read \"{path}\": {error}.").format(
+            path=path, error=e.strerror)) from e
     if len(raw) > ERROR_PAGE_MAX_BYTES:
         raise ValueError(
-            f"La page fait {len(raw)} octets : le maximum est "
-            f"{ERROR_PAGE_MAX_BYTES} octets (7 Kio)."
+            tr("The page is {size} bytes long: the maximum is {max} bytes (7 KiB).").format(
+                size=len(raw), max=ERROR_PAGE_MAX_BYTES)
         )
     if b"\x00" in raw:
-        raise ValueError("La page contient un octet nul : fichier HTML attendu.")
+        raise ValueError(tr("The page contains a null byte: an HTML file is expected."))
     try:
         html = raw.decode("utf-8")
     except UnicodeDecodeError as e:
-        raise ValueError("La page doit être encodée en UTF-8.") from e
+        raise ValueError(tr("The page must be UTF-8 encoded.")) from e
     if not html.strip():
         raise ValueError(
-            "La page est vide. Pour revenir à la page par défaut, utilisez "
-            "--reset-error-page."
+            tr("The page is empty. To go back to the default page, use --reset-error-page.")
         )
     return html
 
@@ -48,35 +50,35 @@ def read_error_page(path: Path) -> str:
 def read_cert_pair(cert_file: Path | None, key_file: Path | None) -> dict[str, str]:
     """Certificat (+ chaîne) et clé privée PEM → corps attendu par l'API."""
     if cert_file is None or key_file is None:
-        raise ValueError("--cert-file et --key-file doivent être fournis ensemble.")
+        raise ValueError(tr("--cert-file and --key-file must be given together."))
     out: dict[str, str] = {}
     for field, path in (("tls_certificate_pem", cert_file),
                         ("tls_private_key_pem", key_file)):
         try:
             text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as e:
-            raise ValueError(f"Lecture impossible de « {path} » : {e}.") from e
+            raise ValueError(tr("Cannot read \"{path}\": {error}.").format(path=path, error=e)) from e
         if "-----BEGIN" not in text:
-            raise ValueError(f"« {path} » n'est pas un fichier PEM.")
+            raise ValueError(tr("\"{path}\" is not a PEM file.").format(path=path))
         out[field] = text
     if "ENCRYPTED" in out["tls_private_key_pem"]:
         raise ValueError(
-            "La clé privée est protégée par une phrase secrète : fournissez-la "
-            "non chiffrée (ex. `openssl pkey -in cle.pem -out cle-claire.pem`)."
+            tr("The private key is protected by a passphrase: provide it unencrypted "
+               "(e.g. `openssl pkey -in key.pem -out key-clear.pem`).")
         )
     return out
 
 
 def error_page_label(html: str | None) -> str:
-    return "personnalisée" if html else "par défaut"
+    return tr("custom") if html else tr("default")
 
 
 def target_label(item: dict[str, Any]) -> str:
     """Libellé de la cible d'un backend LB / membre AppGW (une seule renseignée)."""
     if item.get("container_scale_set_id"):
-        return f"scale set containers {item['container_scale_set_id']} (dynamique)"
+        return tr("container scale set {id} (dynamic)").format(id=item["container_scale_set_id"])
     if item.get("vm_scale_set_id"):
-        return f"scale set VM {item['vm_scale_set_id']} (dynamique)"
+        return tr("VM scale set {id} (dynamic)").format(id=item["vm_scale_set_id"])
     if item.get("container_id"):
         return f"container {item['container_id']}"
     if item.get("vm_instance_id"):
@@ -84,13 +86,13 @@ def target_label(item: dict[str, Any]) -> str:
     if item.get("target_ip"):
         label = item.get("target_label")
         return f"{item['target_ip']} ({label})" if label else str(item["target_ip"])
-    return "—"
+    return "-"
 
 
 def cert_expiry_label(not_after: str | None, *, now: datetime | None = None) -> str:
     """Date d'expiration du certificat client, avec alerte sous 30 jours."""
     if not not_after:
-        return "—"
+        return "-"
     try:
         exp = datetime.fromisoformat(not_after)
     except ValueError:
@@ -100,9 +102,9 @@ def cert_expiry_label(not_after: str | None, *, now: datetime | None = None) -> 
     days = (exp - (now or datetime.now(UTC))).days
     date = exp.date().isoformat()
     if days < 0:
-        return f"[red]{date} (expiré)[/red]"
+        return "[red]" + tr("{date} (expired)").format(date=date) + "[/red]"
     if days < CERT_WARN_DAYS:
-        return f"[yellow]{date} (⚠ {days} j)[/yellow]"
+        return "[yellow]" + tr("{date} (⚠ {days} d)").format(date=date, days=days) + "[/yellow]"
     return date
 
 
@@ -112,7 +114,7 @@ def network_label(item: dict[str, Any]) -> str:
     cidr = item.get("vnet_cidr")
     parts = [p for p in (vpc, vnet) if p]
     if not parts:
-        return "—"
+        return "-"
     label = " / ".join(parts)
     return f"{label} ({cidr})" if cidr else label
 
@@ -134,15 +136,15 @@ def validate_created_replica_count(item: dict[str, Any], requested: int) -> None
     actual = item.get("replica_count", 2)
     if actual != requested:
         raise ValueError(
-            f"Ressource créée : {item.get('id', 'ID non retourné')}. "
-            f"Le serveur n'a pas appliqué replica_count={requested} "
-            f"(valeur retournée : {actual}). Mettez la plateforme à jour avant "
-            "de recréer la ressource ; vérifiez celle déjà créée."
+            tr("Resource created: {id}. The server did not apply replica_count={requested} "
+               "(returned value: {actual}). Update the platform before creating the "
+               "resource again; check the one already created.").format(
+                id=item.get("id", tr("ID not returned")), requested=requested, actual=actual)
         )
 
 
 def render_acme_providers(data: object, *, cle: str = "name", identifiants: str = "credentials",
-                          titre: str = "Providers DNS-01 disponibles") -> None:
+                          titre: str | None = None) -> None:
     """Affiche le catalogue DNS-01 partagé LB / application gateway
     (`{clé: {label, fields}}`). Un seul parseur pour les deux commandes ; la
     lecture (et la gestion d'erreur propre à chaque commande) reste à
@@ -154,14 +156,15 @@ def render_acme_providers(data: object, *, cle: str = "name", identifiants: str 
     corrective."""
     from cetic.commands._render import render_list  # noqa: PLC0415
 
+    titre = titre or tr("Available DNS-01 providers")
     rows = []
     for key, spec in (data or {}).items():  # type: ignore[union-attr]
         spec = spec or {}
         rows.append({
             cle: key,
-            "label": spec.get("label") or "—",
-            identifiants: ", ".join(str(f) for f in spec.get("fields") or []) or "—",
+            "label": spec.get("label") or "-",
+            identifiants: ", ".join(str(f) for f in spec.get("fields") or []) or "-",
         })
     render_list(rows, title=f"{titre} ({len(rows)})",
-                columns=[(cle, "Identifiant"), ("label", "Libellé"),
-                         (identifiants, "Credentials requis")])
+                columns=[(cle, tr("Identifier")), ("label", tr("Label")),
+                         (identifiants, tr("Required credentials"))])

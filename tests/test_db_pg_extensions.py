@@ -137,7 +137,7 @@ def test_set_preload_asks_for_restart_confirmation(runner, mock_api) -> None:
     route = mock_api.patch(f"/v1/db/pg/{DB}/extensions").mock(side_effect=_capture({}))
     r = runner.invoke(app, ["db", "pg", "extensions-set", DB, "--preload", "pg_cron"], input="n\n")
     assert r.exit_code != 0
-    assert "redémarre l'instance" in r.output
+    assert "restarts the instance" in " ".join(r.output.split())
     assert not route.called
 
 
@@ -154,13 +154,13 @@ def test_set_preload_and_cron_with_yes(runner, mock_api) -> None:
 def test_set_exclusive_options(runner, mock_api) -> None:
     r = runner.invoke(app, ["db", "pg", "extensions-set", DB, "--allow", "postgis", "--clear-allowed"])
     assert r.exit_code == 2
-    assert "s'excluent" in r.output
+    assert "mutually exclusive" in r.output
 
 
 def test_set_nothing(runner, mock_api) -> None:
     r = runner.invoke(app, ["db", "pg", "extensions-set", DB])
     assert r.exit_code == 0
-    assert "Rien à modifier" in r.output
+    assert "Nothing to change" in r.output
 
 
 def test_set_shows_the_platform_refusal(runner, mock_api) -> None:
@@ -195,7 +195,7 @@ def test_set_wait_timeout(runner, mock_api, monkeypatch) -> None:
     r = runner.invoke(app, ["db", "pg", "extensions-set", DB, "--allow", "postgis", "--wait",
                             "--timeout", "0"])
     assert r.exit_code == 1
-    assert "pas pu être appliquée" in r.output
+    assert "pas pu être appliquée" in " ".join(r.output.split())
 
 
 def test_get_shows_lists_readably(runner, mock_api) -> None:

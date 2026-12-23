@@ -77,8 +77,8 @@ def test_create_default_leaves_plan_to_server(runner, mock_api):
     # Ni --plan ni --tier : le serveur applique son défaut (starter).
     assert "plan" not in captured["body"]
     assert "tier" not in captured["body"]
-    assert "déprécié" not in result.output
-    assert "plan : starter" in result.stdout
+    assert "deprecated" not in result.output
+    assert "plan: starter" in result.stdout
 
 
 def test_create_tier_prod_maps_to_standard_with_warning(runner, mock_api):
@@ -94,11 +94,11 @@ def test_create_tier_prod_maps_to_standard_with_warning(runner, mock_api):
     # `tier` transmis avec `plan` : une API antérieure à #2143 ignore `plan`.
     assert captured["body"]["plan"] == "standard"
     assert captured["body"]["tier"] == "prod"
-    assert "Cluster créé" in result.stdout
+    assert "Cluster created" in result.stdout
     # Avertissement de dépréciation sur stderr, pas dans stdout.
-    assert "déprécié" in result.stderr
+    assert "deprecated" in result.stderr
     assert "--plan standard" in result.stderr
-    assert "déprécié" not in result.stdout
+    assert "deprecated" not in result.stdout
 
 
 def test_create_tier_case_insensitive(runner, mock_api):
@@ -118,7 +118,7 @@ def test_create_tier_case_insensitive(runner, mock_api):
 def test_create_tier_invalid_rejected(runner, mock_api):
     result = runner.invoke(app, _create_args("--tier", "staging"))
     assert result.exit_code == 1
-    assert "invalide" in result.stdout.lower()
+    assert "invalid" in result.stdout.lower()
     # Aucun POST n'a été émis.
     assert not any(call.request.method == "POST" for call in mock_api.calls)
 
@@ -255,7 +255,7 @@ def test_kubeconfig_mode_case_insensitive(runner, mock_api):
 def test_kubeconfig_mode_invalid_rejected(runner, mock_api):
     result = runner.invoke(app, ["k8s", "kubeconfig", CLUSTER_ID, "--mode", "internal"])
     assert result.exit_code == 1
-    assert "invalide" in result.stdout.lower()
+    assert "invalid" in result.stdout.lower()
     # Aucun GET n'a été émis vers le sous-chemin kubeconfig.
     assert not any(
         "/kubeconfig" in str(call.request.url) for call in mock_api.calls
@@ -538,7 +538,7 @@ def test_pool_update_label_and_labels_clear_conflict(runner, mock_api):
         "--labels-clear",
     ])
     assert result.exit_code == 1
-    assert "incompatibles" in result.stdout
+    assert "incompatible" in result.stdout
 
 
 # ---------------------------------------------------------------------------
@@ -612,7 +612,7 @@ def test_create_os_case_insensitive(runner, mock_api):
 def test_create_os_invalid_rejected(runner, mock_api):
     result = runner.invoke(app, _create_args("--os", "windows"))
     assert result.exit_code == 1
-    assert "invalide" in result.stderr.lower()
+    assert "invalid" in result.stderr.lower()
     assert not any(call.request.method == "POST" for call in mock_api.calls)
 
 
@@ -620,7 +620,7 @@ def test_create_os_rocky9_refused(runner, mock_api):
     """cetic-cloud-platform#2155 : Rocky Linux 9 retiré, refusé avec un message clair."""
     result = runner.invoke(app, _create_args("--os", "Rocky9"))
     assert result.exit_code == 1
-    assert "Rocky Linux 9 est retiré" in " ".join(result.stderr.split())
+    assert "Rocky Linux 9 is retired" in " ".join(result.stderr.split())
     assert not mock_api.calls
 
 
@@ -670,7 +670,7 @@ def test_create_no_matching_template_errors(runner, mock_api):
     ]
     result = runner.invoke(app, args)
     assert result.exit_code == 1
-    assert "Aucun template" in result.stdout
+    assert "No Rocky Linux 10 template" in result.stdout
     assert not any(call.request.method == "POST" for call in mock_api.calls)
 
 
@@ -854,7 +854,7 @@ def test_pool_list_shows_version_column(runner, mock_api):
     assert result.exit_code == 0, result.stdout
     assert "Version" in result.stdout
     assert "v1.31.0" in result.stdout
-    assert "héritée" in result.stdout
+    assert "inherited" in result.stdout
 
 
 # ---------------------------------------------------------------------------
@@ -895,8 +895,8 @@ def test_create_on_isolated_vnet_warns_but_creates(runner, mock_api):
     assert result.exit_code == 0, result.stdout
     # Le VNet isolé n'est ni écarté ni refusé : le POST part avec.
     assert captured["body"]["vnet_id"] == VNET_ID
-    assert "isolé" in result.stdout
-    assert "IP publique" in result.stdout
+    assert "isolated" in result.stdout
+    assert "public IP" in result.stdout
 
 
 def test_create_on_isolated_vnet_refuses_a_requested_public_ip(runner, mock_api):
@@ -915,7 +915,7 @@ def test_create_on_isolated_vnet_refuses_a_requested_public_ip(runner, mock_api)
     )
     result = runner.invoke(app, _create_args("--ingress-ip", CLUSTER_ID))
     assert result.exit_code == 1
-    assert "refusés" in result.stdout
+    assert "refused" in result.stdout
     # Rien n'est créé, donc aucune IP n'est réservée.
     assert not any(call.request.method == "POST" for call in mock_api.calls)
 
@@ -953,7 +953,7 @@ def test_create_on_connected_vnet_stays_silent(runner, mock_api):
     )
     result = runner.invoke(app, _create_args())
     assert result.exit_code == 0, result.stdout
-    assert "isolé" not in result.stdout
+    assert "isolated" not in result.stdout
 
 
 def test_create_survives_unreadable_vnet_list(runner, mock_api):
@@ -966,7 +966,7 @@ def test_create_survives_unreadable_vnet_list(runner, mock_api):
     )
     result = runner.invoke(app, _create_args())
     assert result.exit_code == 0, result.stdout
-    assert "Cluster créé" in result.stdout
+    assert "Cluster created" in result.stdout
 
 
 def test_create_sans_version_prend_la_plus_recente_sans_v(runner, mock_api):
@@ -1053,7 +1053,7 @@ def test_create_template_inconnu_dans_la_region(runner, mock_api):
     result = runner.invoke(app, ["k8s", "create", "--name", "ccks-prod", "--region", "fr-par-1",
                                  "--vpc", VPC_ID, "--vnet", VNET_ID, "--template", "kube-absent"])
     assert result.exit_code == 1
-    assert "Template inconnu" in result.stdout
+    assert "Unknown template" in result.stdout
     assert not post.called
 
 
@@ -1085,7 +1085,7 @@ def test_create_template_et_os_incompatibles(runner, mock_api):
                                  "--vpc", VPC_ID, "--vnet", VNET_ID, "--template", "kube-v1-34-8",
                                  "--os", "flatcar"])
     assert result.exit_code == 1
-    assert "n'existe pas en Flatcar" in result.stdout
+    assert "does not exist in Flatcar" in result.stdout
     assert not post.called
 
 
@@ -1171,5 +1171,5 @@ def test_create_template_liste_vide_sans_version_demande_version(runner, mock_ap
     result = runner.invoke(app, ["k8s", "create", "--name", "ccks-prod", "--region", "fr-par-1",
                                  "--vpc", VPC_ID, "--vnet", VNET_ID, "--template", "ccks-capi-x"])
     assert result.exit_code == 1
-    assert "Passez --version" in result.stdout
+    assert "Pass --version" in result.stdout
     assert not post.called

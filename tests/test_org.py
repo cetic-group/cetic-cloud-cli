@@ -38,7 +38,7 @@ def test_org_switch_persists_token(runner, mock_api, monkeypatch) -> None:
     # l'org par défaut — bug live 2026-06-20).
     assert captured["body"] == {"target_org_id": "org-123"}
     assert captured.get("api_key") == "new-jwt-token"
-    assert "Org active mise à jour" in result.output
+    assert "Active org updated" in result.output
 
 
 def test_org_switch_warns_when_backend_returns_other_org(runner, mock_api, monkeypatch) -> None:
@@ -53,7 +53,7 @@ def test_org_switch_warns_when_backend_returns_other_org(runner, mock_api, monke
     result = runner.invoke(app, ["org", "switch", "org-123"])
 
     assert result.exit_code == 0, result.output
-    assert "Org active mise à jour" not in result.output
+    assert "Active org updated" not in result.output
     assert "default-org" in result.output
 
 

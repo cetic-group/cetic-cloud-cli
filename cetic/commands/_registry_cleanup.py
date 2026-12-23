@@ -26,12 +26,13 @@ from rich import print as rprint
 from cetic import client, config
 from cetic._resolve import resolve_id
 from cetic.commands._render import render_list, render_one
+from cetic.i18n import tr
 
 REGISTRIES_PATH = "/v1/registries"
 ORIGINES = ("retention", "nettoyage", "tout")
 
 cleanup_app = typer.Typer(
-    help="Nettoyage planifié des images (planifications, passages, corbeille)"
+    help=tr("Scheduled image cleanup (schedules, runs, trash)")
 )
 
 
@@ -42,12 +43,13 @@ cleanup_app = typer.Typer(
 
 def _bail(e: client.APIError) -> NoReturn:
     """Message de l'API affiché tel quel, code HTTP en tête."""
-    rprint(f"[red]Erreur {e.status_code} : {e.detail or 'réponse sans détail'}[/red]")
+    rprint("[red]" + tr("Error {status}: {detail}").format(
+        status=e.status_code, detail=e.detail or tr("response without detail")) + "[/red]")
     raise typer.Exit(1)
 
 
 def _fail(message: str) -> NoReturn:
-    rprint(f"[red]Erreur : {message}[/red]")
+    rprint("[red]" + tr("Error: {message}").format(message=message) + "[/red]")
     raise typer.Exit(1)
 
 
@@ -78,7 +80,7 @@ def _find_schedule(rid: str, ref: str) -> dict[str, Any]:
     matches = [s for s in items if str(s.get("id")) == ref] or \
         [s for s in items if str(s.get("name")) == ref]
     if not matches:
-        _fail(f"Aucune planification de nettoyage « {ref} » sur cette registry.")
+        _fail(tr("No cleanup schedule \"{ref}\" on this registry.").format(ref=ref))
     return matches[0]
 
 
@@ -89,11 +91,11 @@ def _resolve_schedule(rid: str, ref: str) -> str:
 def _critere_label(s: dict[str, Any]) -> str:
     critere, valeur = s.get("critere"), s.get("valeur")
     if critere == "all":
-        return "tout ce qui correspond"
+        return tr("everything that matches")
     if critere == "older_than_days":
-        return f"plus ancien que {valeur} j"
+        return tr("older than {days} d").format(days=valeur)
     if critere == "keep_last_n":
-        return f"garder les {valeur} plus récents"
+        return tr("keep the {count} most recent").format(count=valeur)
     return str(critere)
 
 
@@ -121,8 +123,8 @@ def _print_schedule(s: dict[str, Any], *, title: str) -> None:
             "repo_patterns": s.get("repo_patterns") or [],
             "tag_patterns": s.get("tag_patterns") or [],
             "critere": _critere_label(s),
-            "cron": s.get("cron") or "aucun (à la demande seulement)",
-            "enabled": "oui" if s.get("enabled") else "non",
+            "cron": s.get("cron") or tr("none (on demand only)"),
+            "enabled": tr("yes") if s.get("enabled") else tr("no"),
             "last_dispatched_at": _dt(s.get("last_dispatched_at")),
             "created_at": _dt(s.get("created_at")),
             "updated_at": _dt(s.get("updated_at")),
@@ -133,7 +135,7 @@ def _print_schedule(s: dict[str, Any], *, title: str) -> None:
 
 def _check_origine(origine: str) -> None:
     if origine not in ORIGINES:
-        _fail(f"--origine attendu parmi {', '.join(ORIGINES)}.")
+        _fail(tr("--origine must be one of {values}.").format(values=", ".join(ORIGINES)))
 
 
 # ---------------------------------------------------------------------------
@@ -141,13 +143,13 @@ def _check_origine(origine: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-@cleanup_app.command(name="list")
+@cleanup_app.command(name="list",
+                     help=tr("List the cleanup schedules of a registry (4 at most)."))
 def cleanup_list(registry: str = typer.Argument(..., metavar="REGISTRY")) -> None:
-    """Liste les planifications de nettoyage d'une registry (4 au plus)."""
     rid = _resolve_registry(registry)
     items = _list_schedules(rid)
     if _machine():
-        render_list(items, title="Planifications", columns=[])
+        render_list(items, title=tr("Schedules"), columns=[])
         return
     rows = [
         {
@@ -157,64 +159,62 @@ def cleanup_list(registry: str = typer.Argument(..., metavar="REGISTRY")) -> Non
             "repos": ", ".join(s.get("repo_patterns") or []),
             "tags": ", ".join(s.get("tag_patterns") or []),
             "critere": _critere_label(s),
-            "cron": s.get("cron") or "à la demande",
-            "enabled": "oui" if s.get("enabled") else "non",
+            "cron": s.get("cron") or tr("on demand"),
+            "enabled": tr("yes") if s.get("enabled") else tr("no"),
             "last": _dt(s.get("last_dispatched_at")),
         }
         for s in items
     ]
     render_list(
         rows,
-        title=f"Planifications de nettoyage ({len(rows)})",
+        title=tr("Cleanup schedules ({count})").format(count=len(rows)),
         columns=[
-            ("id", "ID"), ("slot", "Créneau"), ("name", "Nom"), ("repos", "Dépôts"),
-            ("tags", "Tags"), ("critere", "Critère"), ("cron", "Cron (UTC)"),
-            ("enabled", "Activée"), ("last", "Dernier envoi"),
+            ("id", "ID"), ("slot", tr("Slot")), ("name", tr("Name")), ("repos", tr("Repositories")),
+            ("tags", "Tags"), ("critere", tr("Criterion")), ("cron", "Cron (UTC)"),
+            ("enabled", tr("Enabled")), ("last", tr("Last dispatch")),
         ],
     )
 
 
-@cleanup_app.command(name="get")
+@cleanup_app.command(name="get", help=tr("Details of a schedule."))
 def cleanup_get(
     registry: str = typer.Argument(..., metavar="REGISTRY"),
-    schedule: str = typer.Argument(..., metavar="ID|NAME", help="Planification"),
+    schedule: str = typer.Argument(..., metavar="ID|NAME", help=tr("Schedule")),
 ) -> None:
-    """Détail d'une planification."""
     rid = _resolve_registry(registry)
     s = _find_schedule(rid, schedule)
-    _print_schedule(s, title=f"Planification {s.get('name')}")
+    _print_schedule(s, title=tr("Schedule {name}").format(name=s.get("name")))
 
 
-@cleanup_app.command(name="create")
+@cleanup_app.command(name="create", help=tr(
+    "Create a cleanup schedule.\n\n"
+    "⚠️ A scheduled run (cron) condemns the targeted images WITHOUT a prior "
+    "simulation: simulate the schedule before giving it a cron. Condemned "
+    "images go to the trash (grace period of the registry) and can be restored "
+    "until then."
+))
 def cleanup_create(
     registry: str = typer.Argument(..., metavar="REGISTRY"),
-    name: str = typer.Option(..., "--name", "-n", help="Nom (unique dans la registry)"),
+    name: str = typer.Option(..., "--name", "-n", help=tr("Name (unique in the registry)")),
     repos: list[str] = typer.Option(
-        ..., "--repo", help="Motif de dépôt, jokers * ? (répéter, 10 au plus)"
+        ..., "--repo", help=tr("Repository pattern, wildcards * ? (repeat, 10 at most)")
     ),
     tags: list[str] = typer.Option(
-        ..., "--tag", help="Motif de tag, jokers * ? (répéter, 10 au plus)"
+        ..., "--tag", help=tr("Tag pattern, wildcards * ? (repeat, 10 at most)")
     ),
     critere: str = typer.Option(
         ..., "--critere", help="all | older_than_days | keep_last_n"
     ),
     valeur: int | None = typer.Option(
         None, "--valeur",
-        help="Jours (older_than_days) ou nombre d'images gardées (keep_last_n) ; absent pour all",
+        help=tr("Days (older_than_days) or number of images kept (keep_last_n); omitted for all"),
     ),
     cron: str | None = typer.Option(
         None, "--cron",
-        help="Cron 5 champs en UTC ; absent : exécution à la demande seulement",
+        help=tr("5-field cron in UTC; omitted: on-demand runs only"),
     ),
-    enabled: bool = typer.Option(True, "--enabled/--disabled", help="État initial"),
+    enabled: bool = typer.Option(True, "--enabled/--disabled", help=tr("Initial state")),
 ) -> None:
-    """Crée une planification de nettoyage.
-
-    ⚠️ Une exécution planifiée (cron) condamne les images visées SANS
-    simulation préalable : simulez la planification avant de lui donner un
-    cron. Les images condamnées vont dans la corbeille (délai de grâce de la
-    registry) et restent restaurables d'ici là.
-    """
     body: dict[str, Any] = {
         "name": name,
         "repo_patterns": list(repos),
@@ -232,40 +232,39 @@ def cleanup_create(
     except client.APIError as e:
         _bail(e)
     if not _machine():
-        rprint(f"[green]✓[/green] Planification créée : [bold]{s.get('name')}[/bold] "
-               f"(créneau {s.get('slot')})")
-    _print_schedule(s, title=f"Planification {s.get('name')}")
+        rprint("[green]✓[/green] " + tr("Schedule created: {name} (slot {slot})").format(
+            name=f"[bold]{s.get('name')}[/bold]", slot=s.get("slot")))
+    _print_schedule(s, title=tr("Schedule {name}").format(name=s.get("name")))
 
 
-@cleanup_app.command(name="update")
+@cleanup_app.command(name="update", help=tr(
+    "Update a schedule (only the given fields are sent).\n\n"
+    "Changing `--critere` (other than `all`) without `--valeur` is refused by "
+    "the API. After a change of patterns, criterion or value, `run` requires a "
+    "new simulation."
+))
 def cleanup_update(
     registry: str = typer.Argument(..., metavar="REGISTRY"),
-    schedule: str = typer.Argument(..., metavar="ID|NAME", help="Planification"),
-    name: str | None = typer.Option(None, "--name", "-n", help="Nouveau nom"),
+    schedule: str = typer.Argument(..., metavar="ID|NAME", help=tr("Schedule")),
+    name: str | None = typer.Option(None, "--name", "-n", help=tr("New name")),
     repos: list[str] | None = typer.Option(
-        None, "--repo", help="Motif de dépôt (répéter) — REMPLACE la liste"
+        None, "--repo", help=tr("Repository pattern (repeat); REPLACES the list")
     ),
     tags: list[str] | None = typer.Option(
-        None, "--tag", help="Motif de tag (répéter) — REMPLACE la liste"
+        None, "--tag", help=tr("Tag pattern (repeat); REPLACES the list")
     ),
     critere: str | None = typer.Option(
         None, "--critere", help="all | older_than_days | keep_last_n"
     ),
-    valeur: int | None = typer.Option(None, "--valeur", help="Nouvelle valeur du critère"),
-    cron: str | None = typer.Option(None, "--cron", help="Nouveau cron (5 champs, UTC)"),
+    valeur: int | None = typer.Option(None, "--valeur", help=tr("New value of the criterion")),
+    cron: str | None = typer.Option(None, "--cron", help=tr("New cron (5 fields, UTC)")),
     no_cron: bool = typer.Option(
-        False, "--no-cron", help="Retire le cron : exécution à la demande seulement"
+        False, "--no-cron", help=tr("Remove the cron: on-demand runs only")
     ),
-    enabled: bool | None = typer.Option(None, "--enabled/--disabled", help="Active/désactive"),
+    enabled: bool | None = typer.Option(None, "--enabled/--disabled", help=tr("Enable/disable")),
 ) -> None:
-    """Modifie une planification (seuls les champs fournis sont envoyés).
-
-    Changer `--critere` (hors `all`) sans `--valeur` est refusé par l'API.
-    Après un changement de motifs, de critère ou de valeur, `run` exige une
-    nouvelle simulation.
-    """
     if cron is not None and no_cron:
-        _fail("--cron et --no-cron sont incompatibles.")
+        _fail(tr("--cron and --no-cron are mutually exclusive."))
     body: dict[str, Any] = {}
     if name is not None:
         body["name"] = name
@@ -284,7 +283,7 @@ def cleanup_update(
     if enabled is not None:
         body["enabled"] = enabled
     if not body:
-        _fail("Aucune modification demandée.")
+        _fail(tr("No change requested."))
     rid = _resolve_registry(registry)
     sid = _resolve_schedule(rid, schedule)
     try:
@@ -292,33 +291,36 @@ def cleanup_update(
     except client.APIError as e:
         _bail(e)
     if not _machine():
-        rprint(f"[green]✓[/green] Planification mise à jour : [bold]{s.get('name')}[/bold]")
-    _print_schedule(s, title=f"Planification {s.get('name')}")
+        rprint("[green]✓[/green] " + tr("Schedule updated: {name}").format(
+            name=f"[bold]{s.get('name')}[/bold]"))
+    _print_schedule(s, title=tr("Schedule {name}").format(name=s.get("name")))
 
 
-@cleanup_app.command(name="delete")
+@cleanup_app.command(name="delete", help=tr(
+    "Delete a schedule. Its runs and the trash are kept: the images pending "
+    "in the trash will still be deleted when the grace period ends (restore "
+    "them before), and the exclusions of the images restored by this schedule "
+    "no longer apply."
+))
 def cleanup_delete(
     registry: str = typer.Argument(..., metavar="REGISTRY"),
-    schedule: str = typer.Argument(..., metavar="ID|NAME", help="Planification"),
+    schedule: str = typer.Argument(..., metavar="ID|NAME", help=tr("Schedule")),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Supprime une planification. Ses passages et la corbeille sont conservés :
-    les images en attente dans la corbeille seront quand même supprimées à
-    l'échéance du délai de grâce (les restaurer avant), et les exclusions des
-    images restaurées par cette planification ne s'appliquent plus."""
     rid = _resolve_registry(registry)
     sid = _resolve_schedule(rid, schedule)
-    if not yes and not typer.confirm(f"Supprimer la planification {schedule} ?"):
+    if not yes and not typer.confirm(tr("Delete schedule {name}?").format(name=schedule)):
         raise typer.Abort()
     try:
         client.delete(f"{_schedules_path(rid)}/{sid}")
     except client.APIError as e:
         _bail(e)
     if not _machine():
-        rprint("[green]✓[/green] Planification supprimée (historique et corbeille conservés).")
-        rprint("[yellow]![/yellow] Les images encore en attente dans la corbeille seront "
-               "supprimées à l'échéance du délai de grâce : restaurez-les avant "
-               f"(`cetic registry cleanup trash {registry} --en-attente`).")
+        rprint("[green]✓[/green] " + tr("Schedule deleted (history and trash kept)."))
+        rprint("[yellow]![/yellow] " + tr(
+            "The images still pending in the trash will be deleted when the grace "
+            "period ends: restore them before ({command}).").format(
+                command=f"`cetic registry cleanup trash {registry} --en-attente`"))
 
 
 def _dispatch(registry: str, schedule: str, action: str) -> None:
@@ -331,36 +333,36 @@ def _dispatch(registry: str, schedule: str, action: str) -> None:
     if _machine():
         render_one(out or {}, title=action)
         return
-    libelle = "Simulation" if action == "simulate" else "Exécution"
-    rprint(f"[green]✓[/green] {libelle} demandée (statut {out.get('status')}, "
-           f"tâche {out.get('task_id')}).")
-    rprint(f"  Résultat : [bold]cetic registry cleanup runs {registry} "
+    message = (tr("Simulation requested (status {status}, task {task}).") if action == "simulate"
+               else tr("Run requested (status {status}, task {task})."))
+    rprint("[green]✓[/green] " + message.format(status=out.get("status"), task=out.get("task_id")))
+    rprint("  " + tr("Result:") + f" [bold]cetic registry cleanup runs {registry} "
            f"--schedule {schedule}[/bold]")
 
 
-@cleanup_app.command(name="simulate")
+@cleanup_app.command(
+    name="simulate",
+    help=tr("Simulate the schedule: count the targeted images, condemn nothing."))
 def cleanup_simulate(
     registry: str = typer.Argument(..., metavar="REGISTRY"),
-    schedule: str = typer.Argument(..., metavar="ID|NAME", help="Planification"),
+    schedule: str = typer.Argument(..., metavar="ID|NAME", help=tr("Schedule")),
 ) -> None:
-    """Simule la planification : compte les images visées, ne condamne rien."""
     _dispatch(registry, schedule, "simulate")
 
 
-@cleanup_app.command(name="run")
+@cleanup_app.command(name="run", help=tr(
+    "Run now: the targeted images go to the trash.\n\n"
+    "The API requires a successful simulation of this schedule on its current "
+    "rules (patterns, criterion, retention rules of the registry) and an "
+    "enabled schedule (409 otherwise)."
+))
 def cleanup_run(
     registry: str = typer.Argument(..., metavar="REGISTRY"),
-    schedule: str = typer.Argument(..., metavar="ID|NAME", help="Planification"),
+    schedule: str = typer.Argument(..., metavar="ID|NAME", help=tr("Schedule")),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Exécute maintenant : les images visées vont dans la corbeille.
-
-    L'API exige une simulation réussie de cette planification sur ses règles
-    actuelles (motifs, critère, règles de conservation de la registry) et une
-    planification activée (409 sinon).
-    """
     if not yes and not typer.confirm(
-        f"Exécuter la planification {schedule} ? Les images visées iront dans la corbeille."
+        tr("Run schedule {name}? The targeted images will go to the trash.").format(name=schedule)
     ):
         raise typer.Abort()
     _dispatch(registry, schedule, "run")
@@ -371,27 +373,26 @@ def cleanup_run(
 # ---------------------------------------------------------------------------
 
 
-@cleanup_app.command(name="runs")
+@cleanup_app.command(name="runs", help=tr(
+    "Runs (simulations, executions), most recent first.\n\n"
+    "`--origine` is always sent: without it, the API only returns the runs of "
+    "the retention rules (`retention`)."
+))
 def cleanup_runs(
     registry: str = typer.Argument(..., metavar="REGISTRY"),
     schedule: str | None = typer.Option(
         None, "--schedule", "-s", metavar="ID|NAME",
-        help="Passages d'une seule planification (ignore --origine)",
+        help=tr("Runs of a single schedule (ignores --origine)"),
     ),
     origine: str = typer.Option(
         "nettoyage", "--origine",
-        help="nettoyage (défaut ici) | retention | tout",
+        help=tr("nettoyage (default here) | retention | tout"),
     ),
     mode: str | None = typer.Option(None, "--mode", help="simulation | application"),
-    statut: str | None = typer.Option(None, "--statut", help="Filtre sur le statut"),
-    limit: int = typer.Option(50, "--limit", help="200 au plus"),
+    statut: str | None = typer.Option(None, "--statut", help=tr("Filter on the status")),
+    limit: int = typer.Option(50, "--limit", help=tr("200 at most")),
     offset: int = typer.Option(0, "--offset"),
 ) -> None:
-    """Passages (simulations, exécutions), du plus récent au plus ancien.
-
-    `--origine` est toujours envoyé : sans lui, l'API ne rend que les
-    passages des règles de rétention (`retention`).
-    """
     _check_origine(origine)
     rid = _resolve_registry(registry)
     params: dict[str, Any] = {"limit": limit, "offset": offset}
@@ -408,7 +409,7 @@ def cleanup_runs(
     except client.APIError as e:
         _bail(e)
     if _machine():
-        render_list(items, title="Passages", columns=[])
+        render_list(items, title=tr("Runs"), columns=[])
         return
     rows = [
         {
@@ -427,46 +428,45 @@ def cleanup_runs(
     ]
     render_list(
         rows,
-        title=f"Passages ({len(rows)})",
+        title=tr("Runs ({count})").format(count=len(rows)),
         columns=[
-            ("id", "ID"), ("started", "Début"), ("source", "Planification / origine"),
-            ("mode", "Mode"), ("statut", "Statut"), ("par", "Déclenché par"),
-            ("evalues", "Tags évalués"), ("selectionnes", "Tags visés"),
-            ("octets", "Libérable"), ("erreur", "Erreur"),
+            ("id", "ID"), ("started", tr("Start")), ("source", tr("Schedule / origin")),
+            ("mode", "Mode"), ("statut", tr("Status")), ("par", tr("Triggered by")),
+            ("evalues", tr("Tags evaluated")), ("selectionnes", tr("Tags targeted")),
+            ("octets", tr("Reclaimable")), ("erreur", tr("Error")),
         ],
     )
 
 
 def _etat_condamnation(d: dict[str, Any]) -> str:
     if d.get("purged_at"):
-        return f"supprimée le {_dt(d['purged_at'])}"
+        return tr("deleted on {date}").format(date=_dt(d["purged_at"]))
     if d.get("cancelled_at"):
         if d.get("exclusion_active"):
-            return "restaurée (exclusion active)"
+            return tr("restored (exclusion active)")
         if d.get("exclusion_levee_at"):
-            return "restaurée (exclusion levée)"
-        return "restaurée"
-    return f"en attente (suppression après {_dt(d.get('purge_after'))})"
+            return tr("restored (exclusion lifted)")
+        return tr("restored")
+    return tr("pending (deletion after {date})").format(date=_dt(d.get("purge_after")))
 
 
-@cleanup_app.command(name="trash")
+@cleanup_app.command(name="trash", help=tr(
+    "Trash: condemned images, most recent first.\n\n"
+    "`--origine` is always sent: without it, the API only returns the "
+    "condemnations of the retention rules (`retention`)."
+))
 def cleanup_trash(
     registry: str = typer.Argument(..., metavar="REGISTRY"),
     origine: str = typer.Option(
         "nettoyage", "--origine",
-        help="nettoyage (défaut ici) | retention | tout",
+        help=tr("nettoyage (default here) | retention | tout"),
     ),
     en_attente: bool = typer.Option(
-        False, "--en-attente", help="Seulement les images ni supprimées ni restaurées"
+        False, "--en-attente", help=tr("Only the images neither deleted nor restored")
     ),
-    limit: int = typer.Option(100, "--limit", help="500 au plus"),
+    limit: int = typer.Option(100, "--limit", help=tr("500 at most")),
     offset: int = typer.Option(0, "--offset"),
 ) -> None:
-    """Corbeille : images condamnées, plus récentes d'abord.
-
-    `--origine` est toujours envoyé : sans lui, l'API ne rend que les
-    condamnations des règles de rétention (`retention`).
-    """
     _check_origine(origine)
     rid = _resolve_registry(registry)
     params: dict[str, Any] = {"origine": origine, "limit": limit, "offset": offset}
@@ -477,13 +477,13 @@ def cleanup_trash(
     except client.APIError as e:
         _bail(e)
     if _machine():
-        render_list(items, title="Corbeille", columns=[])
+        render_list(items, title=tr("Trash"), columns=[])
         return
     rows = [
         {
             "id": d.get("id"),
             "image": f"{d.get('repo')}:{d.get('tag')}",
-            "digest": (d.get("manifest_digest") or "—")[:19],
+            "digest": (d.get("manifest_digest") or "-")[:19],
             "taille": _size(d.get("taille")),
             "source": d.get("schedule_name") or d.get("origine"),
             "raison": d.get("raison"),
@@ -493,20 +493,20 @@ def cleanup_trash(
     ]
     render_list(
         rows,
-        title=f"Corbeille ({len(rows)})",
+        title=tr("Trash ({count})").format(count=len(rows)),
         columns=[
-            ("id", "ID"), ("image", "Image"), ("digest", "Digest"), ("taille", "Taille"),
-            ("source", "Planification / origine"), ("raison", "Raison"), ("etat", "État"),
+            ("id", "ID"), ("image", "Image"), ("digest", "Digest"), ("taille", tr("Size")),
+            ("source", tr("Schedule / origin")), ("raison", tr("Reason")), ("etat", tr("State")),
         ],
     )
 
 
-@cleanup_app.command(name="restore")
+@cleanup_app.command(name="restore",
+                     help=tr("Restore an image from the trash as long as it is not deleted."))
 def cleanup_restore(
     registry: str = typer.Argument(..., metavar="REGISTRY"),
-    deletion_id: str = typer.Argument(..., metavar="DELETION_ID", help="Ligne de la corbeille"),
+    deletion_id: str = typer.Argument(..., metavar="DELETION_ID", help=tr("Trash entry")),
 ) -> None:
-    """Restaure une image de la corbeille tant qu'elle n'est pas supprimée."""
     rid = _resolve_registry(registry)
     try:
         out = client.post(
@@ -515,28 +515,27 @@ def cleanup_restore(
     except client.APIError as e:
         _bail(e)
     if _machine():
-        render_one(out or {}, title="Restauration")
+        render_one(out or {}, title=tr("Restore"))
         return
-    rprint(f"[green]✓[/green] Image restaurée ({_dt((out or {}).get('cancelled_at'))}).")
+    rprint("[green]✓[/green] " + tr("Image restored ({date}).").format(
+        date=_dt((out or {}).get("cancelled_at"))))
 
 
-@cleanup_app.command(name="lift-exclusion")
+@cleanup_app.command(name="lift-exclusion", help=tr(
+    "Lift the exclusion of a restored image (it can be condemned again).\n\n"
+    "The mechanism that condemned it (its schedule, or the retention rules) "
+    "may condemn it again at its next run, into the trash with the grace period."
+))
 def cleanup_lift_exclusion(
     registry: str = typer.Argument(..., metavar="REGISTRY"),
     deletion_id: str = typer.Argument(
-        ..., metavar="DELETION_ID", help="Ligne restaurée de la corbeille"
+        ..., metavar="DELETION_ID", help=tr("Restored trash entry")
     ),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Lève l'exclusion d'une image restaurée (de nouveau condamnable).
-
-    Le mécanisme qui l'avait condamnée (sa planification, ou les règles de
-    rétention) pourra de nouveau la condamner à son prochain passage, dans la
-    corbeille avec le délai de grâce.
-    """
     rid = _resolve_registry(registry)
     if not yes and not typer.confirm(
-        "Lever l'exclusion ? L'image pourra de nouveau être condamnée au prochain passage."
+        tr("Lift the exclusion? The image may be condemned again at the next run.")
     ):
         raise typer.Abort()
     try:
@@ -549,5 +548,6 @@ def cleanup_lift_exclusion(
         render_one(out or {}, title="Exclusion")
         return
     out = out or {}
-    rprint(f"[green]✓[/green] Exclusion levée pour {out.get('repo')}:{out.get('tag')} "
-           f"(exclusion_active={str(out.get('exclusion_active')).lower()}).")
+    rprint("[green]✓[/green] " + tr("Exclusion lifted for {image} ({state}).").format(
+        image=f"{out.get('repo')}:{out.get('tag')}",
+        state=f"exclusion_active={str(out.get('exclusion_active')).lower()}"))

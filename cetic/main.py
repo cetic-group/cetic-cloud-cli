@@ -1,6 +1,6 @@
 """cetic — CETIC Cloud Platform CLI.
 
-Utilisation :
+Usage:
   cetic auth login --sso github
   cetic auth whoami
   cetic config view
@@ -9,26 +9,27 @@ Utilisation :
   cetic key add --name "dev" --file ~/.ssh/id_ed25519.pub
   cetic key list
   cetic key delete <id>
-  cetic registry create -n myreg -r RNN              # privé par défaut
+  cetic registry create -n myreg -r RNN              # private by default
   cetic registry create -n pub -r RNN --public --no-private
-  cetic registry update myreg --public               # toggle expose à chaud
+  cetic registry update myreg --public               # toggle exposure live
   cetic registry login myreg
   cetic registry repos myreg --all
   cetic registry user add myreg --username ci
   cetic monitor alert rule list --workspace prod
 
-Variables d'environnement :
-  CCP_API_KEY    — clé API (Bearer token)
-  CCP_REGION     — région enregistrée, pas encore lue par les commandes
-  CCP_OUTPUT     — format (table | json | yaml)
-  CCP_LANG       — sans effet (CLI en français)
-  CCP_API_URL    — surcharge URL API
+Environment variables:
+  CCP_API_KEY    API key (Bearer token)
+  CCP_REGION     stored region, not read by the commands yet
+  CCP_OUTPUT     output format (table | json | yaml)
+  CCP_LANG       CLI language: en (default) or fr
+  CCP_API_URL    API URL override
 """
 
 import typer
 from rich import print as rprint
 
 from cetic import __version__
+from cetic.i18n import tr
 from cetic.commands import (
     api_key,
     appgw,
@@ -71,7 +72,7 @@ from cetic.commands import (
 
 app = typer.Typer(
     name="cetic",
-    help="CETIC Cloud Platform CLI — Deep infrastructure. Endless possibilities.",
+    help="CETIC Cloud Platform CLI. Deep infrastructure. Endless possibilities.",
     no_args_is_help=True,
     rich_markup_mode="rich",
     # `-h` en plus de `--help` partout (Click propage help_option_names aux sous-commandes).
@@ -119,9 +120,9 @@ app.add_typer(monitor.app, name="monitor")
 
 # Commandes de premier niveau (PAS sous une sous-app) : accès et transfert
 # sécurisés vers une cible privée via le bastion.
-app.command(name="completion")(completion.completion)
-app.command(name="ssh")(ssh.ssh)
-app.command(name="scp")(ssh.scp)
+app.command(name="completion", help=completion.HELP)(completion.completion)
+app.command(name="ssh", help=ssh.SSH_HELP)(ssh.ssh)
+app.command(name="scp", help=ssh.SCP_HELP)(ssh.scp)
 
 
 def version_callback(value: bool) -> None:
@@ -130,18 +131,18 @@ def version_callback(value: bool) -> None:
         raise typer.Exit()
 
 
-@app.callback()
+@app.callback(help="CETIC Cloud Platform CLI")
 def main(
     version: bool = typer.Option(  # noqa: FBT001
         False,
         "--version",
         "-v",
-        help="Affiche la version et quitte.",
+        help=tr("Show the version and exit."),
         callback=version_callback,
         is_eager=True,
     ),
 ) -> None:
-    """CETIC Cloud Platform CLI"""
+    pass
 
 
 if __name__ == "__main__":

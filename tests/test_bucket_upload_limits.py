@@ -68,8 +68,8 @@ def test_saisie_refusee_sans_appel(runner, corps, args) -> None:
 
 def test_affiche_ce_que_l_api_a_garde(runner, corps) -> None:
     r = runner.invoke(app, ["bucket", "update", BID, "--allowed-type", "image/*", "--any-size"])
-    assert "Types permis : image/*" in _texte(r)
-    assert "Taille maximale : sans limite" in _texte(r)
+    assert "Allowed types: image/*" in _texte(r)
+    assert "Maximum size: no limit" in _texte(r)
 
 
 def test_api_sans_ces_champs_ne_passe_pas_pour_un_succes(runner, mock_api) -> None:
@@ -77,7 +77,7 @@ def test_api_sans_ces_champs_ne_passe_pas_pour_un_succes(runner, mock_api) -> No
         return_value=httpx.Response(200, json={"id": BID, "is_public": False}))
     r = runner.invoke(app, ["bucket", "update", BID, "--max-upload-size", "1MiB"])
     assert r.exit_code == 1
-    assert "pas encore en charge" in _texte(r)
+    assert "does not support them yet" in _texte(r)
 
 
 def test_refus_de_l_api_affiche(runner, mock_api) -> None:

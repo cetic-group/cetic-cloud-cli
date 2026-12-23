@@ -32,7 +32,7 @@ def test_ancien_label_invalide_ignore_avec_avertissement(runner, mock_api):
     assert result.exit_code == 0, result.stdout + result.stderr
     body = json.loads(route.calls.last.request.content)
     assert body["tags"] == ["app:web"]
-    assert "ignoré" in result.stdout
+    assert "ignored" in result.stdout
 
 
 def test_ancien_label_sans_egal_refuse(runner, mock_api):
@@ -97,7 +97,7 @@ def test_service_account_expires_at_passee_refusee(runner, mock_api):
     assert result.exit_code == 1
 
 
-@pytest.mark.parametrize(("cle", "valeur", "avert"), [("lang", "en", "français"),
+@pytest.mark.parametrize(("cle", "valeur", "avert"), [("lang", "en", "speaks English"),
                                                       ("region", "PAR", "--region")])
 def test_config_set_signale_les_reglages_non_appliques(runner, monkeypatch, cle, valeur, avert):
     monkeypatch.setattr("cetic.config.set_value", lambda k, v: None)
@@ -143,7 +143,7 @@ def test_service_account_expires_in_days_et_expires_at_exclusifs(runner, mock_ap
     result = runner.invoke(app, ["service-account", "create", "--name", "ci",
                                  "--expires-in-days", "30", "--expires-at", "2027-01-01T00:00:00Z"])
     assert result.exit_code == 2
-    assert "pas les deux" in result.stderr
+    assert "not both" in result.stderr
     assert not post.called
 
 
@@ -158,7 +158,7 @@ def test_update_label_ignore_ne_vide_pas_les_tags(runner, mock_api):
     result = runner.invoke(app, ["secret", "update", SID, "--label", "owner=Jean Dupont"])
     assert result.exit_code == 0, result.stdout + result.stderr
     assert not route.called
-    assert "ignoré" in result.stdout and "Rien à modifier" in result.stdout
+    assert "ignored" in result.stdout and "Nothing to change" in result.stdout
 
 
 def test_update_label_ignore_avec_description_sans_tags(runner, mock_api):

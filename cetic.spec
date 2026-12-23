@@ -12,6 +12,8 @@ a = Analysis(
     binaries=[],
     datas=[],
     hiddenimports=[
+        # French catalog, imported lazily by cetic/i18n.py
+        'cetic.locale.fr',
         # shellingham posix/windows submodules needed for --install-completion
         'shellingham',
         'shellingham.posix',

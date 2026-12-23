@@ -141,7 +141,7 @@ def test_domain_list_columns(runner, mock_api) -> None:
     result = runner.invoke(app, ["email", "domain", "list"])
     assert result.exit_code == 0, result.output
     assert FQDN in result.output
-    assert "Adresses" in result.output
+    assert "Addresses" in result.output
 
 
 def test_domain_create_sends_only_the_name(runner, mock_api) -> None:
@@ -176,7 +176,7 @@ def test_domain_show_renders_records_copiable_and_client_config(runner, mock_api
     assert "993" in result.output
     assert "adresse complète" in result.output
     # SPF au-delà des 10 recherches : la valeur est bonne mais inapplicable.
-    assert "10 recherches" in result.output
+    assert "10 SPF DNS lookups" in result.output
 
 
 def test_domain_verify_posts_on_the_verify_route(runner, mock_api) -> None:
@@ -225,7 +225,7 @@ def test_domain_unknown_name_fails_clearly(runner, mock_api) -> None:
     mock_api.get("/v1/email/domains").mock(return_value=httpx.Response(200, json=[]))
     result = runner.invoke(app, ["email", "domain", "show", "inconnu.com"])
     assert result.exit_code == 1
-    assert "Aucun domaine de messagerie" in result.output
+    assert "No email domain" in result.output
 
 
 # ---------------------------------------------------------------------------
@@ -238,8 +238,8 @@ def test_account_list_columns_show_quota_and_usage(runner, mock_api) -> None:
     result = runner.invoke(app, ["email", "account", "list"])
     assert result.exit_code == 0, result.output
     assert ADDRESS in result.output
-    assert "1.0 Go" in result.output
-    assert "50.0 Mo" in result.output
+    assert "1.0 GB" in result.output
+    assert "50.0 MB" in result.output
 
 
 def test_account_list_filters_by_domain_id(runner, mock_api) -> None:
@@ -293,7 +293,7 @@ def test_account_create_has_no_password_option_at_all(runner, mock_api) -> None:
 def test_account_create_without_password_on_stdin_fails(runner, mock_api) -> None:
     result = runner.invoke(app, ["email", "account", "create", ADDRESS], input="\n")
     assert result.exit_code == 1
-    assert "entrée standard" in result.output
+    assert "standard input" in result.output
     assert not mock_api.calls
 
 
@@ -324,7 +324,7 @@ def test_account_create_relays_a_weak_password_refusal(runner, mock_api) -> None
     ))
     result = runner.invoke(app, ["email", "account", "create", ADDRESS], input="court\n")
     assert result.exit_code == 1
-    assert "12 caractères" in result.output
+    assert "12 characters" in result.output
 
 
 def test_account_show_includes_client_config(runner, mock_api) -> None:
@@ -336,7 +336,7 @@ def test_account_show_includes_client_config(runner, mock_api) -> None:
     )
     result = runner.invoke(app, ["email", "account", "show", ADDRESS])
     assert result.exit_code == 0, result.output
-    assert "Configuration client" in result.output
+    assert "Client configuration" in result.output
     assert "465" in result.output
 
 
@@ -389,7 +389,7 @@ def test_account_update_forward_and_no_forward_are_exclusive(runner, mock_api) -
 def test_account_update_without_any_field_changes_nothing(runner, mock_api) -> None:
     result = runner.invoke(app, ["email", "account", "update", ADDRESS])
     assert result.exit_code == 1
-    assert "Rien à modifier" in result.output
+    assert "Nothing to modify" in result.output
     assert not mock_api.calls
 
 
@@ -560,7 +560,7 @@ def test_alias_update_replaces_destinations(runner, mock_api) -> None:
 def test_alias_update_without_field_changes_nothing(runner, mock_api) -> None:
     result = runner.invoke(app, ["email", "alias", "update", f"info@{FQDN}"])
     assert result.exit_code == 1
-    assert "Rien à modifier" in result.output
+    assert "Nothing to modify" in result.output
     assert not mock_api.calls
 
 
@@ -667,7 +667,7 @@ def test_domain_show_renders_the_mx_hostname_apart(runner, mock_api) -> None:
     result = runner.invoke(app, ["email", "domain", "show", FQDN])
     assert result.exit_code == 0, result.output
     flat = " ".join(result.output.split())
-    assert "Serveur (MX)" in flat
+    assert "Server (MX)" in flat
     # L'hôte seul, sans la priorité collée devant.
     assert "mail.cloud.cetic-group.com" in flat
     assert "10" in flat
@@ -722,7 +722,7 @@ def test_password_too_short_is_refused_before_any_call(runner, mock_api) -> None
     """Le plancher est vérifié avant l'appel : sinon on saisit deux fois pour un 422."""
     result = runner.invoke(app, ["email", "account", "create", ADDRESS], input="court\n")
     assert result.exit_code == 1
-    assert "12 caractères" in " ".join(result.output.split())
+    assert "12 characters" in " ".join(result.output.split())
     assert not mock_api.calls
 
 

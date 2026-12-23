@@ -67,9 +67,9 @@ def test_list_table(runner, mock_api):
     ]))
     result = runner.invoke(app, ["registry", "cleanup", "list", REG_ID])
     assert result.exit_code == 0, result.stdout
-    assert "garder les 5 plus récents" in result.stdout
-    assert "plus ancien que 30 j" in result.stdout
-    assert "à la demande" in result.stdout
+    assert "keep the 5 most recent" in result.stdout
+    assert "older than 30 d" in result.stdout
+    assert "on demand" in result.stdout
 
 
 def test_list_json_brut(runner, mock_api, monkeypatch):
@@ -120,7 +120,7 @@ def test_create_corps(runner, mock_api):
         "tag_patterns": ["*-rc-*", "*-dev"], "critere": "keep_last_n",
         "valeur": 5, "cron": "0 3 * * *", "enabled": True,
     }
-    assert "créneau 1" in result.stdout
+    assert "slot 1" in result.stdout
 
 
 def test_create_sans_cron_ni_valeur_et_desactivee(runner, mock_api):
@@ -137,7 +137,7 @@ def test_create_sans_cron_ni_valeur_et_desactivee(runner, mock_api):
     assert "cron" not in store["body"]
     assert "valeur" not in store["body"]
     assert store["body"]["enabled"] is False
-    assert "à la demande seulement" in result.stdout
+    assert "on demand only" in result.stdout
 
 
 def test_create_json_seul_sur_stdout(runner, mock_api, monkeypatch):
@@ -161,7 +161,7 @@ def test_create_5e_planification_422_tel_quel(runner, mock_api):
     ])
     assert result.exit_code == 1
     flat = " ".join(result.stdout.split())
-    assert "Erreur 422" in flat
+    assert "Error 422" in flat
     assert msg in flat
 
 
@@ -209,13 +209,13 @@ def test_update_cron_et_no_cron_incompatibles(runner, mock_api):
         "registry", "cleanup", "update", REG_ID, SCHED_ID, "--no-cron", "--cron", "0 3 * * *",
     ])
     assert result.exit_code == 1
-    assert "incompatibles" in result.stdout
+    assert "mutually exclusive" in result.stdout
 
 
 def test_update_sans_rien(runner, mock_api):
     result = runner.invoke(app, ["registry", "cleanup", "update", REG_ID, SCHED_ID])
     assert result.exit_code == 1
-    assert "Aucune modification" in result.stdout
+    assert "No change requested" in result.stdout
 
 
 def test_update_critere_sans_valeur_422_de_l_api_non_masque(runner, mock_api):
@@ -286,7 +286,7 @@ def test_run_409_simulation_requise_tel_quel(runner, mock_api):
     result = runner.invoke(app, ["registry", "cleanup", "run", REG_ID, SCHED_ID, "--yes"])
     assert result.exit_code == 1
     flat = " ".join(result.stdout.split())
-    assert "Erreur 409" in flat
+    assert "Error 409" in flat
     assert msg in flat
     assert "Quota" not in flat
 
@@ -297,7 +297,7 @@ def test_run_ok(runner, mock_api):
         return_value=httpx.Response(202, json={**DISPATCH, "mode": "application"}))
     result = runner.invoke(app, ["registry", "cleanup", "run", REG_ID, SCHED_ID, "--yes"])
     assert result.exit_code == 0, result.stdout
-    assert "Exécution demandée" in result.stdout
+    assert "Run requested" in result.stdout
 
 
 def test_run_demande_confirmation(runner, mock_api):
@@ -373,9 +373,9 @@ def test_trash_params_et_etats(runner, mock_api):
     assert store["params"] == {"origine": "retention", "en_attente": "true",
                                "limit": "100", "offset": "0"}
     flat = " ".join(result.stdout.split())
-    assert "en attente" in flat
+    assert "pending" in flat
     assert "exclusion active" in flat
-    assert "supprimée le" in flat
+    assert "deleted on" in flat
 
 
 def test_trash_defaut_sans_en_attente(runner, mock_api):
@@ -393,7 +393,7 @@ def test_restore(runner, mock_api):
                                                "cancelled_by": "console:a@b.c"}))
     result = runner.invoke(app, ["registry", "cleanup", "restore", REG_ID, DEL_ID])
     assert result.exit_code == 0, result.stdout
-    assert "restaurée" in result.stdout
+    assert "restored" in result.stdout
 
 
 def test_restore_409_deja_purgee_tel_quel(runner, mock_api):
@@ -445,4 +445,4 @@ def test_delete_previent_que_la_corbeille_sera_purgee(runner, mock_api):
     mock_api.delete(f"{SCHED_PATH}/{SCHED_ID}").mock(return_value=httpx.Response(204))
     result = runner.invoke(app, ["registry", "cleanup", "delete", REG_ID, SCHED_ID, "--yes"])
     assert result.exit_code == 0, result.stdout
-    assert "délai de grâce" in result.stdout
+    assert "grace period" in result.stdout

@@ -125,7 +125,7 @@ def test_ambiguous_non_ip_target_errors(mock_api):
 def test_scp_rejects_two_local_paths(runner):
     result = runner.invoke(app, ["scp", "./a", "./b"])
     assert result.exit_code == 1
-    assert "exactement une extrémité" in (result.stdout + result.stderr)
+    assert "exactly one end must be remote" in (result.stdout + result.stderr)
 
 
 def test_scp_rejects_two_remote_paths(runner):
@@ -162,5 +162,5 @@ def test_sans_bastion_aucun_certificat_n_est_signe(runner, mock_api, monkeypatch
         return_value=httpx.Response(200, json={"certificate": "x", "serial": 1}))
     result = runner.invoke(app, argv)
     assert result.exit_code == 1, result.stdout
-    assert "Aucun bastion disponible" in (result.stdout + result.stderr)
+    assert "No bastion available" in (result.stdout + result.stderr)
     assert not signe.called

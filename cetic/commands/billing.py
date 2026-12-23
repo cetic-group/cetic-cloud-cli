@@ -5,17 +5,41 @@ from typing import Optional
 import typer
 from rich import print as rprint
 
-from cetic import client
+from cetic import client, config
 from cetic.commands._render import render_list
+from cetic.i18n import tr
 
-app = typer.Typer(help="Crédits, consommation, tarification, budgets, engagements, promos")
+app = typer.Typer(help=tr("Credits, usage, pricing, budgets, commitments, promo codes"))
+
+
+def _structured() -> bool:
+    """Sortie json/yaml : valeurs figées d'avant la traduction (scripts)."""
+    return config.get_output() != "table"
+
+
+def _missing() -> str:
+    return "-"
+
+
+def _shown(label: str, legacy: str) -> str:
+    """Libellé traduit en table ; valeur historique en json/yaml."""
+    return legacy if _structured() else label
+
+
+# Libellés historiques de json/yaml (avant la traduction), jamais traduits.
+_LEGACY_COMMIT_TYPES = {
+    "monthly": "Mensuel (-10%)",
+    "yearly": "Annuel (-20%)",
+    "two_years": "2 ans (-25%)",
+    "three_years": "3 ans (-30%)",
+}
 
 
 def _eur(cents: int) -> str:
     return f"{cents / 100:.2f} €"
 
 
-def _unit_price(hourly_price_cents: float) -> str:
+def _unit_price(hourly_price_cents: float, *, legacy: bool) -> str:
     """Prix de l'unité consommée, sans arrondir un tarif sub-centime à zéro.
 
     Les tarifs à l'unité descendent sous le centime (le stockage est en
@@ -27,10 +51,12 @@ def _unit_price(hourly_price_cents: float) -> str:
     text = f"{value:.6f}".rstrip("0").rstrip(".") or "0"
     if "." not in text:
         text = f"{value:.2f}"
-    return f"{text} € / unité"
+    if legacy:
+        return f"{text} € / unité"  # noqa: i18n
+    return tr("{price} € / unit").format(price=text)
 
 
-def _price_or_unit(item: dict, field: str) -> str:
+def _price_or_unit(item: dict, field: str, *, rows: bool = True) -> str:
     """Prix périodique, ou prix unitaire quand la dimension facture à l'unité.
 
     `monthly_price_eur` / `yearly_price_eur` / `effective_monthly_price_eur`
@@ -45,7 +71,9 @@ def _price_or_unit(item: dict, field: str) -> str:
     """
     value = item.get(field)
     if value is None:
-        return _unit_price(float(item.get("hourly_price_cents") or 0))
+        # `rows` : valeur d'une ligne de tableau, qui part aussi en json/yaml.
+        return _unit_price(float(item.get("hourly_price_cents") or 0),
+                           legacy=rows and _structured())
     return f"{value:.2f} €"
 
 
@@ -54,57 +82,65 @@ def _price_or_unit(item: dict, field: str) -> str:
 #: déguiser en mensuel — un engagement de trois ans annoncé « Mensuel » est une
 #: information fausse que rien dans l'affichage ne permet de rattraper.
 COMMIT_TYPES: dict[str, str] = {
-    "monthly": "Mensuel (-10%)",
-    "yearly": "Annuel (-20%)",
-    "two_years": "2 ans (-25%)",
-    "three_years": "3 ans (-30%)",
+    "monthly": tr("Monthly (-10%)"),
+    "yearly": tr("Yearly (-20%)"),
+    "two_years": tr("2 years (-25%)"),
+    "three_years": tr("3 years (-30%)"),
 }
 
 
+def _error(detail: object) -> None:
+    rprint("[red]" + tr("Error: {detail}").format(detail=detail) + "[/red]")
+
+
 def _commit_label(commit_type: str) -> str:
+    if _structured():
+        return _LEGACY_COMMIT_TYPES.get(commit_type, commit_type)
     return COMMIT_TYPES.get(commit_type, commit_type)
 
 
-@app.command()
+@app.command(help=tr("Show the credit balance and transactions."))
 def credits() -> None:
-    """Affiche le solde de crédit + transactions."""
     try:
         c = client.get("/v1/billing/credits")
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        _error(e.detail)
         raise typer.Exit(1)
-    rprint(f"[bold green]Solde : {_eur(c['balance_cents'])}[/bold green]")
+    rprint("[bold green]" + tr("Balance: {amount}").format(amount=_eur(c["balance_cents"]))
+           + "[/bold green]")
     if c.get("next_expiry"):
-        rprint(f"[dim]Expire le {c['next_expiry'][:10]}[/dim]")
+        rprint("[dim]" + tr("Expires on {date}").format(date=c["next_expiry"][:10]) + "[/dim]")
     rows = [
         {
             "type": t["credit_type"],
             "montant": _eur(t["amount_cents"]),
-            "description": (t.get("description") or "—"),
+            "description": (t.get("description") or _missing()),
             "date": t["created_at"][:10],
         }
         for t in c.get("transactions", [])[:20]
     ]
     if rows:
-        render_list(rows, title="Dernières transactions",
-                    columns=[("date", "Date"), ("type", "Type"), ("montant", "Montant"), ("description", "Description")])
+        render_list(rows, title=tr("Latest transactions"),
+                    columns=[("date", tr("Date")), ("type", tr("Type")),
+                             ("montant", tr("Amount")), ("description", tr("Description"))])
 
 
-@app.command()
+@app.command(help=tr("Show the aggregated usage of the tenant."))
 def usage(
     period: str = typer.Option("current_month", "--period", "-p",
                                help="current_month | last_month | last_7d | last_30d"),
 ) -> None:
-    """Affiche la consommation agrégée du tenant."""
     try:
         u = client.get(f"/v1/billing/usage?period={period}")
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        _error(e.detail)
         raise typer.Exit(1)
-    rprint(f"[bold]Période :[/bold] {u['period_start'][:10]} → {u['period_end'][:10]}")
-    rprint(f"[bold]Total :[/bold] {_eur(u['total_cents'])}")
-    rprint(f"  • Crédit utilisé : {_eur(u['credit_applied_cents'])}")
-    rprint(f"  • Facturé Stripe : {_eur(u['stripe_billed_cents'])}")
+    rprint(tr("[bold]Period:[/bold] {start} → {end}").format(
+        start=u["period_start"][:10], end=u["period_end"][:10]))
+    rprint(tr("[bold]Total:[/bold] {amount}").format(amount=_eur(u["total_cents"])))
+    rprint("  • " + tr("Credit used: {amount}").format(amount=_eur(u["credit_applied_cents"])))
+    rprint("  • " + tr("Billed by Stripe: {amount}").format(
+        amount=_eur(u["stripe_billed_cents"])))
     rows = [
         {
             "categorie": r["resource_type"] + (f" · {r['plan']}" if r["plan"] else ""),
@@ -114,66 +150,69 @@ def usage(
         for r in u.get("by_category", [])
     ]
     if rows:
-        render_list(rows, title="Consommation par catégorie",
-                    columns=[("categorie", "Catégorie"), ("heures", "Heures"), ("montant", "Montant")])
+        render_list(rows, title=tr("Usage by category"),
+                    columns=[("categorie", tr("Category")), ("heures", tr("Hours")),
+                             ("montant", tr("Amount"))])
 
 
-@app.command()
+@app.command(help=tr("List the public price list."))
 def pricing(
-    v2: bool = typer.Option(False, "--v2", help="Affiche la grille étendue (free, dimension, stopped disk)"),
+    v2: bool = typer.Option(
+        False, "--v2", help=tr("Show the extended price list (free, dimension, stopped disk)")),
 ) -> None:
-    """Liste la grille tarifaire publique."""
     try:
         endpoint = "/v1/billing/pricing-v2" if v2 else "/v1/billing/pricing"
         items = client.get(endpoint)
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        _error(e.detail)
         raise typer.Exit(1)
     if v2:
         rows = [
             {
                 "type": p["resource_type"],
-                "plan": p.get("plan") or "—",
+                "plan": p.get("plan") or _missing(),
                 "replica_count": p.get("replica_count"),
-                "horaire": "Gratuit" if p.get("is_free") else f"{p['hourly_price_cents']} cts/h",
-                "mensuel": "—" if p.get("is_free") else _price_or_unit(p, "monthly_price_eur"),
-                "annuel": "—" if p.get("is_free") else _price_or_unit(p, "yearly_price_eur"),
+                "horaire": _shown(tr("Free"), "Gratuit") if p.get("is_free") else f"{p['hourly_price_cents']} cts/h",
+                "mensuel": _missing() if p.get("is_free") else _price_or_unit(p, "monthly_price_eur"),
+                "annuel": _missing() if p.get("is_free") else _price_or_unit(p, "yearly_price_eur"),
                 "dimension": p.get("billing_dimension", "flat_hourly"),
-                "stopped_disk": str(p.get("stopped_disk_price_cents_per_gb_hour") or "—"),
+                "stopped_disk": str(p.get("stopped_disk_price_cents_per_gb_hour") or _missing()),
             }
             for p in items
         ]
-        render_list(rows, title=f"Tarification v2 ({len(rows)} entrées)",
-                    columns=[("type", "Type"), ("plan", "Plan"), ("replica_count", "Instances"), ("dimension", "Dim"),
-                             ("horaire", "Horaire"), ("mensuel", "≈ Mois"),
-                             ("annuel", "≈ An"), ("stopped_disk", "Stopped/GB/h")])
+        render_list(rows, title=tr("Pricing v2 ({count} entries)").format(count=len(rows)),
+                    columns=[("type", tr("Type")), ("plan", "Plan"),
+                             ("replica_count", tr("Instances")), ("dimension", "Dim"),
+                             ("horaire", tr("Hourly")), ("mensuel", tr("≈ Month")),
+                             ("annuel", tr("≈ Year")), ("stopped_disk", "Stopped/GB/h")])
     else:
         rows = [
             {
                 "type": p["resource_type"],
-                "plan": p.get("plan") or "—",
+                "plan": p.get("plan") or _missing(),
                 "replica_count": p.get("replica_count"),
                 "horaire": f"{p['hourly_price_cents']} cts/h",
                 "mensuel": _price_or_unit(p, "monthly_price_eur"),
-                "description": (p.get("description") or "—"),
+                "description": (p.get("description") or _missing()),
             }
             for p in items
         ]
-        render_list(rows, title=f"Tarification CETIC Cloud ({len(rows)} entrées)",
-                    columns=[("type", "Type"), ("plan", "Plan"), ("replica_count", "Instances"), ("horaire", "Horaire"),
-                             ("mensuel", "≈ Mois"), ("description", "Description")])
+        render_list(rows, title=tr("CETIC Cloud pricing ({count} entries)").format(
+                        count=len(rows)),
+                    columns=[("type", tr("Type")), ("plan", "Plan"),
+                             ("replica_count", tr("Instances")), ("horaire", tr("Hourly")),
+                             ("mensuel", tr("≈ Month")), ("description", tr("Description"))])
 
 
 # ─── Free tier ──────────────────────────────────────────────────────────────
 
 
-@app.command("free-tier")
+@app.command("free-tier", help=tr("Show the state of the always-free tier this month."))
 def free_tier() -> None:
-    """Affiche l'état du always-free tier ce mois."""
     try:
         items = client.get("/v1/billing/free-tier")
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        _error(e.detail)
         raise typer.Exit(1)
     rows = [
         {
@@ -181,57 +220,56 @@ def free_tier() -> None:
             "inclus": str(r["included_quantity"]),
             "consomme": f"{r['consumed_quantity']:.2f}",
             "restant": f"{r['remaining_quantity']:.2f}",
-            "description": (r.get("description") or "—"),
+            "description": (r.get("description") or _missing()),
         }
         for r in items
     ]
-    render_list(rows, title=f"Always-Free tier ({len(rows)} ressources)",
-                columns=[("ressource", "Ressource"), ("inclus", "Inclus/mois"),
-                         ("consomme", "Conso"), ("restant", "Restant"),
-                         ("description", "Description")])
+    render_list(rows, title=tr("Always-Free tier ({count} resources)").format(count=len(rows)),
+                columns=[("ressource", tr("Resource")), ("inclus", tr("Included/month")),
+                         ("consomme", tr("Used")), ("restant", tr("Remaining")),
+                         ("description", tr("Description"))])
 
 
 # ─── Budgets ────────────────────────────────────────────────────────────────
 
-budget_app = typer.Typer(help="Budget mensuel + alertes 50/80/100%")
+budget_app = typer.Typer(help=tr("Monthly budget and 50/80/100% alerts"))
 app.add_typer(budget_app, name="budget")
 
 
-@budget_app.command("list")
+@budget_app.command("list", help=tr("List the configured budgets."))
 def budget_list() -> None:
-    """Liste les budgets configurés."""
     try:
         items = client.get("/v1/billing/budgets")
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        _error(e.detail)
         raise typer.Exit(1)
     rows = [
         {
             "id": b["id"],
             "plafond": _eur(b["monthly_budget_cents"]),
             "seuils": ", ".join(str(t) + "%" for t in b["alert_thresholds_pct"]),
-            "hard_stop": "✓" if b.get("hard_stop_at_100") else "—",
-            "dernier_alert": str(b.get("last_alert_threshold_pct") or "—"),
-            "actif": "✓" if b.get("active") else "—",
+            "hard_stop": "✓" if b.get("hard_stop_at_100") else _missing(),
+            "dernier_alert": str(b.get("last_alert_threshold_pct") or _missing()),
+            "actif": "✓" if b.get("active") else _missing(),
         }
         for b in items
     ]
-    render_list(rows, title=f"Budgets ({len(rows)})",
-                columns=[("id", "ID"), ("plafond", "Plafond/mois"),
-                         ("seuils", "Seuils"), ("hard_stop", "Hard stop"),
-                         ("dernier_alert", "Dern. alert"), ("actif", "Actif")])
+    render_list(rows, title=tr("Budgets ({count})").format(count=len(rows)),
+                columns=[("id", "ID"), ("plafond", tr("Cap/month")),
+                         ("seuils", tr("Thresholds")), ("hard_stop", "Hard stop"),
+                         ("dernier_alert", tr("Last alert")), ("actif", tr("Active"))])
 
 
-@budget_app.command("create")
+@budget_app.command("create", help=tr("Create a new monthly budget."))
 def budget_create(
-    amount: float = typer.Option(..., "--amount", "-a", help="Plafond mensuel en euros"),
+    amount: float = typer.Option(..., "--amount", "-a", help=tr("Monthly cap in euros")),
     thresholds: str = typer.Option("50,80,100", "--thresholds", "-t",
-                                   help="Seuils alerte % séparés par virgule"),
-    emails: str = typer.Option("", "--emails", "-e", help="Emails destinataires (vide = email compte)"),
+                                   help=tr("Alert thresholds in %, comma separated")),
+    emails: str = typer.Option("", "--emails", "-e",
+                               help=tr("Recipient emails (empty = account email)")),
     hard_stop: bool = typer.Option(False, "--hard-stop",
-                                   help="Bloquer création de ressources à 100% du budget"),
+                                   help=tr("Block resource creation at 100% of the budget")),
 ) -> None:
-    """Crée un nouveau budget mensuel."""
     body = {
         "monthly_budget_cents": int(amount * 100),
         "alert_thresholds_pct": [int(s.strip()) for s in thresholds.split(",") if s.strip()],
@@ -241,39 +279,38 @@ def budget_create(
     try:
         b = client.post("/v1/billing/budgets", json=body)
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        _error(e.detail)
         raise typer.Exit(1)
-    rprint(f"[bold green]Budget créé : {_eur(b['monthly_budget_cents'])}/mois[/bold green]")
-    rprint(f"  ID : {b['id']}")
-    rprint(f"  Seuils : {b['alert_thresholds_pct']}")
+    rprint("[bold green]" + tr("Budget created: {amount}/month").format(
+        amount=_eur(b["monthly_budget_cents"])) + "[/bold green]")
+    rprint("  " + tr("ID: {id}").format(id=b["id"]))
+    rprint("  " + tr("Thresholds: {thresholds}").format(thresholds=b["alert_thresholds_pct"]))
 
 
-@budget_app.command("delete")
+@budget_app.command("delete", help=tr("Delete a budget."))
 def budget_delete(budget_id: str = typer.Argument(...)) -> None:
-    """Supprime un budget."""
     try:
         client.delete(f"/v1/billing/budgets/{budget_id}")
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        _error(e.detail)
         raise typer.Exit(1)
-    rprint(f"[green]Budget {budget_id} supprimé[/green]")
+    rprint("[green]" + tr("Budget {id} deleted").format(id=budget_id) + "[/green]")
 
 
 # ─── Engagement (commits) ───────────────────────────────────────────────────
 
 commit_app = typer.Typer(
-    help="Engagement : -10% mensuel, -20% annuel, -25% sur 2 ans, -30% sur 3 ans",
+    help=tr("Commitment: -10% monthly, -20% yearly, -25% over 2 years, -30% over 3 years"),
 )
 app.add_typer(commit_app, name="commit")
 
 
-@commit_app.command("list")
+@commit_app.command("list", help=tr("List the commitments (active and history)."))
 def commit_list() -> None:
-    """Liste les engagements (actif + historique)."""
     try:
         items = client.get("/v1/billing/commits")
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        _error(e.detail)
         raise typer.Exit(1)
     rows = [
         {
@@ -282,31 +319,29 @@ def commit_list() -> None:
             "remise": f"-{c['discount_pct']}%",
             "debut": c["start_at"][:10],
             "fin": c["end_at"][:10],
-            "etat": "Annulé" if c.get("canceled_at") else "Actif",
+            "etat": (_shown(tr("Canceled"), "Annulé") if c.get("canceled_at")  # noqa: i18n
+                     else _shown(tr("Active"), "Actif")),
         }
         for c in items
     ]
-    render_list(rows, title="Engagements",
-                columns=[("id", "ID"), ("type", "Type"), ("remise", "Remise"),
-                         ("debut", "Début"), ("fin", "Fin"), ("etat", "État")])
+    render_list(rows, title=tr("Commitments"),
+                columns=[("id", "ID"), ("type", tr("Type")), ("remise", tr("Discount")),
+                         ("debut", tr("Start")), ("fin", tr("End")), ("etat", tr("State"))])
 
 
-@commit_app.command("create")
+@commit_app.command("create", help=tr("Subscribe to a commitment (monthly, yearly, 2 or 3 years)."))
 def commit_create(
     commit_type: str = typer.Argument(
-        ..., help="monthly (-10%), yearly (-20%), two_years (-25%) ou three_years (-30%)",
+        ..., help=tr("monthly (-10%), yearly (-20%), two_years (-25%) or three_years (-30%)"),
     ),
     no_auto_renew: bool = typer.Option(
         False, "--no-auto-renew",
-        help="Enregistré, mais sans effet : la plateforme ne renouvelle encore aucun engagement.",
+        help=tr("Stored, but without effect: the platform does not renew any commitment yet."),
     ),
 ) -> None:
-    """Souscrit à un engagement mensuel ou annuel."""
     if commit_type not in COMMIT_TYPES:
-        rprint(
-            "[red]Type d'engagement invalide : utiliser "
-            f"{', '.join(COMMIT_TYPES)}[/red]"
-        )
+        rprint("[red]" + tr("Invalid commitment type: use {types}").format(
+            types=", ".join(COMMIT_TYPES)) + "[/red]")
         raise typer.Exit(1)
     try:
         c = client.post("/v1/billing/commits", json={
@@ -314,86 +349,84 @@ def commit_create(
             "auto_renew": not no_auto_renew,
         })
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        _error(e.detail)
         raise typer.Exit(1)
-    label = _commit_label(commit_type)
-    rprint(f"[bold green]Engagement {label} activé[/bold green]")
-    rprint(f"  Valide jusqu'au {c['end_at'][:10]}")
+    label = COMMIT_TYPES[commit_type]
+    rprint("[bold green]" + tr("Commitment {label} activated").format(label=label)
+           + "[/bold green]")
+    rprint("  " + tr("Valid until {date}").format(date=c["end_at"][:10]))
 
 
-@commit_app.command("cancel")
+# L'aide annonçait une remise maintenue jusqu'à l'échéance : l'API l'arrête
+# dès l'annulation.
+@commit_app.command("cancel", help=tr("Cancel a commitment. The discount stops at once."))
 def commit_cancel(commit_id: str = typer.Argument(...)) -> None:
-    """Annule un engagement. La remise s'arrête immédiatement.
-
-    (L'aide annonçait une remise maintenue jusqu'à l'échéance : l'API l'arrête
-    dès l'annulation.)
-    """
     try:
         client.post(f"/v1/billing/commits/{commit_id}/cancel")
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        _error(e.detail)
         raise typer.Exit(1)
-    rprint(f"[green]Engagement {commit_id} annulé[/green]")
+    rprint("[green]" + tr("Commitment {id} canceled").format(id=commit_id) + "[/green]")
 
 
 # ─── Codes promo ────────────────────────────────────────────────────────────
 
-promo_app = typer.Typer(help="Codes promo")
+promo_app = typer.Typer(help=tr("Promo codes"))
 app.add_typer(promo_app, name="promo")
 
 
-@promo_app.command("available")
+@promo_app.command("available", help=tr("List the public promo codes active now."))
 def promo_available() -> None:
-    """Liste les codes promo publics actuellement actifs."""
     try:
         items = client.get("/v1/billing/promo-codes/available")
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        _error(e.detail)
         raise typer.Exit(1)
     rows = [
         {
             "code": p["code"],
             "remise": f"-{p['discount_pct']}%",
-            "duree": f"{p['duration_months']} mois",
-            "description": (p.get("description") or "—"),
+            "duree": _shown(tr("{months} months"), "{months} mois").format(
+                months=p["duration_months"]),
+            "description": (p.get("description") or _missing()),
         }
         for p in items
     ]
-    render_list(rows, title=f"Codes promo disponibles ({len(rows)})",
-                columns=[("code", "Code"), ("remise", "Remise"),
-                         ("duree", "Durée"), ("description", "Description")])
+    render_list(rows, title=tr("Available promo codes ({count})").format(count=len(rows)),
+                columns=[("code", "Code"), ("remise", tr("Discount")),
+                         ("duree", tr("Duration")), ("description", tr("Description"))])
 
 
-@promo_app.command("apply")
-def promo_apply(code: str = typer.Argument(..., help="Code promo (ex: LAUNCH2026)")) -> None:
-    """Applique un code promo à votre compte (unique par code)."""
+@promo_app.command("apply", help=tr("Apply a promo code to your account (once per code)."))
+def promo_apply(code: str = typer.Argument(..., help=tr("Promo code (e.g. LAUNCH2026)"))) -> None:
     try:
         p = client.post("/v1/billing/promo-codes/apply", json={"code": code.upper()})
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        _error(e.detail)
         raise typer.Exit(1)
-    rprint(f"[bold green]Code {p['code']} appliqué ![/bold green]")
-    rprint(f"  Remise : -{p['discount_pct']}% pendant {p['duration_months']} mois")
+    rprint("[bold green]" + tr("Code {code} applied!").format(code=p["code"]) + "[/bold green]")
+    rprint("  " + tr("Discount: -{pct}% for {months} months").format(
+        pct=p["discount_pct"], months=p["duration_months"]))
 
 
 # ─── Estimateur prix ────────────────────────────────────────────────────────
 
 
-@app.command()
+@app.command(help=tr("Estimate the price of a resource with commitment/promo discount and "
+                     "remaining free tier."))
 def estimate(
-    resource_type: str = typer.Argument(..., help="ex: container, vm, k8s_node, db_instance"),
+    resource_type: str = typer.Argument(..., help=tr("e.g. container, vm, k8s_node, db_instance")),
     plan: Optional[str] = typer.Option(None, "--plan", "-p",
-                                       help="Plan (ex: small, dev:nano)"),
+                                       help=tr("Plan (e.g. small, dev:nano)")),
     replica_count: int | None = typer.Option(
         None, "--replica-count", min=1, max=2,
-        help="Nombre d'instances AppGW/LB : 1 ou 2 (défaut serveur : 2).",
+        help=tr("Number of AppGW/LB instances: 1 or 2 (server default: 2)."),
     ),
     cache_enabled: bool | None = typer.Option(
         None, "--cache-enabled/--no-cache-enabled",
-        help="Inclure ou exclure l'option cache payante AppGW (défaut : désactivée).",
+        help=tr("Include or exclude the paid AppGW cache option (default: disabled)."),
     ),
 ) -> None:
-    """Estime le prix d'une ressource avec discount commit/promo + free-tier restant."""
     params: dict[str, str | int] = {"resource_type": resource_type}
     if plan:
         params["plan"] = plan
@@ -404,7 +437,7 @@ def estimate(
     try:
         e = client.get("/v1/billing/estimate", params=params)
     except client.APIError as exc:
-        rprint(f"[red]Erreur : {exc.detail}[/red]")
+        _error(exc.detail)
         raise typer.Exit(1)
 
     if resource_type in ("appgw", "load_balancer"):
@@ -415,32 +448,40 @@ def estimate(
         observed_count = e.get("replica_count", 2)
         observed_cache = e.get("cache_enabled", False)
         if observed_count != wanted_count or observed_cache != wanted_cache:
-            rprint("[red]Le serveur n'a pas confirmé le mode demandé. "
-                   "Mettez la plateforme à jour avant d'utiliser cette estimation.[/red]")
+            rprint("[red]" + tr("The server did not confirm the requested mode. "
+                                "Update the platform before using this estimate.") + "[/red]")
             raise typer.Exit(1)
     rprint(f"[bold]{e['resource_type']}[/bold]" + (f" · {e['plan']}" if e.get("plan") else ""))
     if resource_type in ("appgw", "load_balancer"):
-        rprint(f"  Instances : {observed_count}")
+        rprint("  " + tr("Instances: {count}").format(count=observed_count))
         if resource_type == "appgw":
-            rprint(f"  Option cache : {'activée' if observed_cache else 'désactivée'}")
-    for key, label in (("base_monthly_price_eur", "Base"), ("cache_monthly_price_eur", "Option cache")):
+            rprint("  " + (tr("Cache option: enabled") if observed_cache
+                           else tr("Cache option: disabled")))
+    for key, label in (("base_monthly_price_eur", tr("Base")),
+                       ("cache_monthly_price_eur", tr("Cache option"))):
         if key in e and e[key] is not None:
-            rprint(f"  {label} : {e[key]:.2f} €/mois")
+            rprint("  " + tr("{label}: {price} €/month").format(label=label, price=f"{e[key]:.2f}"))
 
     if e["is_free"]:
-        rprint("[green]Cette ressource est gratuite.[/green]")
+        rprint("[green]" + tr("This resource is free.") + "[/green]")
         return
-    rprint(f"  Horaire : {e['hourly_price_cents']} cts/h")
-    rprint(f"  Mensuel : {_price_or_unit(e, 'monthly_price_eur')}")
-    rprint(f"  Annuel  : {_price_or_unit(e, 'yearly_price_eur')}")
+    rprint("  " + tr("Hourly: {price} cts/h").format(price=e["hourly_price_cents"]))
+    monthly = _price_or_unit(e, "monthly_price_eur", rows=False)
+    yearly = _price_or_unit(e, "yearly_price_eur", rows=False)
+    rprint("  " + tr("Monthly: {price}").format(price=monthly))
+    rprint("  " + tr("Yearly: {price}").format(price=yearly))
     if e["commit_discount_pct"] > 0:
-        rprint(f"[dim]  Engagement actif : [/dim][green]-{e['commit_discount_pct']}%[/green]")
+        rprint("[dim]  " + tr("Active commitment:") + " [/dim]"
+               f"[green]-{e['commit_discount_pct']}%[/green]")
     if e["promo_discount_pct"] > 0:
-        rprint(f"[dim]  Code promo actif : [/dim][magenta]-{e['promo_discount_pct']}%[/magenta]")
+        rprint("[dim]  " + tr("Active promo code:") + " [/dim]"
+               f"[magenta]-{e['promo_discount_pct']}%[/magenta]")
     # `None != None` est `False`, donc la comparaison se comportait déjà
     # correctement par accident — autant l'écrire.
     effectif = e.get("effective_monthly_price_eur")
     if effectif is not None and effectif != e.get("monthly_price_eur"):
-        rprint(f"[bold yellow]  Effectif : {effectif:.2f} €/mois[/bold yellow]")
+        rprint("[bold yellow]  " + tr("Effective: {price} €/month").format(price=f"{effectif:.2f}")
+               + "[/bold yellow]")
     if e["free_tier_units_remaining"] > 0:
-        rprint(f"[green]  Free tier : {e['free_tier_units_remaining']} unité(s) restante(s) ce mois[/green]")
+        rprint("[green]  " + tr("Free tier: {units} unit(s) left this month").format(
+            units=e["free_tier_units_remaining"]) + "[/green]")

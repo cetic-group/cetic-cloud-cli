@@ -5,79 +5,83 @@ from rich import print as rprint
 
 from cetic import client
 from cetic.commands._render import render_list, render_one
+from cetic.i18n import tr
 
-app = typer.Typer(help="Clés API CETIC Cloud (ccp_live_)")
+app = typer.Typer(help=tr("CETIC Cloud API keys (ccp_live_)"))
 
 
-@app.command(name="list")
+def _error(e: client.APIError) -> None:
+    rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
+
+
+@app.command(name="list", help=tr("List the API keys of the current tenant."))
 def list_keys() -> None:
-    """Liste les clés API du tenant courant."""
     try:
         items = client.get("/v1/api-keys")
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        _error(e)
         raise typer.Exit(1)
     rows = [
-        {"id": k["id"], "name": k["name"], "prefix": k.get("prefix", "—"),
+        {"id": k["id"], "name": k["name"], "prefix": k.get("prefix", "-"),
          "scopes": ",".join(k.get("scopes", [])),
-         "expires_at": (k.get("expires_at") or "—")[:10],
-         "last_used_at": (k.get("last_used_at") or "—")[:10]}
+         "expires_at": (k.get("expires_at") or "-")[:10],
+         "last_used_at": (k.get("last_used_at") or "-")[:10]}
         for k in items
     ]
-    render_list(rows, title=f"Clés API ({len(rows)})",
-                columns=[("id", "ID"), ("name", "Nom"), ("prefix", "Préfixe"),
-                         ("scopes", "Scopes"), ("expires_at", "Expire"), ("last_used_at", "Utilisée")])
+    render_list(rows, title=tr("API keys ({count})").format(count=len(rows)),
+                columns=[("id", "ID"), ("name", tr("Name")), ("prefix", tr("Prefix")),
+                         ("scopes", tr("Scopes")), ("expires_at", tr("Expires")),
+                         ("last_used_at", tr("Last used"))])
 
 
-@app.command()
+@app.command(help=tr("Create an API key. The token is shown ONLY ONCE: copy it right away."))
 def create(
     name: str = typer.Option(..., "--name", "-n"),
     scopes: list[str] = typer.Option(["read"], "--scope", "-s",
-                                     help="read | write | billing | admin (répéter)"),
+                                     help=tr("read | write | billing | admin (repeatable)")),
     expires_in_days: int | None = typer.Option(None, "--expires", help="1-3650"),
 ) -> None:
-    """Crée une clé API. Le token est affiché UNE SEULE FOIS — copier immédiatement."""
     body = {"name": name, "scopes": scopes}
     if expires_in_days:
         body["expires_in_days"] = expires_in_days
     try:
         k = client.post("/v1/api-keys", json=body)
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        _error(e)
         raise typer.Exit(1)
-    rprint(f"[green]✓[/green] Clé API créée : [bold]{k['id']}[/bold]")
+    rprint("[green]✓[/green] " + tr("API key created: [bold]{id}[/bold]").format(id=k["id"]))
     if "token" in k:
-        rprint(f"\n[bold yellow]Token (à copier maintenant — ne sera plus jamais affiché) :[/bold yellow]")
+        rprint("\n[bold yellow]"
+               + tr("Token (copy it now, it will never be shown again):")
+               + "[/bold yellow]")
         rprint(f"[bold]{k['token']}[/bold]")
 
 
-@app.command()
+@app.command(help=tr("Details of an API key."))
 def get(key_id: str = typer.Argument(...)) -> None:
-    """Détails d'une clé API."""
     # Pas de route `GET /v1/api-keys/{id}` : la clé est lue dans la liste.
     try:
         items = client.get("/v1/api-keys")
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        _error(e)
         raise typer.Exit(1)
     k = next((i for i in items if str(i.get("id", "")).lower() == key_id.strip().lower()), None)
     if k is None:
-        rprint(f"[red]Erreur : clé API introuvable : {key_id}[/red]")
+        rprint("[red]" + tr("Error: API key not found: {id}").format(id=key_id) + "[/red]")
         raise typer.Exit(1)
-    render_one(k, title=f"Clé API {k.get('name', key_id)}")
+    render_one(k, title=tr("API key {name}").format(name=k.get("name", key_id)))
 
 
-@app.command()
+@app.command(help=tr("Revoke (delete) an API key."))
 def revoke(
     key_id: str = typer.Argument(...),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Révoque (supprime) une clé API."""
-    if not yes and not typer.confirm(f"Révoquer la clé {key_id} ?"):
+    if not yes and not typer.confirm(tr("Revoke key {id}?").format(id=key_id)):
         raise typer.Abort()
     try:
         client.delete(f"/v1/api-keys/{key_id}")
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        _error(e)
         raise typer.Exit(1)
-    rprint("[green]✓[/green] Clé révoquée.")
+    rprint("[green]✓[/green] " + tr("Key revoked."))

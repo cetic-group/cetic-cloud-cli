@@ -15,6 +15,8 @@ import typer
 from rich import print as rprint
 from rich.prompt import Prompt
 
+from cetic.i18n import tr
+
 # Service names — chaque famille a son propre namespace dans le trousseau.
 SERVICE_REGISTRY = "cetic-registry"
 SERVICE_SA = "cetic-service-account"
@@ -34,7 +36,8 @@ def save_admin_password(resource_id: str, username: str, password: str) -> bool:
 
         keyring.set_password(SERVICE_REGISTRY, _service_username(resource_id, username), password)
     except Exception as e:  # noqa: BLE001 — keyring expose plusieurs sous-classes
-        rprint(f"[yellow]Trousseau indisponible ({e}). Mot de passe non sauvegardé.[/yellow]")
+        rprint("[yellow]" + tr("Keyring unavailable ({error}). Password not saved.").format(error=e)
+               + "[/yellow]")
         return False
     return True
 
@@ -59,20 +62,20 @@ def delete_admin_password(resource_id: str, username: str) -> None:
         pass
 
 
-def prompt_password(label: str = "Mot de passe") -> str:
+def prompt_password(label: str | None = None) -> str:
     """Prompt masqué pour saisie d'un mot de passe."""
-    pwd: str = Prompt.ask(label, password=True)
+    pwd: str = Prompt.ask(label or tr("Password"), password=True)
     if not pwd:
-        rprint("[red]Mot de passe vide.[/red]")
+        rprint("[red]" + tr("Empty password.") + "[/red]")
         raise typer.Exit(1)
     return pwd
 
 
 def offer_save_password(resource_id: str, username: str, password: str) -> None:
     """Propose interactivement de sauvegarder le mot de passe dans le trousseau."""
-    if typer.confirm("Sauvegarder dans le trousseau système ?", default=True):
+    if typer.confirm(tr("Save in the system keyring?"), default=True):
         if save_admin_password(resource_id, username, password):
-            rprint("[green]✓[/green] Mot de passe enregistré dans le trousseau.")
+            rprint("[green]✓[/green] " + tr("Password stored in the keyring."))
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -87,7 +90,8 @@ def save_sa_token(sa_id: str, token: str) -> bool:
 
         keyring.set_password(SERVICE_SA, sa_id, token)
     except Exception as e:  # noqa: BLE001
-        rprint(f"[yellow]Trousseau indisponible ({e}). Token non sauvegardé.[/yellow]")
+        rprint("[yellow]" + tr("Keyring unavailable ({error}). Token not saved.").format(error=e)
+               + "[/yellow]")
         return False
     return True
 
@@ -114,6 +118,6 @@ def delete_sa_token(sa_id: str) -> None:
 
 def offer_save_sa_token(sa_id: str, token: str) -> None:
     """Propose interactivement de sauvegarder un SA token dans le trousseau."""
-    if typer.confirm("Sauvegarder dans le trousseau système ?", default=True):
+    if typer.confirm(tr("Save in the system keyring?"), default=True):
         if save_sa_token(sa_id, token):
-            rprint("[green]✓[/green] Token enregistré dans le trousseau.")
+            rprint("[green]✓[/green] " + tr("Token stored in the keyring."))

@@ -83,7 +83,7 @@ def test_workspace_create_minimal(runner, mock_api):
     r = _monitor(runner, "workspace", "create", "-n", "prod", "-r", "RNN")
     assert r.exit_code == 0, r.output
     assert _body(route) == {"name": "prod", "region": "RNN"}
-    assert "en cours de création" in r.output and f"workspace get {WS_ID}" in _plat(r)
+    assert "being created" in r.output and f"workspace get {WS_ID}" in _plat(r)
 
 
 def test_workspace_create_toutes_options(runner, mock_api):
@@ -97,7 +97,7 @@ def test_workspace_create_toutes_options(runner, mock_api):
         "logs_retention_days": 20, "traces_retention_days": 40, "daily_cap_cents": 1999,
         "daily_cap_alert_pct": 50}
     assert "19.99 €" in r.output
-    assert "Suivre le statut" not in r.output  # déjà actif
+    assert "Follow the status" not in r.output  # déjà actif
 
 
 @pytest.mark.parametrize("args", [["-n", "prod"], ["-r", "RNN"],
@@ -134,7 +134,7 @@ def test_workspace_list(runner, mock_api):
         _ws(), _ws(id=KEY_ID, name="vieux", status="deleting")]))
     r = _monitor(runner, "workspace", "list")
     assert r.exit_code == 0, r.output
-    assert "Espaces Monitor (2)" in r.output
+    assert "Monitor workspaces (2)" in r.output
     for attendu in (WS_ID, "prod", "active", "vieux", "deleting"):
         assert attendu in r.output
 
@@ -152,8 +152,8 @@ def test_workspace_get(runner, mock_api, ref):
 
 @pytest.mark.parametrize(("champs", "attendu"), [
     ({"status": "error", "error_message": "échec du démarrage"}, "échec du démarrage"),
-    ({"status": "deleting"}, "plusieurs heures"),
-    ({"daily_cap_cents": 500, "daily_cap_reached": True}, "refusées jusqu'à minuit UTC"),
+    ({"status": "deleting"}, "several hours"),
+    ({"daily_cap_cents": 500, "daily_cap_reached": True}, "refused until midnight UTC"),
 ])
 def test_workspace_get_etats(runner, mock_api, champs, attendu):
     mock_api.get(WS).mock(return_value=_rep(200, _ws(**champs)))
@@ -162,7 +162,7 @@ def test_workspace_get_etats(runner, mock_api, champs, attendu):
 
 
 @pytest.mark.parametrize(("espaces", "attendu"), [
-    ([], "nom introuvable"), ([_ws(), _ws(id=KEY_ID)], "utilisez l'UUID")])
+    ([], "name not found"), ([_ws(), _ws(id=KEY_ID)], "use the UUID")])
 @pytest.mark.parametrize("args", [
     ["workspace", "get", "prod"], ["workspace", "delete", "prod", "-y"],
     ["key", "list", "-w", "prod"], ["key", "create", "-w", "prod", "-n", "a", "-s", "logs"],
@@ -192,7 +192,7 @@ def test_workspace_delete_confirme(runner, mock_api, reponse, supprime):
         _echec(r)
         return
     assert r.exit_code == 0, r.output
-    assert "plusieurs heures" in _plat(r) and "deleting" in r.output
+    assert "several hours" in _plat(r) and "deleting" in r.output
 
 
 def test_workspace_delete_deja_en_cours(runner, mock_api):
@@ -219,7 +219,7 @@ def test_key_create(runner, mock_api, monkeypatch, args, corps):
     assert _body(route) == {"name": "api"} | corps
     # Le jeton : une fois, seul sur sa ligne, avec l'avertissement.
     assert r.output.count(TOKEN) == 1 and TOKEN in r.output.splitlines()
-    assert "ne sera plus jamais affiché" in _plat(r)
+    assert "will never be shown again" in _plat(r)
 
 
 @pytest.mark.parametrize("args", [
@@ -240,7 +240,7 @@ def test_key_create_erreurs(runner, mock_api, code, detail, attendu):
     mock_api.post(KEYS).mock(return_value=_rep(code, {"detail": detail}))
     r = _run(runner, "create", "-n", "api", "-s", "logs")
     _echec(r)
-    assert f"Erreur : {attendu}" in _plat(r)
+    assert f"Error: {attendu}" in _plat(r)
 
 
 def test_key_list(runner, mock_api):
@@ -252,9 +252,9 @@ def test_key_list(runner, mock_api):
     assert r.exit_code == 0, r.output
     lignes = {n: next(x for x in r.output.splitlines() if i in x)
               for n, i in (("api", KEY_ID), ("collecte", KEY2_ID), ("perdue", WS_ID))}
-    assert all(x in lignes["api"] for x in ("ingestion", "vous", "active", "logs, metrics"))
-    assert all(x in lignes["collecte"] for x in ("lecture", "CCP"))
-    assert "révoquée le" in _plat(r) and "active" not in lignes["perdue"]
+    assert all(x in lignes["api"] for x in ("ingestion", "you", "active", "logs, metrics"))
+    assert all(x in lignes["collecte"] for x in ("read", "CCP"))
+    assert "revoked on" in _plat(r) and "active" not in lignes["perdue"]
 
 
 @pytest.mark.parametrize(("args", "query"), [([], ""), (["--kind", "read"], "kind=read")])
@@ -269,7 +269,7 @@ def test_key_list_erreur(runner, mock_api):
     mock_api.get(KEYS).mock(return_value=_rep(502, {"detail": "<html>trace interne</html>"}))
     r = _run(runner, "list")
     _echec(r)
-    assert "Erreur serveur (502)" in r.output and "trace interne" not in r.output
+    assert "Server error (502)" in r.output and "trace interne" not in r.output
 
 
 def test_key_rotate(runner, mock_api):
@@ -279,7 +279,7 @@ def test_key_rotate(runner, mock_api):
     r = _run(runner, "rotate", "api", "-y")
     assert r.exit_code == 0 and route.called
     assert r.output.count(TOKEN) == 1 and TOKEN in r.output.splitlines()
-    assert "gérée par CCP :" not in _plat(r)
+    assert "managed by CCP:" not in _plat(r)
 
 
 def test_key_rotate_geree_logs_sans_jeton(runner, mock_api):
@@ -288,14 +288,14 @@ def test_key_rotate_geree_logs_sans_jeton(runner, mock_api):
         return_value=_rep(202, _key(managed_by_ccp=True, signals=["logs"])))
     r = _run(runner, "rotate", KEY_ID, "-y")
     assert r.exit_code == 0, r.output
-    assert "rien à copier" in _plat(r) and "plus jamais" not in _plat(r)
+    assert "nothing to copy" in _plat(r) and "never be shown" not in _plat(r)
 
 
 def test_key_revoke(runner, mock_api):
     mock_api.get(KEYS).mock(return_value=_rep(200, [_key()]))
     route = mock_api.delete(f"{KEYS}/{KEY_ID}").mock(return_value=_rep(204))
     r = _run(runner, "revoke", "api", "-y")
-    assert r.exit_code == 0 and route.called and "Clé révoquée : api" in r.output
+    assert r.exit_code == 0 and route.called and "Key revoked: api" in r.output
 
 
 @pytest.mark.parametrize("ref", ["api", KEY_ID])
@@ -305,7 +305,7 @@ def test_key_revoke_deja_revoquee(runner, mock_api, ref):
     route = mock_api.delete(f"{KEYS}/{KEY_ID}").mock(return_value=_rep(204))
     r = _run(runner, "revoke", ref)  # sans -y : aucune question attendue
     assert r.exit_code == 0, r.output
-    assert "déjà révoquée le 2026-12-11T08:00:00Z" in _plat(r) and "✓" not in r.output
+    assert "already revoked on 2026-12-11T08:00:00Z" in _plat(r) and "✓" not in r.output
     assert not route.called
 
 
@@ -313,7 +313,7 @@ def test_key_revoke_uuid_sans_droit_de_lister(runner, mock_api):
     mock_api.get(KEYS).mock(return_value=_rep(403, {"detail": "Action refusée."}))
     route = mock_api.delete(f"{KEYS}/{KEY_ID}").mock(return_value=_rep(204))
     r = _run(runner, "revoke", KEY_ID, "-y")
-    assert r.exit_code == 0 and route.called and "Clé révoquée" in r.output
+    assert r.exit_code == 0 and route.called and "Key revoked" in r.output
 
 
 @pytest.mark.parametrize(("cles", "ref", "visee"), [
@@ -328,7 +328,7 @@ def test_key_delete(runner, mock_api, cles, ref, visee):
     r = _run(runner, "delete", ref, "-y")
     assert r.exit_code == 0, r.output
     assert [i for i, x in routes.items() if x.called] == [visee]
-    assert f"Clé supprimée : {ref}" in r.output
+    assert f"Key deleted: {ref}" in r.output
     assert not any(c.request.method == "DELETE" and "/revoked/" not in c.request.url.path
                    for c in mock_api.calls)  # jamais la route de révocation
 
@@ -360,7 +360,7 @@ def test_cle_geree_refusee_par_l_api(runner, mock_api, action):
               mock_api.delete(f"{KEYS}/{KEY_ID}").mock(return_value=rep)]
     r = _run(runner, action, KEY_ID, "-y")
     _echec(r)
-    assert "Erreur : Gérée par CCP." in _plat(r)
+    assert "Error: Gérée par CCP." in _plat(r)
     assert any(x.called for x in routes)
 
 
@@ -379,8 +379,8 @@ def test_cle_confirmation(runner, mock_api, action, reponse, fait):
 
 
 @pytest.mark.parametrize(("cles", "visee", "message"), [
-    ([], None, "nom introuvable"),
-    ([_key(), _key(id=KEY2_ID)], None, "utilisez l'UUID"),
+    ([], None, "name not found"),
+    ([_key(), _key(id=KEY2_ID)], None, "use the UUID"),
     # La clé active l'emporte sur l'ancienne, révoquée, du même nom.
     ([_key(**_REVOQUEE), _key(id=KEY2_ID)], KEY2_ID, None),
     # Seule une révoquée : l'API décide (rotate) ; revoke n'a rien à faire.
@@ -395,7 +395,7 @@ def test_cle_par_nom(runner, mock_api, action, cles, visee, message):
     r = _run(runner, action, "api", "-y")
     ecrits = [c.request.url.path for c in mock_api.calls if c.request.method != "GET"]
     if action == "revoke" and cles and all(k.get("revoked_at") for k in cles):
-        assert r.exit_code == 0 and not ecrits and "déjà révoquée" in _plat(r), r.output
+        assert r.exit_code == 0 and not ecrits and "already revoked" in _plat(r), r.output
         return
     if visee is None:
         _echec(r)
@@ -443,7 +443,7 @@ def test_json_toujours_valide(runner, mock_api, monkeypatch):
         assert r.exit_code == 0, r.output
         assert r.stdout.startswith(("{", "[")), args  # la question est sur stderr
         assert json.loads(r.stdout) == attendu, args
-        assert ("une seule fois" in _stderr(r)) is (attendu == cle), args
+        assert ("only once" in _stderr(r)) is (attendu == cle), args
     r = _monitor(runner, "key", "revoke", "api", *w, input="y\n")
     assert r.exit_code == 0 and r.stdout == ""
 

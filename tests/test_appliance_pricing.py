@@ -76,8 +76,8 @@ def test_estimate_sends_axes_and_prints_server_breakdown(runner, mock_api, count
                                 "--replica-count", str(count), "--cache-enabled" if cache else "--no-cache-enabled"])
     assert result.exit_code == 0, result.output
     assert captured == {"resource_type": "appgw", "plan": "custom&safe", "replica_count": str(count), "cache_enabled": str(cache).lower()}
-    assert "Base : 8.19" in result.output
-    assert ("Option cache : 2.04" if cache else "Option cache : 0.00") in result.output
+    assert "Base: 8.19" in result.output
+    assert ("Cache option: 2.04" if cache else "Cache option: 0.00") in result.output
     assert "10.23" in result.output  # returned total, not recomputed from the components
 
 
@@ -86,7 +86,7 @@ def test_estimate_rejects_old_server_ignoring_requested_axes(runner, mock_api, a
     mock_api.get("/v1/billing/estimate").mock(return_value=httpx.Response(200, json=estimate_response()))
     result = runner.invoke(app, ["billing", "estimate", "appgw", *args])
     assert result.exit_code == 1
-    assert "n'a pas confirmé" in result.output
+    assert "did not confirm" in result.output
     assert "10.23" not in result.output
 
 

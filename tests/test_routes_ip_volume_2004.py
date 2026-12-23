@@ -32,7 +32,7 @@ def test_ip_get_introuvable(runner, mock_api):
     mock_api.get("/v1/public-ips").mock(return_value=httpx.Response(200, json=[]))
     result = runner.invoke(app, ["ip", "get", IP])
     assert result.exit_code == 1
-    assert "introuvable" in result.stdout + result.stderr
+    assert "not found" in result.stdout + result.stderr
 
 
 @pytest.mark.parametrize(("option", "attendu"), [
@@ -133,7 +133,7 @@ def test_ip_detach_d_une_ip_de_base_refuse_et_oriente(runner, mock_api):
     # segments de route de l'API (`valkey`, `ferretdb`).
     from cetic.commands.db import app as db_app
     sous_commandes = {g.name for g in db_app.registered_groups}
-    cites = result.stdout.split("moteur :")[1].split(")")[0].replace(" ou ", ",").split(",")
+    cites = result.stdout.split("engine:")[1].split(")")[0].replace(" or ", ",").split(",")
     assert {c.strip() for c in cites} == sous_commandes
 
 

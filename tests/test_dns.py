@@ -283,7 +283,7 @@ def test_zone_get_table_shows_resolver_per_subnet_and_the_guest_caveat(
     assert "10.0.0.0/24" in result.output
     # Sans cette phrase, l'absence d'effet sur les machines existantes passe
     # pour une panne.
-    assert "à leur" in result.output and "création" in result.output
+    assert "when they are created" in result.output
 
 
 def test_zone_get_without_resolver_says_so(runner, mock_api) -> None:
@@ -292,7 +292,7 @@ def test_zone_get_without_resolver_says_so(runner, mock_api) -> None:
     mock_api.get(f"/v1/dns/zones/{ZONE_ID}").mock(return_value=httpx.Response(200, json=zone))
     result = runner.invoke(app, ["dns", "zone", "get", ZONE_ID])
     assert result.exit_code == 0, result.output
-    assert "pas encore debout" in result.output
+    assert "not up yet" in result.output
 
 
 def test_zone_list_json_is_the_raw_payload(runner, monkeypatch, mock_api) -> None:
@@ -329,7 +329,7 @@ def test_zone_get_unknown_name_fails_without_a_second_call(runner, mock_api) -> 
     mock_api.get("/v1/dns/zones").mock(return_value=httpx.Response(200, json=[]))
     result = runner.invoke(app, ["dns", "zone", "get", "absente.internal"])
     assert result.exit_code == 1
-    assert "Aucune zone" in result.output
+    assert "No DNS zone" in result.output
 
 
 def test_zone_verify_posts_and_reports_status(runner, mock_api) -> None:
@@ -396,7 +396,7 @@ def test_record_list_shows_values_and_platform_ownership(runner, mock_api) -> No
     result = runner.invoke(app, ["dns", "record", "list", ZONE_ID])
     assert result.exit_code == 0, result.output
     assert "10.0.0.10, 10.0.0.11" in result.output
-    assert "plateforme" in result.output
+    assert "platform" in result.output
 
 
 def test_record_list_json_keeps_uuid_and_value_list(runner, monkeypatch, mock_api) -> None:
@@ -456,7 +456,7 @@ def test_record_set_replaces_the_whole_rrset_by_patch(runner, mock_api) -> None:
     # `records` REMPLACE : 10.0.0.10 n'est pas conservé, et `name`/`record_type`
     # ne sont pas renvoyés (ils identifient le rrset).
     assert captured == {"records": ["10.0.0.11"], "ttl": 300}
-    assert "remplacé" in result.output
+    assert "replaced" in result.output
 
 
 def test_record_set_accepts_several_values_and_the_apex(runner, mock_api) -> None:
@@ -536,7 +536,7 @@ def test_record_delete_unknown_couple_fails_clearly(runner, mock_api) -> None:
     )
     result = runner.invoke(app, ["dns", "record", "delete", ZONE_ID, "api", "A", "--yes"])
     assert result.exit_code == 1
-    assert "Aucun enregistrement A" in result.output
+    assert "No A record" in result.output
     assert not any(call.request.method == "DELETE" for call in mock_api.calls)
 
 

@@ -16,6 +16,8 @@ import uuid
 from dataclasses import dataclass
 from typing import Iterable
 
+from cetic.i18n import tr
+
 
 # Whitelist services : copie de `iam_catalog.SERVICES` (API). Elle n'en
 # comptait que 14 et refusait des ARN valides (secrets, dns, email…) :
@@ -68,7 +70,8 @@ def build_arn(
                        ("tenant_id", tenant_str), ("resource_path", resource_path)):
         if ":" in val:
             raise ValueError(
-                f"build_arn: segment `{label}` ne peut pas contenir `:` (reçu: {val!r})"
+                tr("build_arn: segment `{label}` cannot contain `:` (got: {value})").format(
+                    label=label, value=repr(val))
             )
 
     return f"arn:ccp:{service}:{region_norm}:{tenant_str}:{resource_path}"
@@ -77,63 +80,73 @@ def build_arn(
 def parse_arn(arn: str) -> ArnParts:
     """Parse un ARN strict — lève `ValueError` si malformé."""
     if not isinstance(arn, str):
-        raise ValueError(f"parse_arn: doit être une chaîne (reçu type {type(arn).__name__})")
+        raise ValueError(tr("parse_arn: must be a string (got type {type})").format(
+            type=type(arn).__name__))
     if not arn:
-        raise ValueError("parse_arn: chaîne vide")
+        raise ValueError(tr("parse_arn: empty string"))
 
     parts = arn.split(":", 5)
     if len(parts) < 6:
         raise ValueError(
-            f"parse_arn: format invalide — attendu 6 segments séparés par `:` (reçu: {arn!r})"
+            tr("parse_arn: invalid format, expected 6 segments separated by `:` (got: {value})"
+               ).format(value=repr(arn))
         )
 
     prefix, ns, service, region, tenant_id, resource_path = parts
 
     if prefix != "arn":
-        raise ValueError(f"parse_arn: doit commencer par `arn:` (reçu prefix={prefix!r})")
+        raise ValueError(tr("parse_arn: must start with `arn:` (got prefix={value})").format(
+            value=repr(prefix)))
     if ns != "ccp":
-        raise ValueError(f"parse_arn: namespace doit être `ccp` (reçu: {ns!r})")
+        raise ValueError(tr("parse_arn: namespace must be `ccp` (got: {value})").format(value=repr(ns)))
     if not service:
-        raise ValueError("parse_arn: `service` ne peut pas être vide")
+        raise ValueError(tr("parse_arn: `service` cannot be empty"))
     if not resource_path:
-        raise ValueError("parse_arn: `resource_path` ne peut pas être vide")
+        raise ValueError(tr("parse_arn: `resource_path` cannot be empty"))
 
     if not _is_segment_valid_charset(service):
         raise ValueError(
-            f"parse_arn: `service` contient des caractères invalides (reçu: {service!r})"
+            tr("parse_arn: `{segment}` contains invalid characters (got: {value})").format(
+                segment="service", value=repr(service))
         )
     if "*" not in service and "?" not in service:
         if service not in _KNOWN_SERVICES:
             raise ValueError(
-                f"parse_arn: `service` inconnu — reçu {service!r}, "
-                f"attendu un de {sorted(_KNOWN_SERVICES)} ou wildcard."
+                tr("parse_arn: unknown `service`: got {value}, expected one of {allowed} "
+                   "or a wildcard.").format(value=repr(service), allowed=sorted(_KNOWN_SERVICES))
             )
 
     if not _is_segment_valid_charset(region):
         raise ValueError(
-            f"parse_arn: `region` contient des caractères invalides (reçu: {region!r})"
+            tr("parse_arn: `{segment}` contains invalid characters (got: {value})").format(
+                segment="region", value=repr(region))
         )
     region_norm = region.lower()
     if "*" not in region_norm and "?" not in region_norm:
         if region_norm not in _KNOWN_REGIONS:
             raise ValueError(
-                f"parse_arn: `region` inconnue — reçu {region!r}, "
-                f"attendu un de {sorted((_KNOWN_REGIONS - {''}) | {'<vide>'})} ou wildcard."
+                tr("parse_arn: unknown `region`: got {value}, expected one of {allowed} "
+                   "or a wildcard.").format(
+                    value=repr(region),
+                    allowed=sorted((_KNOWN_REGIONS - {""}) | {tr("<empty>")}))
             )
 
     if not _is_segment_valid_charset(tenant_id):
         raise ValueError(
-            f"parse_arn: `tenant_id` contient des caractères invalides (reçu: {tenant_id!r})"
+            tr("parse_arn: `{segment}` contains invalid characters (got: {value})").format(
+                segment="tenant_id", value=repr(tenant_id))
         )
     if tenant_id and "*" not in tenant_id and "?" not in tenant_id:
         if not _UUID_RE.match(tenant_id):
             raise ValueError(
-                f"parse_arn: `tenant_id` doit être un UUID v4, vide, ou wildcard (reçu: {tenant_id!r})"
+                tr("parse_arn: `tenant_id` must be a v4 UUID, empty, or a wildcard "
+                   "(got: {value})").format(value=repr(tenant_id))
             )
 
     if not _is_segment_valid_charset(resource_path):
         raise ValueError(
-            f"parse_arn: `resource_path` contient des caractères invalides (reçu: {resource_path!r})"
+            tr("parse_arn: `{segment}` contains invalid characters (got: {value})").format(
+                segment="resource_path", value=repr(resource_path))
         )
 
     return ArnParts(

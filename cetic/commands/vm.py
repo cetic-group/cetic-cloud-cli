@@ -1,4 +1,4 @@
-"""cetic vm — gestion des machines virtuelles CETIC Cloud."""
+"""cetic vm : gestion des machines virtuelles CETIC Cloud."""
 
 from pathlib import Path
 
@@ -6,6 +6,7 @@ import typer
 from rich import print as rprint
 
 from cetic import client
+from cetic.i18n import tr
 from cetic.commands._catalog import (
     render_compute_plans,
     render_custom_templates,
@@ -17,47 +18,52 @@ from cetic.commands._compute import (
 )
 from cetic.commands._render import render_list, render_one
 
-app = typer.Typer(help="Machines virtuelles CETIC Cloud")
+app = typer.Typer(help=tr("CETIC Cloud virtual machines"))
 
 
-@app.command(name="list")
+@app.command(name="list", help=tr("List the VMs."))
 def list_vms(
     region: str | None = typer.Option(None, "--region", "-r"),
 ) -> None:
-    """Liste les VMs."""
     try:
         items = client.get("/v1/vm-instances", params={"region": region} if region else None)
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
     rows = [
         {
             "id": v["id"], "name": v["name"], "region": v["region"],
             "os": "Windows" if v.get("os_family") == "windows" else "Linux",
             "plan": v["plan"],
-            "disk_gb": v.get("disk_gb") if v.get("disk_gb") is not None else "—",
-            "status": v["status"], "ip": v.get("ip_address") or "—",
+            "disk_gb": v.get("disk_gb") if v.get("disk_gb") is not None else "-",
+            "status": v["status"], "ip": v.get("ip_address") or "-",
         }
         for v in items
     ]
     render_list(rows, title=f"VMs ({len(rows)})",
-                columns=[("id", "ID"), ("name", "Nom"), ("region", "Région"),
-                         ("os", "OS"), ("plan", "Plan"), ("disk_gb", "Disque (Go)"),
-                         ("status", "Statut"), ("ip", "IP")])
+                columns=[("id", "ID"), ("name", tr("Name")), ("region", tr("Region")),
+                         ("os", "OS"), ("plan", tr("Plan")), ("disk_gb", tr("Disk (GB)")),
+                         ("status", tr("Status")), ("ip", "IP")])
 
 
-@app.command()
+@app.command(help=tr("Details of a VM."))
 def get(vm_id: str = typer.Argument(...)) -> None:
-    """Détails d'une VM."""
     try:
         v = client.get(f"/v1/vm-instances/{vm_id}")
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
     render_one(v, title=f"VM {v.get('name', vm_id)}")
 
 
-@app.command()
+@app.command(help=tr(
+    "Create a VM (Linux or Windows).\n\nThe root password is mandatory (CCP v1.4.0+ "
+    "policy, 8 characters min). If it is not given with `--root-password`, Typer prompts "
+    "for it (masked, with confirmation).\n\nFor a Windows VM (`win-*` template or custom "
+    "Windows template), pass `--windows-license-consent`: access is over RDP "
+    "(administrator account), the plan must be `medium` or larger and the password must "
+    "be at least 12 characters long, covering at least 3 categories (lowercase, "
+    "uppercase, digit, symbol)."))
 def create(
     name: str = typer.Option(..., "--name", "-n"),
     region: str = typer.Option(..., "--region", "-r"),
@@ -66,48 +72,39 @@ def create(
     vnet_id: str = typer.Option(..., "--vnet"),
     disk_gb: int | None = typer.Option(
         None, "--disk-gb",
-        help="Taille du disque OS (Go) ; défaut = disque du plan, extensible ensuite.",
+        help=tr("OS disk size (GB); defaults to the plan disk, can be grown later."),
     ),
     ssh_key_ids: list[str] = typer.Option(None, "--ssh-key"),
     cloud_init: Path = typer.Option(
         None, "--cloud-init",
         exists=True, file_okay=True, dir_okay=False, readable=True,
-        help="Fichier cloud-init (cloud-config) appliqué au premier démarrage.",
+        help=tr("cloud-init file (cloud-config) applied at first boot."),
     ),
     bastion_access: bool = typer.Option(
         False, "--bastion-access",
-        help="Autoriser l'accès SSH via le Bastion du tenant (opt-in).",
+        help=tr("Allow SSH access through the tenant Bastion (opt-in)."),
     ),
     template_source: bool = typer.Option(
         False, "--template-source",
-        help="Créer une instance de préparation de template (visible dans « Mes templates »).",
+        help=tr("Create a template preparation instance (shown in \"My templates\")."),
     ),
     windows_license_consent: bool = typer.Option(
         False, "--windows-license-consent",
-        help="Obligatoire pour un template Windows (win-*) : reconnaître que CETIC Cloud "
-             "ne fournit pas les licences Windows (vous détenez une licence valide par VM). "
-             "Une VM Windows exige un plan medium+ et un mot de passe administrateur fort.",
+        help=tr("Mandatory for a Windows template (win-*): acknowledge that CETIC Cloud "
+                "does not provide Windows licenses (you hold a valid license per VM). "
+                "A Windows VM requires a medium or larger plan and a strong administrator "
+                "password."),
     ),
     root_password: str = typer.Option(
         ..., "--root-password",
         prompt=True, hide_input=True, confirmation_prompt=True,
-        help="Mot de passe root (Linux) ou administrateur (Windows). 8 chars min "
-             "(Windows : 12 chars min + 3 catégories). Demandé interactivement si non fourni.",
+        help=tr("Root (Linux) or administrator (Windows) password. 8 characters min "
+                "(Windows: 12 characters min and 3 categories). Prompted for if not given."),
     ),
 ) -> None:
-    """Crée une VM (Linux ou Windows).
-
-    Le mot de passe root est obligatoire (politique CCP v1.4.0+, 8 chars min).
-    Si non fourni via `--root-password`, Typer le demande interactivement
-    (avec masquage + confirmation).
-
-    Pour une VM Windows (template `win-*` ou template custom Windows), passer
-    `--windows-license-consent` : l'accès se fait en RDP (compte administrateur),
-    le plan doit être `medium`+ et le mot de passe doit faire ≥ 12 caractères
-    couvrant ≥ 3 catégories (minuscule, majuscule, chiffre, symbole).
-    """
     if len(root_password) < 8:
-        rprint("[red]Erreur : le mot de passe root doit faire au moins 8 caractères.[/red]")
+        rprint("[red]" + tr("Error: the root password must be at least 8 characters long.")
+               + "[/red]")
         raise typer.Exit(1)
     if windows_license_consent:
         validate_windows_password(root_password)
@@ -127,193 +124,187 @@ def create(
     try:
         v = client.post("/v1/vm-instances", json=body)
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
-    rprint(f"[green]✓[/green] VM créée : [bold]{v['id']}[/bold]")
+    rprint("[green]✓[/green] " + tr("VM created: {id}").format(id=f"[bold]{v['id']}[/bold]"))
 
 
-@app.command()
+@app.command(help=tr("Delete a VM."))
 def delete(
     vm_id: str = typer.Argument(...),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Supprime une VM."""
-    if not yes and not typer.confirm(f"Supprimer la VM {vm_id} ?"):
+    if not yes and not typer.confirm(tr("Delete VM {id}?").format(id=vm_id)):
         raise typer.Abort()
     try:
         client.delete(f"/v1/vm-instances/{vm_id}")
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
-    rprint("[green]✓[/green] VM supprimée.")
+    rprint("[green]✓[/green] " + tr("VM deleted."))
 
 
-@app.command()
+@app.command(help=tr("Start a VM."))
 def start(vm_id: str = typer.Argument(...)) -> None:
-    """Démarre une VM."""
     try:
         client.post(f"/v1/vm-instances/{vm_id}/actions", json={"action": "start"})
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
-    rprint("[green]✓[/green] Démarrage demandé.")
+    rprint("[green]✓[/green] " + tr("Start requested."))
 
 
-@app.command()
+@app.command(help=tr("Stop a VM."))
 def stop(vm_id: str = typer.Argument(...)) -> None:
-    """Stoppe une VM."""
     try:
         client.post(f"/v1/vm-instances/{vm_id}/actions", json={"action": "stop"})
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
-    rprint("[green]✓[/green] Arrêt demandé.")
+    rprint("[green]✓[/green] " + tr("Stop requested."))
 
 
-@app.command()
+@app.command(help=tr("Restart a VM."))
 def reboot(vm_id: str = typer.Argument(...)) -> None:
-    """Redémarre une VM."""
     try:
         client.post(f"/v1/vm-instances/{vm_id}/actions", json={"action": "reboot"})
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
-    rprint("[green]✓[/green] Redémarrage demandé.")
+    rprint("[green]✓[/green] " + tr("Restart requested."))
 
 
-@app.command(name="resize-disk")
+@app.command(name="resize-disk", help=tr("Resize the OS disk of a VM (grow only)."))
 def resize_disk(
     vm_id: str = typer.Argument(...),
-    disk_gb: int = typer.Option(..., "--disk-gb", help="Nouvelle taille du disque OS (Go) — agrandissement uniquement."),
+    disk_gb: int = typer.Option(
+        ..., "--disk-gb", help=tr("New OS disk size (GB), grow only.")),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Redimensionne le disque OS d'une VM (agrandissement uniquement)."""
-    if not yes and not typer.confirm(f"Redimensionner le disque OS de {vm_id} à {disk_gb} Go ?"):
+    if not yes and not typer.confirm(
+            tr("Resize the OS disk of {id} to {size} GB?").format(id=vm_id, size=disk_gb)):
         raise typer.Abort()
     try:
         v = client.post(f"/v1/vm-instances/{vm_id}/resize-disk", json={"disk_gb": disk_gb})
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
-    rprint(f"[green]✓[/green] Redimensionnement demandé. Nouveau statut : {v.get('status', '—')}")
+    rprint("[green]✓[/green] " + tr("Resize requested. New status: {status}").format(
+        status=v.get("status", "-")))
 
 
 # ── Catalogue (plans & templates) ─────────────────────────────────────────
 
 
-@app.command()
+@app.command(help=tr("List the available compute plans (shared by VMs and containers)."))
 def plans() -> None:
-    """Liste les plans compute disponibles (partagés VM/container)."""
-    render_compute_plans(kind="vm", title="Plans VM")
+    render_compute_plans(kind="vm", title=tr("VM plans"))
 
 
-@app.command()
+@app.command(help=tr("List the available virtual machine templates."))
 def templates() -> None:
-    """Liste les templates de machines virtuelles disponibles."""
     render_qemu_templates()
 
 
-@app.command(name="custom-templates")
+@app.command(name="custom-templates", help=tr(
+    "List the organization's custom VM templates (reusable snapshots)."))
 def custom_templates() -> None:
-    """Liste les templates custom VM de l'organisation (snapshots réutilisables)."""
     render_custom_templates(template_type="vm")
 
 
 # ── Snapshots ─────────────────────────────────────────────────────────────
 
-snapshot_app = typer.Typer(help="Snapshots d'une VM")
+snapshot_app = typer.Typer(help=tr("Snapshots of a VM"))
 app.add_typer(snapshot_app, name="snapshot")
 
 
-@snapshot_app.command(name="list")
+@snapshot_app.command(name="list", help=tr("List the snapshots of a VM."))
 def list_snapshots(vm_id: str = typer.Argument(...)) -> None:
-    """Liste les snapshots d'une VM."""
     try:
         items = client.get(f"/v1/vms/{vm_id}/snapshots")
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
     rows = [{"id": s["id"], "name": s["name"], "status": s["status"],
-             "size": s.get("size_bytes") or "—", "created_at": s.get("created_at", "")[:10]}
+             "size": s.get("size_bytes") or "-", "created_at": s.get("created_at", "")[:10]}
             for s in items]
-    render_list(rows, title=f"Snapshots de la VM {vm_id[:8]} ({len(rows)})",
-                columns=[("id", "ID"), ("name", "Nom"), ("status", "Statut"),
-                         ("size", "Taille"), ("created_at", "Créé le")])
+    render_list(rows, title=tr("Snapshots of VM {id} ({count})").format(
+                    id=vm_id[:8], count=len(rows)),
+                columns=[("id", "ID"), ("name", tr("Name")), ("status", tr("Status")),
+                         ("size", tr("Size")), ("created_at", tr("Created"))])
 
 
-@snapshot_app.command()
+@snapshot_app.command(help=tr("Create a snapshot of the VM."))
 def create(
     vm_id: str = typer.Argument(...),
     name: str = typer.Option(..., "--name", "-n"),
     description: str | None = typer.Option(None, "--desc"),
 ) -> None:
-    """Crée un snapshot de la VM."""
     body: dict = {"name": name}
     if description:
         body["description"] = description
     try:
         s = client.post(f"/v1/vms/{vm_id}/snapshots", json=body)
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
-    rprint(f"[green]✓[/green] Snapshot créé : [bold]{s['id']}[/bold]")
+    rprint("[green]✓[/green] " + tr("Snapshot created: {id}").format(id=f"[bold]{s['id']}[/bold]"))
 
 
-@snapshot_app.command()
+@snapshot_app.command(help=tr("Delete a snapshot."))
 def delete(
     vm_id: str = typer.Argument(...),
     snapshot_id: str = typer.Argument(...),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Supprime un snapshot."""
-    if not yes and not typer.confirm(f"Supprimer le snapshot {snapshot_id} ?"):
+    if not yes and not typer.confirm(tr("Delete snapshot {id}?").format(id=snapshot_id)):
         raise typer.Abort()
     try:
         client.delete(f"/v1/vms/{vm_id}/snapshots/{snapshot_id}")
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
-    rprint("[green]✓[/green] Snapshot supprimé.")
+    rprint("[green]✓[/green] " + tr("Snapshot deleted."))
 
 
-@snapshot_app.command()
+@snapshot_app.command(help=tr("Restore the VM from a snapshot (rollback)."))
 def restore(
     vm_id: str = typer.Argument(...),
     snapshot_id: str = typer.Argument(...),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Restaure la VM depuis un snapshot (rollback)."""
     if not yes and not typer.confirm(
-        f"Restaurer la VM {vm_id[:8]} depuis le snapshot {snapshot_id[:8]} ?"
+        tr("Restore VM {id} from snapshot {snapshot}?").format(
+            id=vm_id[:8], snapshot=snapshot_id[:8])
     ):
         raise typer.Abort()
     try:
         client.post(f"/v1/vms/{vm_id}/snapshots/{snapshot_id}/rollback")
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
-    rprint("[green]✓[/green] Restauration en cours.")
+    rprint("[green]✓[/green] " + tr("Restore in progress."))
 
 
-@app.command()
+@app.command(help=tr("Change the live settings of a VM (name, tags)."))
 def update(
-    vm_id: str = typer.Argument(..., help="UUID de la VM"),
-    name: str | None = typer.Option(None, "--name", "-n", help="Nouveau nom"),
+    vm_id: str = typer.Argument(..., help=tr("VM UUID")),
+    name: str | None = typer.Option(None, "--name", "-n", help=tr("New name")),
     tags: list[str] | None = typer.Option(
-        None, "--tag", help="Tag (répétable ; remplace l'ensemble des tags)"),
+        None, "--tag", help=tr("Tag (repeatable; replaces the whole set of tags)")),
 ) -> None:
-    """Modifie les paramètres à chaud d'une VM (nom, tags)."""
     body: dict = {}
     if name is not None:
         body["name"] = name
     if tags is not None:
         body["tags"] = tags
     if not body:
-        rprint("[yellow]Rien à modifier (utilisez --name et/ou --tag).[/yellow]")
+        rprint("[yellow]" + tr("Nothing to change (use --name and/or --tag).") + "[/yellow]")
         raise typer.Exit(0)
     try:
         v = client.patch(f"/v1/vm-instances/{vm_id}", json=body)
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1)
-    rprint(f"[green]✓[/green] VM mise à jour : [bold]{v.get('name', vm_id)}[/bold]")
+    rprint("[green]✓[/green] " + tr("VM updated: {name}").format(
+        name=f"[bold]{v.get('name', vm_id)}[/bold]"))

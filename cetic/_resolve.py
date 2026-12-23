@@ -17,6 +17,7 @@ import typer
 from rich import print as rprint
 
 from cetic import client
+from cetic.i18n import tr
 
 _UUID_RE = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
@@ -41,17 +42,15 @@ def resolve_id(collection_path: str, id_or_name: str) -> str:
     try:
         items = client.get(collection_path)
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1) from e
     matches = [it for it in items if it.get("name") == id_or_name]
     if not matches:
-        rprint(f"[red]Aucune ressource nommée '{id_or_name}' trouvée.[/red]")
+        rprint("[red]" + tr("No resource named '{name}' found.").format(name=id_or_name) + "[/red]")
         raise typer.Exit(1)
     if len(matches) > 1:
-        rprint(
-            f"[red]Plusieurs ressources nommées '{id_or_name}' "
-            f"({len(matches)}). Utilisez l'UUID.[/red]"
-        )
+        rprint("[red]" + tr("Several resources named '{name}' ({count}). Use the UUID.").format(
+            name=id_or_name, count=len(matches)) + "[/red]")
         raise typer.Exit(1)
     return matches[0]["id"]
 
@@ -78,35 +77,31 @@ def resolve_principal(principal_type: str, id_or_name: str) -> str:
     Lève `typer.Exit(1)` avec message UX si introuvable / ambigu.
     """
     if principal_type not in _PRINCIPAL_COLLECTIONS:
-        rprint(
-            f"[red]Type de principal inconnu : {principal_type!r}. "
-            f"Attendu un de {sorted(_PRINCIPAL_COLLECTIONS)}.[/red]"
-        )
+        rprint("[red]" + tr("Unknown principal type: {type}. Expected one of {values}.").format(
+            type=repr(principal_type), values=sorted(_PRINCIPAL_COLLECTIONS)) + "[/red]")
         raise typer.Exit(1)
     if looks_like_uuid(id_or_name):
         return id_or_name
     coll_path, field = _PRINCIPAL_COLLECTIONS[principal_type]
     if not coll_path:
-        rprint(
-            f"[red]Pour `{principal_type}`, seul un UUID est accepté "
-            f"(pas de listing de principals de ce type).[/red]"
-        )
+        rprint("[red]" + tr("For `{type}`, only a UUID is accepted "
+                            "(principals of this type cannot be listed).").format(
+            type=principal_type) + "[/red]")
         raise typer.Exit(1)
     try:
         items = client.get(coll_path)
     except client.APIError as e:
-        rprint(f"[red]Erreur : {e.detail}[/red]")
+        rprint("[red]" + tr("Error: {detail}").format(detail=e.detail) + "[/red]")
         raise typer.Exit(1) from e
     matches = [it for it in items if it.get(field) == id_or_name]
     if not matches:
-        rprint(
-            f"[red]Aucun principal `{principal_type}` avec {field}={id_or_name!r}.[/red]"
-        )
+        rprint("[red]" + tr("No `{type}` principal with {field}={value}.").format(
+            type=principal_type, field=field, value=repr(id_or_name)) + "[/red]")
         raise typer.Exit(1)
     if len(matches) > 1:
-        rprint(
-            f"[red]Plusieurs principals `{principal_type}` avec {field}={id_or_name!r} "
-            f"({len(matches)}). Utilisez l'UUID.[/red]"
-        )
+        rprint("[red]" + tr("Several `{type}` principals with {field}={value} ({count}). "
+                            "Use the UUID.").format(
+            type=principal_type, field=field, value=repr(id_or_name), count=len(matches))
+            + "[/red]")
         raise typer.Exit(1)
     return matches[0]["id"]

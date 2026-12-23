@@ -42,6 +42,7 @@ from cetic.commands._gateway import (
 )
 from cetic.commands._render import render_list, render_one, filter_region
 from cetic._auth_hint import NON_AUTHENTIFIE
+from cetic.i18n import tr
 
 APPGW_PATH = "/v1/app-gateways"
 
@@ -56,26 +57,26 @@ def _parse_credentials(entries: list[str]) -> dict[str, str]:
     for raw in entries:
         if "=" not in raw:
             raise ValueError(
-                f"Credential « {raw} » invalide. Format attendu : KEY=VALUE."
+                tr('Invalid credential "{raw}". Expected format: KEY=VALUE.').format(raw=raw)
             )
         key, value = raw.split("=", 1)
         key = key.strip()
         if not key:
-            raise ValueError(f"Credential « {raw} » : clé manquante.")
+            raise ValueError(tr('Credential "{raw}": missing key.').format(raw=raw))
         out[key] = value
     return out
 
-app = typer.Typer(help="Application Gateways L7 — routage HTTP/HTTPS managé")
-listener_app = typer.Typer(help="Listeners (hostnames + certificats SNI)")
-tg_app = typer.Typer(help="Target groups (pools de backends + health check)")
-tg_member_app = typer.Typer(help="Membres d'un target group (container / VM / IP)")
-route_app = typer.Typer(help="Routes (conditions host+path → target group + policies)")
+app = typer.Typer(help=tr("L7 Application Gateways: managed HTTP/HTTPS routing"))
+listener_app = typer.Typer(help=tr("Listeners (hostnames + SNI certificates)"))
+tg_app = typer.Typer(help=tr("Target groups (backend pools + health check)"))
+tg_member_app = typer.Typer(help=tr("Members of a target group (container / VM / IP)"))
+route_app = typer.Typer(help=tr("Routes (host+path conditions to target group + policies)"))
 
 app.add_typer(listener_app, name="listener")
 app.add_typer(tg_app, name="tg")
 tg_app.add_typer(tg_member_app, name="member")
 app.add_typer(route_app, name="route")
-cache_app = typer.Typer(help="Cache HTTP public de la passerelle")
+cache_app = typer.Typer(help=tr("Public HTTP cache of the gateway"))
 app.add_typer(cache_app, name="cache")
 
 
@@ -104,33 +105,30 @@ def _cache_route_payload(
     return payload
 
 
-@cache_app.command(name="show")
+@cache_app.command(name="show", help=tr("Show the plan template, the statistics and the last purge."))
 def cache_show(id_or_name: str = typer.Argument(..., metavar="ID|NAME")) -> None:
-    """Affiche le gabarit du plan, les statistiques et la dernière purge."""
     gid = _resolve_appgw(id_or_name)
     try:
         result = client.get(f"{APPGW_PATH}/{gid}/cache")
     except client.APIError as exc:
         raise _bail(exc) from exc
-    render_one(result, title="Cache HTTP")
+    render_one(result, title=tr("HTTP cache"))
 
 
-@cache_app.command(name="purge")
+@cache_app.command(name="purge", help=tr("Schedule a purge of the provisioned instances. Follow its result with cache show."))
 def cache_purge(id_or_name: str = typer.Argument(..., metavar="ID|NAME")) -> None:
-    """Programme une purge des instances provisionnées. Suivre son résultat avec cache show."""
     gid = _resolve_appgw(id_or_name)
     try:
         result = client.post(f"{APPGW_PATH}/{gid}/cache/purge", json={})
     except client.APIError as exc:
         raise _bail(exc) from exc
-    render_one(result, title="Purge du cache")
+    render_one(result, title=tr("Cache purge"))
 
 
 
-@app.command()
+@app.command(help=tr("List the Application Gateway plans (appgw-small/medium/large)."))
 def plans() -> None:
-    """Liste les plans Application Gateway (appgw-small/medium/large)."""
-    render_compute_plans(kind="appgw", title="Plans Application Gateway")
+    render_compute_plans(kind="appgw", title=tr("Application Gateway plans"))
 
 
 # ---------------------------------------------------------------------------
@@ -143,27 +141,27 @@ def _format_api_error(e: client.APIError) -> str:
     if e.status_code == 401:
         return NON_AUTHENTIFIE
     if e.status_code == 403:
-        return "Accès refusé — droits insuffisants pour cette opération."
+        return tr("Access denied: insufficient permissions for this operation.")
     if e.status_code == 404:
-        return "Ressource introuvable."
+        return tr("Resource not found.")
     if e.status_code == 409:
         detail = (e.detail or "").lower()
         if "quota" in detail or "max_app_gateways" in detail or "limit" in detail:
-            return (
-                "Quota atteint — limite d'Application Gateways dépassée pour ce tenant. "
-                "Demandez une augmentation via `cetic quota request`."
+            return tr(
+                "Quota reached: Application Gateway limit exceeded for this tenant. "
+                "Request an increase with `cetic quota request`."
             )
-        return f"Conflit : {e.detail}"
+        return tr("Conflict: {detail}").format(detail=e.detail)
     if e.status_code == 422:
-        return f"Paramètres invalides : {e.detail}"
+        return tr("Invalid parameters: {detail}").format(detail=e.detail)
     if e.status_code >= 500:
-        return f"Erreur serveur ({e.status_code}). Réessayez plus tard."
-    return e.detail or f"Erreur HTTP {e.status_code}"
+        return tr("Server error ({status}). Try again later.").format(status=e.status_code)
+    return e.detail or tr("HTTP error {status}").format(status=e.status_code)
 
 
 def _bail(e: client.APIError) -> typer.Exit:
     """Affiche le message localisé puis renvoie un Exit(1) à propager."""
-    rprint(f"[red]Erreur : {_format_api_error(e)}[/red]")
+    rprint("[red]" + tr("Error: {message}").format(message=_format_api_error(e)) + "[/red]")
     return typer.Exit(1)
 
 
@@ -186,7 +184,7 @@ def _status_color(status: str) -> str:
 def _format_health_status(status: str) -> str:
     """Renvoie un texte coloré Rich (UP vert, DOWN rouge, autres ambre)."""
     color = _status_color(status)
-    return f"[{color}]{status or '—'}[/{color}]"
+    return f"[{color}]{status or '-'}[/{color}]"
 
 
 # ---------------------------------------------------------------------------
@@ -194,18 +192,18 @@ def _format_health_status(status: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-@app.command(name="list")
+@app.command(name="list", help=tr(
+        "List the Application Gateways of the tenant.\n"
+        "\n"
+        "Examples:\n"
+        "  cetic appgw list\n"
+        "  cetic appgw list --region RNN"
+    ))
 def list_gateways(
     region: str | None = typer.Option(
-        None, "--region", "-r", help="Filtrer par région (ex: RNN, PAR, ABJ)"
+        None, "--region", "-r", help=tr("Filter by region (e.g. RNN, PAR, ABJ)")
     ),
 ) -> None:
-    """Liste les Application Gateways du tenant.
-
-    Exemples :
-      cetic appgw list
-      cetic appgw list --region RNN
-    """
     try:
         items = client.get(APPGW_PATH, params={"region": region} if region else None)
     except client.APIError as e:
@@ -215,13 +213,13 @@ def list_gateways(
         {
             "id": gw["id"],
             "name": gw["name"],
-            "region": gw.get("region", "—"),
-            "plan": gw.get("plan", "—"),
+            "region": gw.get("region", "-"),
+            "plan": gw.get("plan", "-"),
             "replica_count": gw.get("replica_count", 2),
-            "status": gw.get("status", "—"),
-            "public_ip": gw.get("public_ip_address") or "—",
-            "listeners": str(gw.get("listener_count", "—")),
-            "routes": str(gw.get("route_count", "—")),
+            "status": gw.get("status", "-"),
+            "public_ip": gw.get("public_ip_address") or "-",
+            "listeners": str(gw.get("listener_count", "-")),
+            "routes": str(gw.get("route_count", "-")),
         }
         for gw in items
     ]
@@ -230,26 +228,26 @@ def list_gateways(
         title=f"Application Gateways ({len(rows)})",
         columns=[
             ("id", "ID"),
-            ("name", "Nom"),
-            ("region", "Région"),
+            ("name", tr("Name")),
+            ("region", tr("Region")),
             ("plan", "Plan"),
-            ("replica_count", "Instances"),
-            ("status", "Statut"),
-            ("public_ip", "IP publique"),
+            ("replica_count", tr("Instances")),
+            ("status", tr("Status")),
+            ("public_ip", tr("Public IP")),
             ("listeners", "Listeners"),
             ("routes", "Routes"),
         ],
     )
 
 
-@app.command()
+@app.command(help=tr(
+        "Show the details of an Application Gateway.\n"
+        "\n"
+        "Accepts a UUID or a name (resolved automatically)."
+    ))
 def get(
     id_or_name: str = typer.Argument(..., metavar="ID|NAME"),
 ) -> None:
-    """Affiche les détails d'une Application Gateway.
-
-    Accepte un UUID ou un nom (résolution automatique).
-    """
     gid = _resolve_appgw(id_or_name)
     try:
         gw = client.get(f"{APPGW_PATH}/{gid}")
@@ -264,44 +262,44 @@ def get(
     render_one(view, title=f"Application Gateway {gw.get('name', gid)}")
 
 
-@app.command()
+@app.command(help=tr(
+        "Change the plan, the cache or the unavailability page of an Application Gateway.\n"
+        "\n"
+        "Examples:\n"
+        "  cetic appgw update web-edge --error-page-file maintenance.html\n"
+        "  cetic appgw update web-edge --reset-error-page\n"
+        "  cetic appgw update web-edge --plan appgw-medium --cache-enabled"
+    ))
 def update(
     id_or_name: str = typer.Argument(..., metavar="ID|NAME"),
     plan: str | None = typer.Option(
-        None, "--plan", "-p", help="Plan de la passerelle ; ajuste aussi le gabarit de cache.",
+        None, "--plan", "-p", help=tr("Plan of the gateway; also adjusts the cache template."),
     ),
     error_page_file: Path | None = typer.Option(  # noqa: B008
         None, "--error-page-file", exists=True, dir_okay=False,
-        help="Page HTML d'indisponibilité, servie quand aucun backend ne répond "
-             "(7 Kio max, UTF-8).",
+        help=tr("HTML unavailability page, served when no backend responds "
+                "(7 KiB max, UTF-8)."),
     ),
     reset_error_page: bool = typer.Option(
-        False, "--reset-error-page", help="Rétablit la page d'indisponibilité par défaut.",
+        False, "--reset-error-page", help=tr("Restore the default unavailability page."),
     ),
-    cache_enabled: bool | None = typer.Option(None, "--cache-enabled/--no-cache-enabled", help="Activer ou désactiver l’option cache HTTP payante, dimensionnée par le plan"),
-    l4_policy_file: Path | None = typer.Option(None, "--l4-policy-file", help="Fichier JSON de politique d’accès ; omis = conserver."),
-    clear_l4_policy: bool = typer.Option(False, "--clear-l4-policy", help="Supprimer explicitement cette politique."),
-    l7_policy_file: Path | None = typer.Option(None, "--l7-policy-file", help="Fichier JSON de politique d’accès ; omis = conserver."),
-    clear_l7_policy: bool = typer.Option(False, "--clear-l7-policy", help="Supprimer explicitement cette politique."),
-    client_ip_policy_file: Path | None = typer.Option(None, "--client-ip-policy-file", help="Fichier JSON de politique d’accès ; omis = conserver."),
-    clear_client_ip_policy: bool = typer.Option(False, "--clear-client-ip-policy", help="Supprimer explicitement cette politique."),
+    cache_enabled: bool | None = typer.Option(None, "--cache-enabled/--no-cache-enabled", help=tr("Enable or disable the paid HTTP cache option, sized by the plan")),
+    l4_policy_file: Path | None = typer.Option(None, "--l4-policy-file", help=tr("JSON access policy file; omitted = keep.")),
+    clear_l4_policy: bool = typer.Option(False, "--clear-l4-policy", help=tr("Remove this policy explicitly.")),
+    l7_policy_file: Path | None = typer.Option(None, "--l7-policy-file", help=tr("JSON access policy file; omitted = keep.")),
+    clear_l7_policy: bool = typer.Option(False, "--clear-l7-policy", help=tr("Remove this policy explicitly.")),
+    client_ip_policy_file: Path | None = typer.Option(None, "--client-ip-policy-file", help=tr("JSON access policy file; omitted = keep.")),
+    clear_client_ip_policy: bool = typer.Option(False, "--clear-client-ip-policy", help=tr("Remove this policy explicitly.")),
 ) -> None:
-    """Modifie le plan, le cache ou la page d'indisponibilité d'une Application Gateway.
-
-    Exemples :
-      cetic appgw update web-edge --error-page-file maintenance.html
-      cetic appgw update web-edge --reset-error-page
-      cetic appgw update web-edge --plan appgw-medium --cache-enabled
-    """
     security_policies = policy_payload(l4_policy=(l4_policy_file, clear_l4_policy), l7_policy=(l7_policy_file, clear_l7_policy), client_ip_policy=(client_ip_policy_file, clear_client_ip_policy))
     if error_page_file and reset_error_page:
-        rprint("[red]Erreur : --error-page-file et --reset-error-page s'excluent.[/red]")
+        rprint("[red]" + tr("Error: --error-page-file and --reset-error-page are mutually exclusive.") + "[/red]")
         raise typer.Exit(1)
     if error_page_file:
         try:
             body: dict[str, Any] = {"custom_error_page_html": read_error_page(error_page_file)}
         except ValueError as e:
-            rprint(f"[red]Erreur : {e}[/red]")
+            rprint("[red]" + tr("Error: {message}").format(message=e) + "[/red]")
             raise typer.Exit(1)
     elif reset_error_page:
         # Présence du champ à null = retour à la page par défaut.
@@ -313,7 +311,7 @@ def update(
             body[key] = value
     body.update(security_policies)
     if not body:
-        rprint("[red]Erreur : préciser --plan, --cache-enabled, --no-cache-enabled, --error-page-file --reset-error-page ou une option de politique.[/red]")
+        rprint("[red]" + tr("Error: specify --plan, --cache-enabled, --no-cache-enabled, --error-page-file, --reset-error-page or a policy option.") + "[/red]")
         raise typer.Exit(1)
     gid = _resolve_appgw(id_or_name)
     try:
@@ -322,46 +320,47 @@ def update(
         verify_policy_response(body, security_response)
     except client.APIError as e:
         raise (policy_bail(e) if security_policies else _bail(e)) from None
-    rprint("[green]✓[/green] Application Gateway mise à jour.")
+    rprint("[green]✓[/green] " + tr("Application Gateway updated."))
 
 
-@app.command()
+@app.command(help=tr(
+        "Create a new Application Gateway.\n"
+        "\n"
+        "Examples:\n"
+        "  cetic appgw create --name web-edge --region RNN --plan small \\\n"
+        "    --vnet <VNET_UUID>\n"
+        "\n"
+        "  cetic appgw create -n api-gw -r PAR -p medium \\\n"
+        "    --vnet <VNET_UUID> --public-ip <IP_UUID>\n"
+        "\n"
+        "Provisioning takes about 3-5 minutes. The state goes from `creating` to `active`."
+    ))
 def create(
-    name: str = typer.Option(..., "--name", "-n", help="Nom de la gateway (slug)"),
-    region: str = typer.Option(..., "--region", "-r", help="Région (RNN/PAR/ABJ)"),
+    name: str = typer.Option(..., "--name", "-n", help=tr("Name of the gateway (slug)")),
+    region: str = typer.Option(..., "--region", "-r", help=tr("Region (RNN/PAR/ABJ)")),
     replica_count: int = typer.Option(
         2, "--replica-count", min=1, max=2,
-        help="1 instance sans redondance, ou 2 en haute disponibilité (défaut). Immuable après création.",
+        help=tr("1 instance without redundancy, or 2 in high availability (default). "
+                "Immutable after creation."),
     ),
     plan: str = typer.Option(
         "small", "--plan", "-p",
-        help="Plan tarifaire : small / medium / large",
+        help=tr("Pricing plan: small / medium / large"),
     ),
     # L'API déduit le VPC du VNet (`AppGwCreate` n'a pas de `vpc_id`) : --vpc
     # était obligatoire mais ignoré, et seul l'UUID est accepté pour --vnet.
     # --vpc reste accepté, masqué.
-    vpc: str | None = typer.Option(None, "--vpc", hidden=True, help="Ignoré : le VPC est celui du VNet"),
-    vnet: str = typer.Option(..., "--vnet", help="UUID du VNet"),
+    vpc: str | None = typer.Option(None, "--vpc", hidden=True, help=tr("Ignored: the VPC is the one of the VNet")),
+    vnet: str = typer.Option(..., "--vnet", help=tr("UUID of the VNet")),
     public_ip: str | None = typer.Option(
         None, "--public-ip",
-        help="UUID d'une IP publique pré-allouée à attacher (optionnel)",
+        help=tr("UUID of a pre-allocated public IP to attach (optional)"),
     ),
-    cache_enabled: bool | None = typer.Option(None, "--cache-enabled/--no-cache-enabled", help="Activer ou désactiver l’option cache HTTP payante, dimensionnée par le plan"),
-    l4_policy_file: Path | None = typer.Option(None, "--l4-policy-file", help="Fichier JSON de politique d’accès ; omis = conserver."),
-    l7_policy_file: Path | None = typer.Option(None, "--l7-policy-file", help="Fichier JSON de politique d’accès ; omis = conserver."),
-    client_ip_policy_file: Path | None = typer.Option(None, "--client-ip-policy-file", help="Fichier JSON de politique d’accès ; omis = conserver."),
+    cache_enabled: bool | None = typer.Option(None, "--cache-enabled/--no-cache-enabled", help=tr("Enable or disable the paid HTTP cache option, sized by the plan")),
+    l4_policy_file: Path | None = typer.Option(None, "--l4-policy-file", help=tr("JSON access policy file; omitted = keep.")),
+    l7_policy_file: Path | None = typer.Option(None, "--l7-policy-file", help=tr("JSON access policy file; omitted = keep.")),
+    client_ip_policy_file: Path | None = typer.Option(None, "--client-ip-policy-file", help=tr("JSON access policy file; omitted = keep.")),
 ) -> None:
-    """Crée une nouvelle Application Gateway.
-
-    Exemples :
-      cetic appgw create --name web-edge --region RNN --plan small \\
-        --vnet <VNET_UUID>
-
-      cetic appgw create -n api-gw -r PAR -p medium \\
-        --vnet <VNET_UUID> --public-ip <IP_UUID>
-
-    Le provisioning prend ~3-5 minutes. L'état passe `creating` → `active`.
-    """
     _ = vpc  # accepté pour compatibilité, sans effet
     security_policies = policy_payload(l4_policy=(l4_policy_file, False), l7_policy=(l7_policy_file, False), client_ip_policy=(client_ip_policy_file, False))
     body: dict[str, Any] = {
@@ -385,46 +384,44 @@ def create(
     try:
         validate_created_replica_count(gw, replica_count)
     except ValueError as exc:
-        rprint(f"[red]Erreur : {exc}[/red]")
+        rprint("[red]" + tr("Error: {message}").format(message=exc) + "[/red]")
         raise typer.Exit(1) from exc
-    rprint(
-        f"[green]✓[/green] Application Gateway créée : "
-        f"[bold]{gw['id']}[/bold] (provisioning en cours)"
-    )
+    rprint("[green]✓[/green] " + tr(
+        "Application Gateway created: [bold]{id}[/bold] (provisioning in progress)"
+    ).format(id=gw["id"]))
     render_one(gw, title=gw.get("name", gw["id"]))
 
 
-@app.command()
+@app.command(help=tr(
+        "Delete an Application Gateway and all its associated resources.\n"
+        "\n"
+        "Irreversible action: the listeners, routes, target groups and members\n"
+        "are destroyed; the attached public IP is released."
+    ))
 def delete(
     id_or_name: str = typer.Argument(..., metavar="ID|NAME"),
-    yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation interactive"),
+    yes: bool = typer.Option(False, "--yes", "-y", help=tr("Skip the interactive confirmation")),
 ) -> None:
-    """Supprime une Application Gateway et toutes ses ressources associées.
-
-    Action irréversible — les listeners, routes, target groups et members
-    sont détruits ; l'IP publique attachée est libérée.
-    """
     gid = _resolve_appgw(id_or_name)
     if not yes and not typer.confirm(
-        f"Supprimer l'Application Gateway {id_or_name} ? "
-        "Cette action est irréversible."
+        tr("Delete the Application Gateway {name}? This action is irreversible.").format(
+            name=id_or_name)
     ):
         raise typer.Abort()
     try:
         client.delete(f"{APPGW_PATH}/{gid}")
     except client.APIError as e:
         raise _bail(e) from e
-    rprint("[green]✓[/green] Application Gateway supprimée (téardown en cours).")
+    rprint("[green]✓[/green] " + tr("Application Gateway deleted (teardown in progress)."))
 
 
-@app.command(name="attach-ip")
+@app.command(name="attach-ip", help=tr("Attach a floating public IP to the gateway."))
 def attach_ip(
     id_or_name: str = typer.Argument(..., metavar="ID|NAME"),
     public_ip_id: str = typer.Option(
-        ..., "--public-ip-id", help="UUID de l'IP publique à attacher"
+        ..., "--public-ip-id", help=tr("UUID of the public IP to attach")
     ),
 ) -> None:
-    """Attache une IP publique flottante à la gateway."""
     gid = _resolve_appgw(id_or_name)
     try:
         client.post(
@@ -433,33 +430,32 @@ def attach_ip(
         )
     except client.APIError as e:
         raise _bail(e) from e
-    rprint("[green]✓[/green] Attachement IP demandé.")
+    rprint("[green]✓[/green] " + tr("IP attachment requested."))
 
 
-@app.command(name="detach-ip")
+@app.command(name="detach-ip", help=tr("Detach the public IP from the gateway (it becomes internal only again)."))
 def detach_ip(
     id_or_name: str = typer.Argument(..., metavar="ID|NAME"),
 ) -> None:
-    """Détache l'IP publique de la gateway (elle redevient interne uniquement)."""
     gid = _resolve_appgw(id_or_name)
     try:
         client.post(f"{APPGW_PATH}/{gid}/detach-ip")
     except client.APIError as e:
         raise _bail(e) from e
-    rprint("[green]✓[/green] Détachement IP demandé.")
+    rprint("[green]✓[/green] " + tr("IP detachment requested."))
 
 
-@app.command()
+@app.command(help=tr(
+        "Show the UP/DOWN state of the backends per target group.\n"
+        "\n"
+        "Colored indicators:\n"
+        "  [green]UP[/green]    backend reachable + health check OK\n"
+        "  [red]DOWN[/red]      backend unreachable or check failed\n"
+        "  [yellow]TRANSIENT[/yellow] health check in progress (going up/down)"
+    ))
 def health(
     id_or_name: str = typer.Argument(..., metavar="ID|NAME"),
 ) -> None:
-    """Affiche l'état UP/DOWN des backends par target group.
-
-    Indicateurs colorés :
-      [green]UP[/green]    backend joignable + health check OK
-      [red]DOWN[/red]      backend injoignable ou check KO
-      [yellow]TRANSIENT[/yellow] en cours de healthcheck (montée/descente)
-    """
     gid = _resolve_appgw(id_or_name)
     try:
         h = client.get(f"{APPGW_PATH}/{gid}/health")
@@ -470,31 +466,31 @@ def health(
     # une table colorée. Sinon fallback render_one pour le format json/yaml.
     target_groups = h.get("target_groups") if isinstance(h, dict) else None
     if not target_groups:
-        render_one(h, title="Santé Application Gateway")
+        render_one(h, title=tr("Application Gateway health"))
         return
 
     rows: list[dict[str, Any]] = []
     for tg in target_groups:
-        tg_name = tg.get("name", "—")
+        tg_name = tg.get("name", "-")
         for member in tg.get("members", []):
             rows.append(
                 {
                     "target_group": tg_name,
-                    "member_id": (member.get("id") or "—"),
-                    "address": f"{member.get('address', '—')}:{member.get('port', '—')}",
-                    "status": _format_health_status(member.get("status", "—")),
-                    "last_check": (member.get("last_check_at") or "—")[:19],
+                    "member_id": (member.get("id") or "-"),
+                    "address": f"{member.get('address', '-')}:{member.get('port', '-')}",
+                    "status": _format_health_status(member.get("status", "-")),
+                    "last_check": (member.get("last_check_at") or "-")[:19],
                 }
             )
     render_list(
         rows,
-        title=f"Santé backends ({len(rows)})",
+        title=tr("Backend health ({count})").format(count=len(rows)),
         columns=[
             ("target_group", "Target group"),
             ("member_id", "Member"),
-            ("address", "Adresse"),
-            ("status", "État"),
-            ("last_check", "Dernier check"),
+            ("address", tr("Address")),
+            ("status", tr("State")),
+            ("last_check", tr("Last check")),
         ],
     )
 
@@ -504,106 +500,101 @@ def health(
 # ---------------------------------------------------------------------------
 
 
-@listener_app.command(name="add")
+@listener_app.command(name="add", help=tr(
+        "Add a listener (hostname + optional Let's Encrypt certificate).\n"
+        "\n"
+        "Without `--acme-challenge`, the listener is created without a certificate (HTTP only, or\n"
+        "SNI to configure later). To issue a Let's Encrypt certificate,\n"
+        "specify the ACME challenge:\n"
+        "  • http01 : validation by HTTP file (the hostname must point to the GW)\n"
+        "  • dns01  : validation by DNS record (provider + credentials required)\n"
+        "\n"
+        "Examples:\n"
+        "  # Listener without certificate\n"
+        "  cetic appgw listener add web-edge --hostname myapp-xyz.app.cloud.cetic-group.com\n"
+        "\n"
+        "  # Let's Encrypt certificate via HTTP-01\n"
+        "  cetic appgw listener add web-edge --hostname api.example.com \\\n"
+        "    --acme-challenge http01\n"
+        "\n"
+        "  # Let's Encrypt certificate via DNS-01 (provider + credentials required)\n"
+        "  # Supported providers: see `cetic appgw acme-providers` (e.g. cloudflare,\n"
+        "  # ionos with the prefix + secret fields).\n"
+        "  cetic appgw listener add web-edge --hostname api.example.com \\\n"
+        "    --acme-challenge dns01 \\\n"
+        "    --acme-dns-provider cloudflare --acme-dns-credential api_token=xxx\n"
+        "\n"
+        "  # Your own certificate (checked on upload: key, validity, covered name)\n"
+        "  cetic appgw listener add web-edge --hostname api.example.com \\\n"
+        "    --acme-challenge custom --cert-file fullchain.pem --key-file privkey.pem"
+    ))
 def listener_add(
     id_or_name: str = typer.Argument(..., metavar="GW_ID|GW_NAME"),
     hostname: str = typer.Option(
         ..., "--hostname",
-        help="Hostname à servir (ex: api.example.com)",
+        help=tr("Hostname to serve (e.g. api.example.com)"),
     ),
     acme_challenge: str | None = typer.Option(
         None, "--acme-challenge",
-        help=(
-            "Certificat : http01 ou dns01 (Let's Encrypt), ou custom (votre "
-            "certificat, avec --cert-file et --key-file). Sans cette option, "
-            "aucun certificat n'est émis."
+        help=tr(
+            "Certificate: http01 or dns01 (Let's Encrypt), or custom (your certificate, with --cert-file "
+            "and --key-file). Without this option, no certificate is issued."
         ),
     ),
     cert_file: Path | None = typer.Option(  # noqa: B008
         None, "--cert-file", exists=True, dir_okay=False,
-        help="Certificat PEM (+ chaîne) pour --acme-challenge custom.",
+        help=tr("PEM certificate (+ chain) for --acme-challenge custom."),
     ),
     key_file: Path | None = typer.Option(  # noqa: B008
         None, "--key-file", exists=True, dir_okay=False,
-        help="Clé privée PEM NON chiffrée pour --acme-challenge custom.",
+        help=tr("UNENCRYPTED PEM private key for --acme-challenge custom."),
     ),
     acme_dns_provider: str | None = typer.Option(
         None, "--acme-dns-provider",
-        help="Provider DNS pour dns01 (cf. cetic appgw acme-providers).",
+        help=tr("DNS provider for dns01 (see cetic appgw acme-providers)."),
     ),
     acme_dns_credential: list[str] = typer.Option(  # noqa: B008 — Typer pattern
         None, "--acme-dns-credential",
-        help="Credential DNS, répétable. Format : KEY=VALUE (ex: api_token=xxx).",
+        help=tr("DNS credential, repeatable. Format: KEY=VALUE (e.g. api_token=xxx)."),
     ),
-    l7_policy_file: Path | None = typer.Option(None, "--l7-policy-file", help="Fichier JSON de politique d’accès ; omis = conserver."),
+    l7_policy_file: Path | None = typer.Option(None, "--l7-policy-file", help=tr("JSON access policy file; omitted = keep.")),
 ) -> None:
-    """Ajoute un listener (hostname + certificat Let's Encrypt optionnel).
-
-    Sans `--acme-challenge`, le listener est créé sans certificat (HTTP seul, ou
-    SNI à configurer ultérieurement). Pour émettre un certificat Let's Encrypt,
-    précisez le challenge ACME :
-      • http01 : validation par fichier HTTP (le hostname doit pointer vers la GW)
-      • dns01  : validation par enregistrement DNS (provider + credentials requis)
-
-    Exemples :
-      # Listener sans certificat
-      cetic appgw listener add web-edge --hostname myapp-xyz.app.cloud.cetic-group.com
-
-      # Certificat Let's Encrypt via HTTP-01
-      cetic appgw listener add web-edge --hostname api.example.com \\
-        --acme-challenge http01
-
-      # Certificat Let's Encrypt via DNS-01 (provider + credentials requis)
-      # Providers supportés : cf. `cetic appgw acme-providers` (ex: cloudflare,
-      # ionos avec les champs prefix + secret).
-      cetic appgw listener add web-edge --hostname api.example.com \\
-        --acme-challenge dns01 \\
-        --acme-dns-provider cloudflare --acme-dns-credential api_token=xxx
-
-      # Votre propre certificat (vérifié à l'envoi : clé, validité, nom couvert)
-      cetic appgw listener add web-edge --hostname api.example.com \\
-        --acme-challenge custom --cert-file fullchain.pem --key-file privkey.pem
-    """
     security_policies = policy_payload(l7_policy=(l7_policy_file, False))
     acme_dns_credential = acme_dns_credential or []
 
     body: dict[str, Any] = {"hostname": hostname}
     if (cert_file or key_file) and acme_challenge != "custom":
-        rprint("[red]Erreur : --cert-file/--key-file requièrent "
-               "--acme-challenge custom.[/red]")
+        rprint("[red]" + tr("Error: --cert-file/--key-file require --acme-challenge custom.")
+               + "[/red]")
         raise typer.Exit(1)
 
     if acme_challenge is not None:
         if acme_challenge not in _ACME_CHALLENGES:
-            rprint(
-                f"[red]Erreur : --acme-challenge doit être l'un de "
-                f"{', '.join(_ACME_CHALLENGES)}.[/red]"
-            )
+            rprint("[red]" + tr("Error: --acme-challenge must be one of {values}.").format(
+                values=", ".join(_ACME_CHALLENGES)) + "[/red]")
             raise typer.Exit(1)
         body["acme_challenge"] = acme_challenge
         if acme_challenge == "custom":
             try:
                 body.update(read_cert_pair(cert_file, key_file))
             except ValueError as e:
-                rprint(f"[red]Erreur : {e}[/red]")
+                rprint("[red]" + tr("Error: {message}").format(message=e) + "[/red]")
                 raise typer.Exit(1)
         if acme_challenge == "dns01":
             if not acme_dns_provider:
-                rprint(
-                    "[red]Erreur : le challenge dns01 requiert "
-                    "--acme-dns-provider (cf. cetic appgw acme-providers).[/red]"
-                )
+                rprint("[red]" + tr(
+                    "Error: the dns01 challenge requires --acme-dns-provider "
+                    "(see cetic appgw acme-providers).") + "[/red]")
                 raise typer.Exit(1)
             if not acme_dns_credential:
-                rprint(
-                    "[red]Erreur : le challenge dns01 requiert au moins "
-                    "un --acme-dns-credential KEY=VALUE.[/red]"
-                )
+                rprint("[red]" + tr(
+                    "Error: the dns01 challenge requires at least one "
+                    "--acme-dns-credential KEY=VALUE.") + "[/red]")
                 raise typer.Exit(1)
             try:
                 creds = _parse_credentials(acme_dns_credential)
             except ValueError as e:
-                rprint(f"[red]Erreur : {e}[/red]")
+                rprint("[red]" + tr("Error: {message}").format(message=e) + "[/red]")
                 raise typer.Exit(1)
             body["acme_dns_provider"] = acme_dns_provider
             body["acme_dns_credentials"] = creds
@@ -620,26 +611,24 @@ def listener_add(
     name = listener.get("hostname", hostname)
     if acme_challenge == "custom":
         expires = cert_expiry_label(listener.get("tls_cert_not_after"))
-        rprint(f"[green]✓[/green] Listener ajouté : [bold]{name}[/bold] "
-               f"(votre certificat, expire le {expires})")
+        rprint("[green]✓[/green] " + tr(
+            "Listener added: [bold]{name}[/bold] (your certificate, expires on {expires})"
+        ).format(name=name, expires=expires))
     elif acme_challenge is not None:
-        rprint(
-            f"[green]✓[/green] Listener ajouté : [bold]{name}[/bold] "
-            f"(émission certificat en cours, statut: "
-            f"{listener.get('acme_status', 'pending')})"
-        )
+        rprint("[green]✓[/green] " + tr(
+            "Listener added: [bold]{name}[/bold] (certificate issuance in progress, status: {status})"
+        ).format(name=name, status=listener.get("acme_status", "pending")))
     else:
-        rprint(f"[green]✓[/green] Listener ajouté : [bold]{name}[/bold]")
+        rprint("[green]✓[/green] " + tr("Listener added: [bold]{name}[/bold]").format(name=name))
         rprint(
-            "[yellow]⚠ aucun certificat ne sera émis (pas de --acme-challenge).[/yellow]"
+            "[yellow]" + tr("⚠ no certificate will be issued (no --acme-challenge).") + "[/yellow]"
         )
 
 
-@listener_app.command(name="list")
+@listener_app.command(name="list", help=tr("List the listeners of a gateway."))
 def listener_list(
     id_or_name: str = typer.Argument(..., metavar="GW_ID|GW_NAME"),
 ) -> None:
-    """Liste les listeners d'une gateway."""
     gid = _resolve_appgw(id_or_name)
     try:
         items = client.get(f"{APPGW_PATH}/{gid}/listeners")
@@ -648,10 +637,10 @@ def listener_list(
     rows = [
         {
             "id": item["id"],
-            "hostname": item.get("hostname", "—"),
-            "acme_challenge": item.get("acme_challenge") or "—",
-            "acme_status": item.get("acme_status", "—"),
-            "last_renewal": (item.get("acme_last_renewal_at") or "—")[:10],
+            "hostname": item.get("hostname", "-"),
+            "acme_challenge": item.get("acme_challenge") or "-",
+            "acme_status": item.get("acme_status", "-"),
+            "last_renewal": (item.get("acme_last_renewal_at") or "-")[:10],
             "expires": cert_expiry_label(item.get("tls_cert_not_after")),
         }
         for item in items
@@ -664,23 +653,23 @@ def listener_list(
             ("hostname", "Hostname"),
             ("acme_challenge", "Challenge"),
             ("acme_status", "Cert"),
-            ("last_renewal", "Renouvelé le"),
-            ("expires", "Expire le"),
+            ("last_renewal", tr("Renewed on")),
+            ("expires", tr("Expires on")),
         ],
     )
 
 
-@listener_app.command(name="get")
+@listener_app.command(name="get", help=tr(
+        "Show the details of a listener (local search in the list).\n"
+        "\n"
+        "The backend offers no singleton GET for listeners; this\n"
+        "command lists the gateway then filters on the client side by UUID (a prefix\n"
+        "is accepted too, if the prefix is unique)."
+    ))
 def listener_get(
     id_or_name: str = typer.Argument(..., metavar="GW_ID|GW_NAME"),
-    listener_id: str = typer.Option(..., "--listener-id", help="UUID du listener"),
+    listener_id: str = typer.Option(..., "--listener-id", help=tr("UUID of the listener")),
 ) -> None:
-    """Affiche les détails d'un listener (recherche locale dans la liste).
-
-    Le backend ne propose pas de GET singleton pour les listeners ; cette
-    commande liste la gateway puis filtre côté client par UUID (préfixe
-    accepté également, si le préfixe est unique).
-    """
     gid = _resolve_appgw(id_or_name)
     try:
         items = client.get(f"{APPGW_PATH}/{gid}/listeners")
@@ -692,15 +681,12 @@ def listener_get(
         or (item.get("id") or "").startswith(listener_id)
     ]
     if not matches:
-        rprint(
-            f"[red]Erreur : aucun listener {listener_id} sur cette gateway.[/red]"
-        )
+        rprint("[red]" + tr("Error: no listener {id} on this gateway.").format(id=listener_id)
+               + "[/red]")
         raise typer.Exit(1)
     if len(matches) > 1:
-        rprint(
-            f"[red]Erreur : préfixe {listener_id} ambigu "
-            f"({len(matches)} listeners correspondent).[/red]"
-        )
+        rprint("[red]" + tr("Error: ambiguous prefix {id} ({count} listeners match).").format(
+            id=listener_id, count=len(matches)) + "[/red]")
         raise typer.Exit(1)
     listener = matches[0]
     render_one(
@@ -709,69 +695,69 @@ def listener_get(
     )
 
 
-@listener_app.command(name="delete")
+@listener_app.command(name="delete", help=tr("Delete a listener (the hostname will no longer be served)."))
 def listener_delete(
     id_or_name: str = typer.Argument(..., metavar="GW_ID|GW_NAME"),
-    listener_id: str = typer.Option(..., "--listener-id", help="UUID du listener"),
+    listener_id: str = typer.Option(..., "--listener-id", help=tr("UUID of the listener")),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Supprime un listener (le hostname ne sera plus servi)."""
     gid = _resolve_appgw(id_or_name)
-    if not yes and not typer.confirm(f"Supprimer le listener {listener_id} ?"):
+    if not yes and not typer.confirm(tr("Delete the listener {id}?").format(id=listener_id)):
         raise typer.Abort()
     try:
         client.delete(f"{APPGW_PATH}/{gid}/listeners/{listener_id}")
     except client.APIError as e:
         raise _bail(e) from e
-    rprint("[green]✓[/green] Listener supprimé.")
+    rprint("[green]✓[/green] " + tr("Listener deleted."))
 
 
-@listener_app.command(name="renew-cert")
+@listener_app.command(name="renew-cert", help=tr(
+        "Force the renewal of the Let's Encrypt certificate.\n"
+        "\n"
+        "Renewal normally happens automatically 14 days before\n"
+        "expiry. This command is useful in case of an ACME problem or to\n"
+        "trigger an early renewal."
+    ))
 def listener_renew_cert(
     id_or_name: str = typer.Argument(..., metavar="GW_ID|GW_NAME"),
-    listener_id: str = typer.Option(..., "--listener-id", help="UUID du listener"),
+    listener_id: str = typer.Option(..., "--listener-id", help=tr("UUID of the listener")),
 ) -> None:
-    """Force le renouvellement du certificat Let's Encrypt.
-
-    Normalement le renouvellement se fait automatiquement à J-14 avant
-    expiration. Cette commande est utile en cas de problème ACME ou pour
-    déclencher un renouvellement anticipé.
-    """
     gid = _resolve_appgw(id_or_name)
     try:
         client.post(f"{APPGW_PATH}/{gid}/listeners/{listener_id}/renew-cert")
     except client.APIError as e:
         if e.status_code == 409:
-            rprint(f"[red]Erreur : {e.detail}[/red]")
-            rprint("[yellow]Pour remplacer votre certificat : cetic appgw listener "
-                   "rotate-cert GW --listener-id … --cert-file … --key-file …[/yellow]")
+            rprint("[red]" + tr("Error: {message}").format(message=e.detail) + "[/red]")
+            rprint("[yellow]" + tr("To replace your certificate: cetic appgw listener "
+                                  "rotate-cert GW --listener-id … --cert-file … --key-file …")
+                   + "[/yellow]")
             raise typer.Exit(1) from e
         raise _bail(e) from e
-    rprint("[green]✓[/green] Renouvellement de certificat déclenché.")
+    rprint("[green]✓[/green] " + tr("Certificate renewal triggered."))
 
 
-@listener_app.command(name="rotate-cert")
+@listener_app.command(name="rotate-cert", help=tr(
+        "Replace the certificate of a listener with yours.\n"
+        "\n"
+        "Used to rotate a certificate you provided (it does not renew\n"
+        "by itself), or to replace a Let's Encrypt certificate with yours."
+    ))
 def listener_rotate_cert(
     id_or_name: str = typer.Argument(..., metavar="GW_ID|GW_NAME"),
-    listener_id: str = typer.Option(..., "--listener-id", help="UUID du listener"),
+    listener_id: str = typer.Option(..., "--listener-id", help=tr("UUID of the listener")),
     cert_file: Path = typer.Option(  # noqa: B008
         ..., "--cert-file", exists=True, dir_okay=False,
-        help="Nouveau certificat PEM (+ chaîne).",
+        help=tr("New PEM certificate (+ chain)."),
     ),
     key_file: Path = typer.Option(  # noqa: B008
         ..., "--key-file", exists=True, dir_okay=False,
-        help="Clé privée PEM NON chiffrée correspondante.",
+        help=tr("Matching UNENCRYPTED PEM private key."),
     ),
 ) -> None:
-    """Remplace le certificat d'un listener par le vôtre.
-
-    Sert à la rotation d'un certificat fourni par vous (il ne se renouvelle
-    pas tout seul), ou à remplacer un certificat Let's Encrypt par le vôtre.
-    """
     try:
         body = read_cert_pair(cert_file, key_file)
     except ValueError as e:
-        rprint(f"[red]Erreur : {e}[/red]")
+        rprint("[red]" + tr("Error: {message}").format(message=e) + "[/red]")
         raise typer.Exit(1)
     gid = _resolve_appgw(id_or_name)
     try:
@@ -781,7 +767,7 @@ def listener_rotate_cert(
     except client.APIError as e:
         raise _bail(e) from e
     expires = cert_expiry_label((listener or {}).get("tls_cert_not_after"))
-    rprint(f"[green]✓[/green] Certificat remplacé (expire le {expires}).")
+    rprint("[green]✓[/green] " + tr("Certificate replaced (expires on {expires}).").format(expires=expires))
 
 
 # ---------------------------------------------------------------------------
@@ -789,38 +775,35 @@ def listener_rotate_cert(
 # ---------------------------------------------------------------------------
 
 
-@tg_app.command(name="create")
+@tg_app.command(name="create", help=tr(
+        "Create a target group (pool of backends + health check).\n"
+        "\n"
+        "Examples:\n"
+        "  cetic appgw tg create web-edge --name api-pool\n"
+        "  cetic appgw tg create web-edge --name web-pool --algorithm leastconn"
+    ))
 def tg_create(
     id_or_name: str = typer.Argument(..., metavar="GW_ID|GW_NAME"),
-    name: str = typer.Option(..., "--name", help="Nom du target group (slug)"),
+    name: str = typer.Option(..., "--name", help=tr("Name of the target group (slug)")),
     algorithm: str = typer.Option(
         "roundrobin", "--algorithm",
-        help="Algorithme de répartition : roundrobin / leastconn / source / random",
+        help=tr("Load balancing algorithm: roundrobin / leastconn / source / random"),
     ),
 ) -> None:
-    """Crée un target group (pool de backends + health check).
-
-    Exemples :
-      cetic appgw tg create web-edge --name api-pool
-      cetic appgw tg create web-edge --name web-pool --algorithm leastconn
-    """
     gid = _resolve_appgw(id_or_name)
     body: dict[str, Any] = {"name": name, "algorithm": algorithm}
     try:
         tg = client.post(f"{APPGW_PATH}/{gid}/target-groups", json=body)
     except client.APIError as e:
         raise _bail(e) from e
-    rprint(
-        f"[green]✓[/green] Target group créé : [bold]{tg['id']}[/bold] "
-        f"({tg.get('name', name)})"
-    )
+    rprint("[green]✓[/green] " + tr("Target group created: [bold]{id}[/bold] ({name})").format(
+        id=tg["id"], name=tg.get("name", name)))
 
 
-@tg_app.command(name="list")
+@tg_app.command(name="list", help=tr("List the target groups of a gateway."))
 def tg_list(
     id_or_name: str = typer.Argument(..., metavar="GW_ID|GW_NAME"),
 ) -> None:
-    """Liste les target groups d'une gateway."""
     gid = _resolve_appgw(id_or_name)
     try:
         items = client.get(f"{APPGW_PATH}/{gid}/target-groups")
@@ -829,9 +812,9 @@ def tg_list(
     rows = [
         {
             "id": tg["id"],
-            "name": tg.get("name", "—"),
-            "algorithm": tg.get("algorithm", "—"),
-            "hc_path": tg.get("hc_path", "—"),
+            "name": tg.get("name", "-"),
+            "algorithm": tg.get("algorithm", "-"),
+            "hc_path": tg.get("hc_path", "-"),
             "members": str(len(tg.get("members") or [])),
         }
         for tg in items
@@ -841,29 +824,28 @@ def tg_list(
         title=f"Target groups ({len(rows)})",
         columns=[
             ("id", "ID"),
-            ("name", "Nom"),
-            ("algorithm", "Algorithme"),
+            ("name", tr("Name")),
+            ("algorithm", tr("Algorithm")),
             ("hc_path", "Health path"),
-            ("members", "Membres"),
+            ("members", tr("Members")),
         ],
     )
 
 
-@tg_app.command(name="delete")
+@tg_app.command(name="delete", help=tr("Delete a target group (the routes using it must be detached first)."))
 def tg_delete(
     id_or_name: str = typer.Argument(..., metavar="GW_ID|GW_NAME"),
-    tg_id: str = typer.Option(..., "--tg-id", help="UUID du target group"),
+    tg_id: str = typer.Option(..., "--tg-id", help=tr("UUID of the target group")),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Supprime un target group (les routes qui l'utilisent doivent être détachées d'abord)."""
     gid = _resolve_appgw(id_or_name)
-    if not yes and not typer.confirm(f"Supprimer le target group {tg_id} ?"):
+    if not yes and not typer.confirm(tr("Delete the target group {id}?").format(id=tg_id)):
         raise typer.Abort()
     try:
         client.delete(f"{APPGW_PATH}/{gid}/target-groups/{tg_id}")
     except client.APIError as e:
         raise _bail(e) from e
-    rprint("[green]✓[/green] Target group supprimé.")
+    rprint("[green]✓[/green] " + tr("Target group deleted."))
 
 
 _TG_ALGORITHMS = {"roundrobin", "leastconn", "source", "random"}
@@ -871,94 +853,95 @@ _TG_HC_PROTOCOLS = {"http", "https", "tcp"}
 _TG_HC_METHODS = {"GET", "HEAD", "POST"}
 
 
-@tg_app.command(name="update")
+@tg_app.command(name="update", help=tr(
+        "Update a target group (partial PATCH, only the given fields are changed).\n"
+        "\n"
+        "Examples:\n"
+        "  # Rename + change the algorithm\n"
+        "  cetic appgw tg update web-edge --tg-id <tg-uuid> \\\n"
+        "    --name api-pool-v2 --algorithm leastconn\n"
+        "\n"
+        "  # Fine-tune the health check\n"
+        "  cetic appgw tg update web-edge --tg-id <tg-uuid> \\\n"
+        "    --hc-path /health --hc-interval-sec 10 --hc-healthy-threshold 3"
+    ))
 def tg_update(
     id_or_name: str = typer.Argument(..., metavar="GW_ID|GW_NAME"),
-    tg_id: str = typer.Option(..., "--tg-id", help="UUID du target group"),
+    tg_id: str = typer.Option(..., "--tg-id", help=tr("UUID of the target group")),
     name: str | None = typer.Option(
-        None, "--name", help="Nouveau nom du target group (slug)"
+        None, "--name", help=tr("New name of the target group (slug)")
     ),
     algorithm: str | None = typer.Option(
         None, "--algorithm",
-        help="Algorithme de répartition : roundrobin / leastconn / source / random",
+        help=tr("Load balancing algorithm: roundrobin / leastconn / source / random"),
     ),
     hc_protocol: str | None = typer.Option(
         None, "--hc-protocol",
-        help="Protocole de health check : http / https / tcp",
+        help=tr("Health check protocol: http / https / tcp"),
     ),
     hc_method: str | None = typer.Option(
         None, "--hc-method",
-        help="Méthode HTTP de health check : GET / HEAD / POST",
+        help=tr("Health check HTTP method: GET / HEAD / POST"),
     ),
     hc_path: str | None = typer.Option(
-        None, "--hc-path", help="Chemin de health check (ex: /health)"
+        None, "--hc-path", help=tr("Health check path (e.g. /health)")
     ),
     hc_expect_status: int | None = typer.Option(
         None, "--hc-expect-status",
-        help="Code HTTP attendu pour considérer le backend UP (100-599)",
+        help=tr("HTTP code expected to consider the backend UP (100-599)"),
     ),
     hc_interval_sec: int | None = typer.Option(
         None, "--hc-interval-sec",
-        help="Intervalle entre deux checks, en secondes (1-300)",
+        help=tr("Interval between two checks, in seconds (1-300)"),
     ),
     hc_timeout_sec: int | None = typer.Option(
         None, "--hc-timeout-sec",
-        help="Timeout d'un check, en secondes (1-60)",
+        help=tr("Timeout of a check, in seconds (1-60)"),
     ),
     hc_healthy_threshold: int | None = typer.Option(
         None, "--hc-healthy-threshold",
-        help="Nombre de checks OK consécutifs avant UP (1-10)",
+        help=tr("Number of consecutive successful checks before UP (1-10)"),
     ),
     hc_unhealthy_threshold: int | None = typer.Option(
         None, "--hc-unhealthy-threshold",
-        help="Nombre de checks KO consécutifs avant DOWN (1-10)",
+        help=tr("Number of consecutive failed checks before DOWN (1-10)"),
     ),
 ) -> None:
-    """Met à jour un target group (PATCH partiel, seuls les champs fournis sont modifiés).
-
-    Exemples :
-      # Renommer + changer l'algorithme
-      cetic appgw tg update web-edge --tg-id <tg-uuid> \\
-        --name api-pool-v2 --algorithm leastconn
-
-      # Affiner le health check
-      cetic appgw tg update web-edge --tg-id <tg-uuid> \\
-        --hc-path /health --hc-interval-sec 10 --hc-healthy-threshold 3
-    """
     if algorithm is not None and algorithm not in _TG_ALGORITHMS:
-        rprint(
-            f"[red]Algorithme invalide '{algorithm}'. "
-            f"Valeurs attendues : {', '.join(sorted(_TG_ALGORITHMS))}.[/red]"
-        )
+        rprint("[red]" + tr("Invalid algorithm '{value}'. Expected values: {values}.").format(
+            value=algorithm, values=", ".join(sorted(_TG_ALGORITHMS))) + "[/red]")
         raise typer.Exit(1)
     if hc_protocol is not None and hc_protocol not in _TG_HC_PROTOCOLS:
-        rprint(
-            f"[red]Protocole de health check invalide '{hc_protocol}'. "
-            f"Valeurs attendues : {', '.join(sorted(_TG_HC_PROTOCOLS))}.[/red]"
-        )
+        rprint("[red]" + tr(
+            "Invalid health check protocol '{value}'. Expected values: {values}.").format(
+            value=hc_protocol, values=", ".join(sorted(_TG_HC_PROTOCOLS))) + "[/red]")
         raise typer.Exit(1)
     if hc_method is not None and hc_method.upper() not in _TG_HC_METHODS:
-        rprint(
-            f"[red]Méthode HTTP de health check invalide '{hc_method}'. "
-            f"Valeurs attendues : {', '.join(sorted(_TG_HC_METHODS))}.[/red]"
-        )
+        rprint("[red]" + tr(
+            "Invalid health check HTTP method '{value}'. Expected values: {values}.").format(
+            value=hc_method, values=", ".join(sorted(_TG_HC_METHODS))) + "[/red]")
         raise typer.Exit(1)
     if hc_expect_status is not None and (hc_expect_status < 100 or hc_expect_status > 599):
-        rprint("[red]Erreur : --hc-expect-status doit être compris entre 100 et 599.[/red]")
+        rprint("[red]" + tr("Error: {option} must be between {low} and {high}.").format(
+            option="--hc-expect-status", low=100, high=599) + "[/red]")
         raise typer.Exit(1)
     if hc_interval_sec is not None and (hc_interval_sec < 1 or hc_interval_sec > 300):
-        rprint("[red]Erreur : --hc-interval-sec doit être compris entre 1 et 300.[/red]")
+        rprint("[red]" + tr("Error: {option} must be between {low} and {high}.").format(
+            option="--hc-interval-sec", low=1, high=300) + "[/red]")
         raise typer.Exit(1)
     if hc_timeout_sec is not None and (hc_timeout_sec < 1 or hc_timeout_sec > 60):
-        rprint("[red]Erreur : --hc-timeout-sec doit être compris entre 1 et 60.[/red]")
+        rprint("[red]" + tr("Error: {option} must be between {low} and {high}.").format(
+            option="--hc-timeout-sec", low=1, high=60) + "[/red]")
         raise typer.Exit(1)
     if hc_healthy_threshold is not None and (hc_healthy_threshold < 1 or hc_healthy_threshold > 10):
-        rprint("[red]Erreur : --hc-healthy-threshold doit être compris entre 1 et 10.[/red]")
+        rprint("[red]" + tr("Error: {option} must be between {low} and {high}.").format(
+            option="--hc-healthy-threshold", low=1, high=10) + "[/red]")
         raise typer.Exit(1)
     if hc_unhealthy_threshold is not None and (
         hc_unhealthy_threshold < 1 or hc_unhealthy_threshold > 10
     ):
-        rprint("[red]Erreur : --hc-unhealthy-threshold doit être compris entre 1 et 10.[/red]")
+        rprint("[red]" + tr("Error: {option} must be between {low} and {high}.").format(
+            option="--hc-unhealthy-threshold", low=1, high=10) + "[/red]")
         raise typer.Exit(1)
 
     body: dict[str, Any] = {}
@@ -984,10 +967,9 @@ def tg_update(
         body["hc_unhealthy_threshold"] = hc_unhealthy_threshold
 
     if not body:
-        rprint(
-            "[red]Erreur : aucun champ à modifier. "
-            "Fournissez au moins une option (--name, --algorithm, --hc-*).[/red]"
-        )
+        rprint("[red]" + tr(
+            "Error: nothing to change. Give at least one option (--name, --algorithm, --hc-*)."
+        ) + "[/red]")
         raise typer.Exit(1)
 
     gid = _resolve_appgw(id_or_name)
@@ -995,10 +977,8 @@ def tg_update(
         tg = client.patch(f"{APPGW_PATH}/{gid}/target-groups/{tg_id}", json=body)
     except client.APIError as e:
         raise _bail(e) from e
-    rprint(
-        f"[green]✓[/green] Target group mis à jour : "
-        f"[bold]{(tg or {}).get('id', tg_id)}[/bold]"
-    )
+    rprint("[green]✓[/green] " + tr("Target group updated: [bold]{id}[/bold]").format(
+        id=(tg or {}).get("id", tg_id)))
 
 
 # ---------------------------------------------------------------------------
@@ -1006,52 +986,52 @@ def tg_update(
 # ---------------------------------------------------------------------------
 
 
-@tg_member_app.command(name="add")
+@tg_member_app.command(name="add", help=tr(
+        "Add a member (container, VM, scale set or raw IP) to a target group.\n"
+        "\n"
+        "Exactly one of --container / --vm / --container-scale-set /\n"
+        "--vm-scale-set / --target-ip must be given. A scale set is ONE dynamic\n"
+        "target: all its instances in service receive the traffic, including\n"
+        "the ones added later.\n"
+        "\n"
+        "Examples:\n"
+        "  # Container backend\n"
+        "  cetic appgw tg member add web-edge --tg-id <tg-uuid> --container <ct-uuid> --port 8080\n"
+        "\n"
+        "  # VM backend\n"
+        "  cetic appgw tg member add web-edge --tg-id <tg-uuid> --vm <vm-uuid> --port 3000\n"
+        "\n"
+        "  # VM scale set (instances added later are served too)\n"
+        "  cetic appgw tg member add web-edge --tg-id <tg-uuid> --vm-scale-set <vmss-uuid> --port 8080\n"
+        "\n"
+        "  # Raw IP (legacy / unmanaged)\n"
+        "  cetic appgw tg member add web-edge --tg-id <tg-uuid> --target-ip 10.0.0.5 --port 8080"
+    ))
 def tg_member_add(
     id_or_name: str = typer.Argument(..., metavar="GW_ID|GW_NAME"),
-    tg_id: str = typer.Option(..., "--tg-id", help="UUID du target group"),
+    tg_id: str = typer.Option(..., "--tg-id", help=tr("UUID of the target group")),
     container: str | None = typer.Option(
-        None, "--container", help="UUID d'un container backend"
+        None, "--container", help=tr("UUID of a backend container")
     ),
     vm: str | None = typer.Option(
-        None, "--vm", help="UUID d'une VM backend"
+        None, "--vm", help=tr("UUID of a backend VM")
     ),
     target_ip: str | None = typer.Option(
         None, "--target-ip",
-        help="IP brute dans le VNet (backend non-managé)",
+        help=tr("Raw IP in the VNet (unmanaged backend)"),
     ),
     container_scale_set: str | None = typer.Option(
         None, "--container-scale-set",
-        help="UUID d'un scale set de containers (cible dynamique)",
+        help=tr("UUID of a container scale set (dynamic target)"),
     ),
     vm_scale_set: str | None = typer.Option(
-        None, "--vm-scale-set", help="UUID d'un scale set de VM (cible dynamique)",
+        None, "--vm-scale-set", help=tr("UUID of a VM scale set (dynamic target)"),
     ),
-    port: int = typer.Option(..., "--port", help="Port d'écoute du backend (1-65535)"),
+    port: int = typer.Option(..., "--port", help=tr("Listening port of the backend (1-65535)")),
     weight: int = typer.Option(
-        100, "--weight", help="Poids relatif (0-1000, défaut 100)"
+        100, "--weight", help=tr("Relative weight (0-1000, default 100)")
     ),
 ) -> None:
-    """Ajoute un membre (container, VM, scale set ou IP brute) à un target group.
-
-    Exactement un de --container / --vm / --container-scale-set /
-    --vm-scale-set / --target-ip doit être fourni. Un scale set est UNE cible
-    dynamique : toutes ses instances en service reçoivent le trafic, y compris
-    celles ajoutées après coup.
-
-    Exemples :
-      # Container backend
-      cetic appgw tg member add web-edge --tg-id <tg-uuid> --container <ct-uuid> --port 8080
-
-      # VM backend
-      cetic appgw tg member add web-edge --tg-id <tg-uuid> --vm <vm-uuid> --port 3000
-
-      # Scale set de VM (les instances ajoutées plus tard sont servies aussi)
-      cetic appgw tg member add web-edge --tg-id <tg-uuid> --vm-scale-set <vmss-uuid> --port 8080
-
-      # IP brute (legacy / non-managé)
-      cetic appgw tg member add web-edge --tg-id <tg-uuid> --target-ip 10.0.0.5 --port 8080
-    """
     targets = {
         "container_id": container,
         "vm_instance_id": vm,
@@ -1061,16 +1041,15 @@ def tg_member_add(
     }
     chosen = {k: v for k, v in targets.items() if v}
     if len(chosen) != 1:
-        rprint(
-            "[red]Erreur : fournissez exactement un de --container, --vm, "
-            "--container-scale-set, --vm-scale-set ou --target-ip.[/red]"
-        )
+        rprint("[red]" + tr(
+            "Error: give exactly one of --container, --vm, "
+            "--container-scale-set, --vm-scale-set or --target-ip.") + "[/red]")
         raise typer.Exit(1)
     if port < 1 or port > 65535:
-        rprint("[red]Erreur : le port doit être compris entre 1 et 65535.[/red]")
+        rprint("[red]" + tr("Error: the port must be between 1 and 65535.") + "[/red]")
         raise typer.Exit(1)
     if weight < 0 or weight > 1000:
-        rprint("[red]Erreur : le poids doit être compris entre 0 et 1000.[/red]")
+        rprint("[red]" + tr("Error: the weight must be between 0 and 1000.") + "[/red]")
         raise typer.Exit(1)
     gid = _resolve_appgw(id_or_name)
     body: dict[str, Any] = {"port": port, "weight": weight, **chosen}
@@ -1081,18 +1060,15 @@ def tg_member_add(
         )
     except client.APIError as e:
         raise _bail(e) from e
-    rprint(
-        f"[green]✓[/green] Membre ajouté au target group : "
-        f"[bold]{member.get('id', '—')}[/bold]"
-    )
+    rprint("[green]✓[/green] " + tr("Member added to the target group: [bold]{id}[/bold]").format(
+        id=member.get("id", "-")))
 
 
-@tg_member_app.command(name="list")
+@tg_member_app.command(name="list", help=tr("List the members of a target group (a scale set target is dynamic)."))
 def tg_member_list(
     id_or_name: str = typer.Argument(..., metavar="GW_ID|GW_NAME"),
-    tg_id: str = typer.Option(..., "--tg-id", help="UUID du target group"),
+    tg_id: str = typer.Option(..., "--tg-id", help=tr("UUID of the target group")),
 ) -> None:
-    """Liste les membres d'un target group (une cible scale set est dynamique)."""
     gid = _resolve_appgw(id_or_name)
     try:
         groups = client.get(f"{APPGW_PATH}/{gid}/target-groups")
@@ -1100,7 +1076,7 @@ def tg_member_list(
         raise _bail(e) from e
     tg = next((g for g in groups if g.get("id") == tg_id), None)
     if tg is None:
-        rprint(f"[red]Erreur : aucun target group {tg_id} sur cette gateway.[/red]")
+        rprint("[red]" + tr("Error: no target group {id} on this gateway.").format(id=tg_id) + "[/red]")
         raise typer.Exit(1)
     members = tg.get("members") or []
     if config.get_output() != "table":
@@ -1109,24 +1085,24 @@ def tg_member_list(
     rows = [
         {"id": m.get("id"), "target": target_label(m), "port": m.get("port"),
          "weight": m.get("weight"),
-         "enabled": "oui" if m.get("enabled", True) else "non"}
+         "enabled": tr("yes") if m.get("enabled", True) else tr("no")}
         for m in members
     ]
-    render_list(rows, title=f"Membres de {tg.get('name', tg_id)} ({len(rows)})",
-                columns=[("id", "ID"), ("target", "Cible"), ("port", "Port"),
-                         ("weight", "Poids"), ("enabled", "Actif")])
+    render_list(rows, title=tr("Members of {name} ({count})").format(
+                    name=tg.get("name", tg_id), count=len(rows)),
+                columns=[("id", "ID"), ("target", tr("Target")), ("port", "Port"),
+                         ("weight", tr("Weight")), ("enabled", tr("Enabled"))])
 
 
-@tg_member_app.command(name="remove")
+@tg_member_app.command(name="remove", help=tr("Remove a member from a target group."))
 def tg_member_remove(
     id_or_name: str = typer.Argument(..., metavar="GW_ID|GW_NAME"),
-    tg_id: str = typer.Option(..., "--tg-id", help="UUID du target group"),
-    member_id: str = typer.Option(..., "--member-id", help="UUID du membre"),
+    tg_id: str = typer.Option(..., "--tg-id", help=tr("UUID of the target group")),
+    member_id: str = typer.Option(..., "--member-id", help=tr("UUID of the member")),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Retire un membre d'un target group."""
     gid = _resolve_appgw(id_or_name)
-    if not yes and not typer.confirm(f"Retirer le membre {member_id} ?"):
+    if not yes and not typer.confirm(tr("Remove the member {id}?").format(id=member_id)):
         raise typer.Abort()
     try:
         client.delete(
@@ -1134,7 +1110,7 @@ def tg_member_remove(
         )
     except client.APIError as e:
         raise _bail(e) from e
-    rprint("[green]✓[/green] Membre retiré du target group.")
+    rprint("[green]✓[/green] " + tr("Member removed from the target group."))
 
 
 # ---------------------------------------------------------------------------
@@ -1155,125 +1131,116 @@ def _parse_basic_auth_users(entries: list[str]) -> list[dict[str, str]]:
     seen: set[str] = set()
     for raw in entries:
         if ":" not in raw:
-            rprint(
-                f"[red]Erreur : --basic-auth-user '{raw}' doit être au format "
-                "user:password.[/red]"
-            )
+            rprint("[red]" + tr(
+                "Error: --basic-auth-user '{raw}' must use the user:password format."
+            ).format(raw=raw) + "[/red]")
             raise typer.Exit(1)
         user, password = raw.split(":", 1)
         user = user.strip()
         if not user or not password:
-            rprint(
-                f"[red]Erreur : --basic-auth-user '{raw}' : user et password "
-                "sont obligatoires (format user:password).[/red]"
-            )
+            rprint("[red]" + tr(
+                "Error: --basic-auth-user '{raw}': user and password are required "
+                "(format user:password).").format(raw=raw) + "[/red]")
             raise typer.Exit(1)
         if len(user) > 64:
-            rprint(
-                f"[red]Erreur : nom d'utilisateur '{user}' trop long "
-                "(max 64 caractères).[/red]"
-            )
+            rprint("[red]" + tr(
+                "Error: user name '{user}' too long (max 64 characters).").format(user=user)
+                + "[/red]")
             raise typer.Exit(1)
         if len(password) > 128:
-            rprint(
-                f"[red]Erreur : mot de passe de l'utilisateur '{user}' trop long "
-                "(max 128 caractères).[/red]"
-            )
+            rprint("[red]" + tr(
+                "Error: password of the user '{user}' too long (max 128 characters)."
+            ).format(user=user) + "[/red]")
             raise typer.Exit(1)
         if user in seen:
-            rprint(
-                f"[red]Erreur : utilisateur '{user}' dupliqué dans "
-                "--basic-auth-user.[/red]"
-            )
+            rprint("[red]" + tr("Error: user '{user}' duplicated in --basic-auth-user.").format(
+                user=user) + "[/red]")
             raise typer.Exit(1)
         seen.add(user)
         out.append({"user": user, "password": password})
     return out
 
 
-@route_app.command(name="create")
+@route_app.command(name="create", help=tr(
+        "Create a route (host+path condition to target group + L7 policies).\n"
+        "\n"
+        "Examples:\n"
+        "  # Simple route: everything to one target group\n"
+        "  cetic appgw route create web-edge \\\n"
+        "    --listener-id <listener-uuid> --target-group-id <tg-uuid>\n"
+        "\n"
+        "  # Path-based route with rate limit + strict WAF\n"
+        "  cetic appgw route create web-edge \\\n"
+        "    --listener-id <listener-uuid> --target-group-id <api-tg-uuid> \\\n"
+        "    --path /api --priority 50 --rate-limit 100 --waf-preset strict\n"
+        "\n"
+        "  # Route with IP allowlist\n"
+        "  cetic appgw route create web-edge \\\n"
+        "    --listener-id <listener-uuid> --target-group-id <admin-tg-uuid> \\\n"
+        "    --path /admin --allow-cidr 10.0.0.0/8 --allow-cidr 192.168.1.0/24\n"
+        "\n"
+        "  # Route protected by basic auth (2 users)\n"
+        "  cetic appgw route create web-edge \\\n"
+        "    --listener-id <listener-uuid> --target-group-id <admin-tg-uuid> \\\n"
+        "    --path /admin \\\n"
+        "    --basic-auth-user alice:s3cret \\\n"
+        "    --basic-auth-user bob:hunter2"
+    ))
 def route_create(
     id_or_name: str = typer.Argument(..., metavar="GW_ID|GW_NAME"),
-    listener_id: str = typer.Option(..., "--listener-id", help="UUID du listener cible"),
+    listener_id: str = typer.Option(..., "--listener-id", help=tr("UUID of the target listener")),
     target_group_id: str = typer.Option(
-        ..., "--target-group-id", help="UUID du target group de destination"
+        ..., "--target-group-id", help=tr("UUID of the destination target group")
     ),
     path: str | None = typer.Option(
         None, "--path",
-        help="Pattern de path (prefix par défaut, ex: /api ou /api/*)",
+        help=tr("Path pattern (prefix by default, e.g. /api or /api/*)"),
     ),
     priority: int = typer.Option(
         100, "--priority",
-        help="Ordre d'évaluation (entier ; plus bas = évalué en premier)",
+        help=tr("Evaluation order (integer; lower = evaluated first)"),
     ),
     rate_limit: int | None = typer.Option(
         None, "--rate-limit",
-        help="Limite requêtes/seconde/IP pour cette route (NULL = hérite de la gateway)",
+        help=tr("Requests/second/IP limit for this route (NULL = inherits from the gateway)"),
     ),
     allow_cidr: list[str] = typer.Option(
         [], "--allow-cidr",
-        help="CIDR autorisé (répétable). Si vide : pas de restriction.",
+        help=tr("Allowed CIDR (repeatable). If empty: no restriction."),
     ),
     deny_cidr: list[str] = typer.Option(
         [], "--deny-cidr",
-        help="CIDR bloqué (répétable). Évalué avant allow.",
+        help=tr("Blocked CIDR (repeatable). Evaluated before allow."),
     ),
     waf_preset: str = typer.Option(
         "off", "--waf-preset",
-        help="Preset WAF : off / permissive / strict",
+        help=tr("WAF preset: off / permissive / strict"),
     ),
     basic_auth_user: list[str] = typer.Option(
         [], "--basic-auth-user",
-        help=(
-            "Active basic auth pour cette route. Format user:password (répétable). "
-            "Les mots de passe sont hashés bcrypt + chiffrés côté serveur — "
-            "ils ne sont jamais retournés en lecture."
+        help=tr(
+            "Enable basic auth for this route. Format user:password (repeatable). Passwords are bcrypt-hashed "
+            "and encrypted on the server side; they are never returned when reading."
         ),
     ),
     strip_prefix: bool = typer.Option(
         False, "--strip-prefix/--no-strip-prefix",
-        help=(
-            "Si activé et `--path` non vide (mode prefix/exact), strippe le "
-            "préfixe avant forward au backend. Ex: `/web-app/foo` devient `/foo`."
+        help=tr(
+            "If enabled and `--path` is not empty (prefix/exact mode), strip the prefix before forwarding to "
+            "the backend. E.g. `/web-app/foo` becomes `/foo`."
         ),
     ),
-    cache_mode: CacheMode | None = typer.Option(None, "--cache-mode", help="off, respect ou force"),
-    cache_ttl: int | None = typer.Option(None, "--cache-ttl", min=1, max=3600, help="Durée par défaut en mode force (secondes)"),
-    cache_max_ttl: int | None = typer.Option(None, "--cache-max-ttl", min=1, max=3600, help="Durée maximale (secondes)"),
-    cache_bypass_cookie: list[str] | None = typer.Option(None, "--cache-bypass-cookie", help="Cookie de session exclu, répétable. Chaîne vide = exclure tout cookie."),
-    cache_debug_headers: bool | None = typer.Option(None, "--cache-debug-headers/--no-cache-debug-headers", help="Afficher X-Cache: HIT ou MISS"),
-    l7_policy_file: Path | None = typer.Option(None, "--l7-policy-file", help="Fichier JSON de politique d’accès ; omis = conserver."),
+    cache_mode: CacheMode | None = typer.Option(None, "--cache-mode", help=tr("off, respect or force")),
+    cache_ttl: int | None = typer.Option(None, "--cache-ttl", min=1, max=3600, help=tr("Default duration in force mode (seconds)")),
+    cache_max_ttl: int | None = typer.Option(None, "--cache-max-ttl", min=1, max=3600, help=tr("Maximum duration (seconds)")),
+    cache_bypass_cookie: list[str] | None = typer.Option(None, "--cache-bypass-cookie", help=tr("Excluded session cookie, repeatable. Empty string = exclude any cookie.")),
+    cache_debug_headers: bool | None = typer.Option(None, "--cache-debug-headers/--no-cache-debug-headers", help=tr("Show X-Cache: HIT or MISS")),
+    l7_policy_file: Path | None = typer.Option(None, "--l7-policy-file", help=tr("JSON access policy file; omitted = keep.")),
 ) -> None:
-    """Crée une route (condition host+path → target group + policies L7).
-
-    Exemples :
-      # Route simple : tout vers un target group
-      cetic appgw route create web-edge \\
-        --listener-id <listener-uuid> --target-group-id <tg-uuid>
-
-      # Route path-based avec rate limit + WAF strict
-      cetic appgw route create web-edge \\
-        --listener-id <listener-uuid> --target-group-id <api-tg-uuid> \\
-        --path /api --priority 50 --rate-limit 100 --waf-preset strict
-
-      # Route avec IP allowlist
-      cetic appgw route create web-edge \\
-        --listener-id <listener-uuid> --target-group-id <admin-tg-uuid> \\
-        --path /admin --allow-cidr 10.0.0.0/8 --allow-cidr 192.168.1.0/24
-
-      # Route protégée par basic auth (2 utilisateurs)
-      cetic appgw route create web-edge \\
-        --listener-id <listener-uuid> --target-group-id <admin-tg-uuid> \\
-        --path /admin \\
-        --basic-auth-user alice:s3cret \\
-        --basic-auth-user bob:hunter2
-    """
     security_policies = policy_payload(l7_policy=(l7_policy_file, False))
     if waf_preset not in _WAF_PRESETS:
-        rprint(
-            f"[red]Preset WAF invalide '{waf_preset}'. "
-            f"Valeurs attendues : {', '.join(sorted(_WAF_PRESETS))}.[/red]"
-        )
+        rprint("[red]" + tr("Invalid WAF preset '{value}'. Expected values: {values}.").format(
+            value=waf_preset, values=", ".join(sorted(_WAF_PRESETS))) + "[/red]")
         raise typer.Exit(1)
     basic_auth_users = _parse_basic_auth_users(list(basic_auth_user))
     gid = _resolve_appgw(id_or_name)
@@ -1302,17 +1269,14 @@ def route_create(
         verify_policy_response(body, route)
     except client.APIError as e:
         raise (policy_bail(e) if security_policies else _bail(e)) from None
-    rprint(
-        f"[green]✓[/green] Route créée : [bold]{route.get('id', '—')}[/bold] "
-        f"(priorité {route.get('priority', priority)})"
-    )
+    rprint("[green]✓[/green] " + tr("Route created: [bold]{id}[/bold] (priority {priority})").format(
+        id=route.get("id", "-"), priority=route.get("priority", priority)))
 
 
-@route_app.command(name="list")
+@route_app.command(name="list", help=tr("List the routes of a gateway (sorted by ascending priority)."))
 def route_list(
     id_or_name: str = typer.Argument(..., metavar="GW_ID|GW_NAME"),
 ) -> None:
-    """Liste les routes d'une gateway (triées par priorité asc)."""
     gid = _resolve_appgw(id_or_name)
     try:
         items = client.get(f"{APPGW_PATH}/{gid}/routes")
@@ -1323,12 +1287,12 @@ def route_list(
     rows = [
         {
             "id": r["id"],
-            "priority": str(r.get("priority", "—")),
-            "listener": (r.get("listener_id") or "—"),
-            "path": r.get("path_match") or "(tous)",
-            "strip_prefix": "oui" if r.get("strip_prefix") else "non",
-            "target_group": (r.get("target_group_id") or "—"),
-            "rate_limit": str(r.get("rate_limit_per_sec") or "—"),
+            "priority": str(r.get("priority", "-")),
+            "listener": (r.get("listener_id") or "-"),
+            "path": r.get("path_match") or tr("(all)"),
+            "strip_prefix": tr("yes") if r.get("strip_prefix") else tr("no"),
+            "target_group": (r.get("target_group_id") or "-"),
+            "rate_limit": str(r.get("rate_limit_per_sec") or "-"),
             "waf": r.get("waf_preset", "off"),
         }
         for r in items
@@ -1338,7 +1302,7 @@ def route_list(
         title=f"Routes ({len(rows)})",
         columns=[
             ("id", "ID"),
-            ("priority", "Priorité"),
+            ("priority", tr("Priority")),
             ("listener", "Listener"),
             ("path", "Path"),
             ("strip_prefix", "Strip prefix"),
@@ -1349,17 +1313,17 @@ def route_list(
     )
 
 
-@route_app.command(name="get")
+@route_app.command(name="get", help=tr(
+        "Show the details of a route (local search in the list).\n"
+        "\n"
+        "For the table output, the basic auth status is summarized as\n"
+        "\"configured\" from `basic_auth_secret_ref`;\n"
+        "the individual credentials are NEVER returned by the backend."
+    ))
 def route_get(
     id_or_name: str = typer.Argument(..., metavar="GW_ID|GW_NAME"),
-    route_id: str = typer.Option(..., "--route-id", help="UUID de la route"),
+    route_id: str = typer.Option(..., "--route-id", help=tr("UUID of the route")),
 ) -> None:
-    """Affiche les détails d'une route (recherche locale dans la liste).
-
-    Pour la sortie table, le statut basic auth est résumé en
-    « configuré (N utilisateurs) » à partir de `basic_auth_secret_ref` ;
-    les credentials individuels ne sont JAMAIS retournés par le backend.
-    """
     gid = _resolve_appgw(id_or_name)
     try:
         items = client.get(f"{APPGW_PATH}/{gid}/routes")
@@ -1371,13 +1335,11 @@ def route_get(
         or (r.get("id") or "").startswith(route_id)
     ]
     if not matches:
-        rprint(f"[red]Erreur : aucune route {route_id} sur cette gateway.[/red]")
+        rprint("[red]" + tr("Error: no route {id} on this gateway.").format(id=route_id) + "[/red]")
         raise typer.Exit(1)
     if len(matches) > 1:
-        rprint(
-            f"[red]Erreur : préfixe {route_id} ambigu "
-            f"({len(matches)} routes correspondent).[/red]"
-        )
+        rprint("[red]" + tr("Error: ambiguous prefix {id} ({count} routes match).").format(
+            id=route_id, count=len(matches)) + "[/red]")
         raise typer.Exit(1)
     route = matches[0]
 
@@ -1387,114 +1349,109 @@ def route_get(
     display = dict(route)
     secret_ref = route.get("basic_auth_secret_ref")
     if secret_ref:
-        display["basic_auth"] = "configuré (credentials masqués côté serveur)"
+        display["basic_auth"] = tr("configured (credentials masked on the server side)")
     else:
-        display["basic_auth"] = "désactivé"
+        display["basic_auth"] = tr("disabled")
     display.pop("basic_auth_secret_ref", None)
 
     render_one(display, title=f"Route {route.get('id', route_id)}")
 
 
-@route_app.command(name="update")
+@route_app.command(name="update", help=tr(
+        "Update a route (partial PATCH: only the given fields are changed).\n"
+        "\n"
+        "Basic auth handling (3 cases):\n"
+        "  • `--basic-auth-user user:pwd ...` (1 or more) → enable/replace the list\n"
+        "  • `--no-basic-auth`                            → disable\n"
+        "  • neither                                      → keep the current state\n"
+        "\n"
+        "Examples:\n"
+        "  # Raise the priority (=> evaluated later)\n"
+        "  cetic appgw route update web-edge --route-id <uuid> --priority 200\n"
+        "\n"
+        "  # Change the rate limit and the WAF preset\n"
+        "  cetic appgw route update web-edge --route-id <uuid> \\\n"
+        "    --rate-limit 50 --waf-preset strict\n"
+        "\n"
+        "  # Replace the basic auth users entirely\n"
+        "  cetic appgw route update web-edge --route-id <uuid> \\\n"
+        "    --basic-auth-user alice:newpwd --basic-auth-user bob:newpwd\n"
+        "\n"
+        "  # Remove the basic auth protection\n"
+        "  cetic appgw route update web-edge --route-id <uuid> --no-basic-auth\n"
+        "\n"
+        "  # Replace the deny list with an empty list (= no restriction)\n"
+        "  cetic appgw route update web-edge --route-id <uuid> --deny-cidr \"\""
+    ))
 def route_update(
     id_or_name: str = typer.Argument(..., metavar="GW_ID|GW_NAME"),
-    route_id: str = typer.Option(..., "--route-id", help="UUID de la route"),
+    route_id: str = typer.Option(..., "--route-id", help=tr("UUID of the route")),
     priority: int | None = typer.Option(
         None, "--priority",
-        help="Ordre d'évaluation (entier ; plus bas = évalué en premier)",
+        help=tr("Evaluation order (integer; lower = evaluated first)"),
     ),
     path: str | None = typer.Option(
         None, "--path",
-        help="Nouveau pattern de path (ex: /api ou /api/*)",
+        help=tr("New path pattern (e.g. /api or /api/*)"),
     ),
     target_group_id: str | None = typer.Option(
         None, "--target-group-id",
-        help="Nouveau target group de destination (UUID)",
+        help=tr("New destination target group (UUID)"),
     ),
     rate_limit: int | None = typer.Option(
         None, "--rate-limit",
-        help="Nouvelle limite requêtes/seconde/IP pour cette route (1-100000)",
+        help=tr("New requests/second/IP limit for this route (1-100000)"),
     ),
     allow_cidr: list[str] = typer.Option(
         [], "--allow-cidr",
-        help="Remplace l'allow list par ces CIDR (répétable). Omis = inchangé.",
+        help=tr("Replace the allow list with these CIDRs (repeatable). Omitted = unchanged."),
     ),
     deny_cidr: list[str] = typer.Option(
         [], "--deny-cidr",
-        help="Remplace la deny list par ces CIDR (répétable). Omis = inchangé.",
+        help=tr("Replace the deny list with these CIDRs (repeatable). Omitted = unchanged."),
     ),
     waf_preset: str | None = typer.Option(
         None, "--waf-preset",
-        help="Nouveau preset WAF : off / permissive / strict",
+        help=tr("New WAF preset: off / permissive / strict"),
     ),
     basic_auth_user: list[str] = typer.Option(
         [], "--basic-auth-user",
-        help=(
-            "Active basic auth en remplaçant les utilisateurs existants. "
-            "Format user:password (répétable). Incompatible avec --no-basic-auth."
+        help=tr(
+            "Enable basic auth, replacing the existing users. Format user:password (repeatable). "
+            "Incompatible with --no-basic-auth."
         ),
     ),
     no_basic_auth: bool = typer.Option(
         False, "--no-basic-auth",
-        help="Désactive basic auth sur cette route. Incompatible avec --basic-auth-user.",
+        help=tr("Disable basic auth on this route. Incompatible with --basic-auth-user."),
     ),
     strip_prefix: bool | None = typer.Option(
         None, "--strip-prefix/--no-strip-prefix",
-        help=(
-            "Active/désactive le strip du préfixe `path_match` avant forward "
-            "au backend (ex: `/web-app/foo` → `/foo`). Omis = inchangé."
+        help=tr(
+            "Enable/disable stripping the `path_match` prefix before forwarding to the backend "
+            "(e.g. `/web-app/foo` → `/foo`). Omitted = unchanged."
         ),
     ),
-    cache_mode: CacheMode | None = typer.Option(None, "--cache-mode", help="off, respect ou force"),
-    cache_ttl: int | None = typer.Option(None, "--cache-ttl", min=1, max=3600, help="Durée par défaut en mode force (secondes)"),
-    cache_max_ttl: int | None = typer.Option(None, "--cache-max-ttl", min=1, max=3600, help="Durée maximale (secondes)"),
-    cache_bypass_cookie: list[str] | None = typer.Option(None, "--cache-bypass-cookie", help="Cookie de session exclu, répétable. Chaîne vide = exclure tout cookie."),
-    cache_debug_headers: bool | None = typer.Option(None, "--cache-debug-headers/--no-cache-debug-headers", help="Afficher X-Cache: HIT ou MISS"),
-    l7_policy_file: Path | None = typer.Option(None, "--l7-policy-file", help="Fichier JSON de politique d’accès ; omis = conserver."),
-    clear_l7_policy: bool = typer.Option(False, "--clear-l7-policy", help="Supprimer explicitement cette politique."),
+    cache_mode: CacheMode | None = typer.Option(None, "--cache-mode", help=tr("off, respect or force")),
+    cache_ttl: int | None = typer.Option(None, "--cache-ttl", min=1, max=3600, help=tr("Default duration in force mode (seconds)")),
+    cache_max_ttl: int | None = typer.Option(None, "--cache-max-ttl", min=1, max=3600, help=tr("Maximum duration (seconds)")),
+    cache_bypass_cookie: list[str] | None = typer.Option(None, "--cache-bypass-cookie", help=tr("Excluded session cookie, repeatable. Empty string = exclude any cookie.")),
+    cache_debug_headers: bool | None = typer.Option(None, "--cache-debug-headers/--no-cache-debug-headers", help=tr("Show X-Cache: HIT or MISS")),
+    l7_policy_file: Path | None = typer.Option(None, "--l7-policy-file", help=tr("JSON access policy file; omitted = keep.")),
+    clear_l7_policy: bool = typer.Option(False, "--clear-l7-policy", help=tr("Remove this policy explicitly.")),
 ) -> None:
-    """Met à jour une route (PATCH partiel — seuls les champs fournis sont modifiés).
-
-    Gestion basic auth (3 cas) :
-      • `--basic-auth-user user:pwd ...` (1 ou plus) → active/remplace la liste
-      • `--no-basic-auth`                            → désactive
-      • aucun des deux                                → préserve l'état actuel
-
-    Exemples :
-      # Augmenter la priorité (=> évaluée plus tard)
-      cetic appgw route update web-edge --route-id <uuid> --priority 200
-
-      # Changer le rate limit et le preset WAF
-      cetic appgw route update web-edge --route-id <uuid> \\
-        --rate-limit 50 --waf-preset strict
-
-      # Remplacer entièrement les utilisateurs basic auth
-      cetic appgw route update web-edge --route-id <uuid> \\
-        --basic-auth-user alice:newpwd --basic-auth-user bob:newpwd
-
-      # Retirer la protection basic auth
-      cetic appgw route update web-edge --route-id <uuid> --no-basic-auth
-
-      # Remplacer la deny list par une liste vide (= aucune restriction)
-      cetic appgw route update web-edge --route-id <uuid> --deny-cidr ""
-    """
     security_policies = policy_payload(l7_policy=(l7_policy_file, clear_l7_policy))
     if basic_auth_user and no_basic_auth:
-        rprint(
-            "[red]Erreur : --basic-auth-user et --no-basic-auth sont "
-            "incompatibles.[/red]"
-        )
+        rprint("[red]" + tr("Error: --basic-auth-user and --no-basic-auth are incompatible.")
+               + "[/red]")
         raise typer.Exit(1)
     if waf_preset is not None and waf_preset not in _WAF_PRESETS:
-        rprint(
-            f"[red]Preset WAF invalide '{waf_preset}'. "
-            f"Valeurs attendues : {', '.join(sorted(_WAF_PRESETS))}.[/red]"
-        )
+        rprint("[red]" + tr("Invalid WAF preset '{value}'. Expected values: {values}.").format(
+            value=waf_preset, values=", ".join(sorted(_WAF_PRESETS))) + "[/red]")
         raise typer.Exit(1)
     if rate_limit is not None and (rate_limit < 1 or rate_limit > 100_000):
-        rprint(
-            "[red]Erreur : --rate-limit doit être compris entre 1 et 100000.[/red]"
-        )
+        rprint("[red]" + tr("Error: {option} must be between {low} and {high}.").format(
+            option="--rate-limit", low=1, high=100000) + "[/red]")
         raise typer.Exit(1)
 
     body: dict[str, Any] = {}
@@ -1526,12 +1483,10 @@ def route_update(
 
     body.update(security_policies)
     if not body:
-        rprint(
-            "[red]Erreur : aucun champ à modifier. Fournissez au moins une "
-            "option (--priority, --path, --rate-limit, --waf-preset, "
-            "--allow-cidr, --deny-cidr, --target-group-id, --basic-auth-user, "
-            "--no-basic-auth ou --strip-prefix/--no-strip-prefix).[/red]"
-        )
+        rprint("[red]" + tr(
+            "Error: nothing to change. Give at least one option (--priority, --path, --rate-limit, --waf-preset, "
+            "--allow-cidr, --deny-cidr, --target-group-id, --basic-auth-user, --no-basic-auth or "
+            "--strip-prefix/--no-strip-prefix).") + "[/red]")
         raise typer.Exit(1)
 
     gid = _resolve_appgw(id_or_name)
@@ -1543,27 +1498,24 @@ def route_update(
         verify_policy_response(body, route)
     except client.APIError as e:
         raise (policy_bail(e) if security_policies else _bail(e)) from None
-    rprint(
-        f"[green]✓[/green] Route mise à jour : "
-        f"[bold]{(route or {}).get('id', route_id)}[/bold]"
-    )
+    rprint("[green]✓[/green] " + tr("Route updated: [bold]{id}[/bold]").format(
+        id=(route or {}).get("id", route_id)))
 
 
-@route_app.command(name="delete")
+@route_app.command(name="delete", help=tr("Delete a route."))
 def route_delete(
     id_or_name: str = typer.Argument(..., metavar="GW_ID|GW_NAME"),
-    route_id: str = typer.Option(..., "--route-id", help="UUID de la route"),
+    route_id: str = typer.Option(..., "--route-id", help=tr("UUID of the route")),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ) -> None:
-    """Supprime une route."""
     gid = _resolve_appgw(id_or_name)
-    if not yes and not typer.confirm(f"Supprimer la route {route_id} ?"):
+    if not yes and not typer.confirm(tr("Delete the route {id}?").format(id=route_id)):
         raise typer.Abort()
     try:
         client.delete(f"{APPGW_PATH}/{gid}/routes/{route_id}")
     except client.APIError as e:
         raise _bail(e) from e
-    rprint("[green]✓[/green] Route supprimée.")
+    rprint("[green]✓[/green] " + tr("Route deleted."))
 
 
 # ---------------------------------------------------------------------------
@@ -1571,14 +1523,14 @@ def route_delete(
 # ---------------------------------------------------------------------------
 
 
-@app.command(name="acme-providers")
+@app.command(name="acme-providers", help=tr(
+        "List the DNS-01 providers supported for ACME certificates.\n"
+        "\n"
+        "Useful to choose the value to pass to the backend when configuring\n"
+        "a custom domain certificate (looked up in the server catalog, not hard-coded\n"
+        "in the CLI)."
+    ))
 def acme_providers() -> None:
-    """Liste les providers DNS-01 supportés pour les certificats ACME.
-
-    Utile pour choisir la valeur à passer au backend lors de la configuration
-    d'un certificat custom domain (lookup via le catalogue serveur, pas figé
-    côté CLI).
-    """
     try:
         data = client.get(f"{APPGW_PATH}/acme/dns-providers")
     except client.APIError as e:
@@ -1586,17 +1538,16 @@ def acme_providers() -> None:
     render_acme_providers(data)
 
 
-@listener_app.command(name="update")
+@listener_app.command(name="update", help=tr("Change the HTTP policy of a domain without recreating its certificate."))
 def listener_update(
     id_or_name: str = typer.Argument(..., metavar="GW_ID|GW_NAME"),
     listener_id: str = typer.Option(..., "--listener-id"),
     l7_policy_file: Path | None = typer.Option(None, "--l7-policy-file"),
     clear_l7_policy: bool = typer.Option(False, "--clear-l7-policy"),
 ) -> None:
-    """Modifie la politique HTTP d’un domaine sans recréer son certificat."""
     body = policy_payload(l7_policy=(l7_policy_file, clear_l7_policy))
     if not body:
-        rprint("[red]Précisez --l7-policy-file ou --clear-l7-policy.[/red]")
+        rprint("[red]" + tr("Specify --l7-policy-file or --clear-l7-policy.") + "[/red]")
         raise typer.Exit(1)
     gid = _resolve_appgw(id_or_name)
     try:

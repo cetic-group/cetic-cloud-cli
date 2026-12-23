@@ -111,8 +111,7 @@ def test_allocate_with_type_sends_it(runner, mock_api) -> None:
     result = runner.invoke(app, ["ip", "allocate", "--region", "RNN", "--type", "Firewall"])
     assert result.exit_code == 0, result.output
     assert captured["type"] == "firewall"
-    assert "Via firewall" in result.output
-    assert "pare-feu" not in result.output
+    assert "Through firewall" in result.output
 
 
 def test_allocate_batch_with_type_sends_it(runner, mock_api) -> None:
@@ -147,7 +146,7 @@ def test_allocate_invalid_type_is_rejected_locally(runner, mock_api) -> None:
     route = mock_api.post("/v1/public-ips")
     result = runner.invoke(app, ["ip", "allocate", "--region", "RNN", "--type", "routed"])
     assert result.exit_code == 1
-    assert "--type invalide" in result.output
+    assert "Invalid --type" in result.output
     assert not route.called
 
 
@@ -162,7 +161,7 @@ def test_types_aggregates_pools_in_platform_order(runner, mock_api, monkeypatch)
     assert result.exit_code == 0, result.output
     rows = json.loads(result.output)
     assert [(r["type"], r["available"], r["default"]) for r in rows] == [
-        ("firewall", 5, "oui"), ("edge", 5, ""),
+        ("firewall", 5, "yes"), ("edge", 5, ""),
     ]
 
 
@@ -178,7 +177,7 @@ def test_list_shows_type_column(runner, mock_api, monkeypatch) -> None:
 
 def test_list_ip_de_sortie_vpc_sans_type_nommee_par_son_vpc(runner, mock_api, monkeypatch) -> None:
     """IP de sortie d'un VPC (cetic-cloud-platform#1977) : l'API la rend
-    sans type ; la CLI affiche « — » et la nomme par son VPC. L'IP allouée
+    sans type ; la CLI affiche « - » et la nomme par son VPC. L'IP allouée
     par le client garde son type."""
     monkeypatch.setenv("CCP_OUTPUT", "json")
     mock_api.get("/v1/public-ips").mock(return_value=httpx.Response(200, json=[
@@ -189,10 +188,10 @@ def test_list_ip_de_sortie_vpc_sans_type_nommee_par_son_vpc(runner, mock_api, mo
     result = runner.invoke(app, ["ip", "list"])
     assert result.exit_code == 0, result.output
     rows = {r["id"]: r for r in json.loads(result.output)}
-    assert rows["sortie"]["type"] == "—"
-    assert rows["sortie"]["attached_to"] == "Sortie VPC prod"
+    assert rows["sortie"]["type"] == "-"
+    assert rows["sortie"]["attached_to"] == "VPC egress prod"
     assert rows["client"]["type"] == "edge"
-    assert rows["client"]["attached_to"] != "Sortie VPC prod"
+    assert rows["client"]["attached_to"] != "VPC egress prod"
 
 
 def test_allocate_with_type_refused_before_allocating_on_older_platform(runner, mock_api) -> None:
@@ -204,7 +203,7 @@ def test_allocate_with_type_refused_before_allocating_on_older_platform(runner, 
     route = mock_api.post("/v1/public-ips")
     result = runner.invoke(app, ["ip", "allocate", "-r", "RNN", "--type", "firewall"])
     assert result.exit_code == 1
-    assert "ne propose pas encore le choix du type" in result.output
+    assert "does not offer a choice of public IP type" in result.output
     assert not route.called
 
 
@@ -214,4 +213,4 @@ def test_types_on_older_platform_says_so(runner, mock_api) -> None:
     ]))
     result = runner.invoke(app, ["ip", "types", "-r", "RNN"])
     assert result.exit_code == 0, result.output
-    assert "ne propose pas encore le choix du type" in result.output
+    assert "does not offer a choice of public IP type" in result.output
