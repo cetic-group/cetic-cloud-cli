@@ -36,6 +36,14 @@ allow/deny, WAF, CORS, basic auth), all in a single product.
      --cert-file fullchain.pem --key-file privkey.pem
    ```
 
+   Read the cache of a domain with `cetic appgw listener cache web-edge
+   --listener-id <listener-uuid>`. Use `--enable` or `--disable` to change it,
+   once the cache is enabled on the gateway. A historical domain can have an
+   unset state, distinct from disabled. On a mTLS domain, `--enable` is stored
+   (to prepare the cache before removing mTLS), but no cache is served while
+   mTLS is active: the CLI prints a warning. The CLI fails if the API response does not
+   confirm the requested state.
+
 3. **Create a target group + add backends** (containers, VMs, or IPs):
 
    ```bash

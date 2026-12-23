@@ -1430,6 +1430,186 @@ def test_listener_get_not_found(runner, mock_api):
     assert "no listener" in result.stdout.lower()
 
 
+def test_listener_cache_historical_null_is_distinct_from_disabled(runner, mock_api, monkeypatch):
+    monkeypatch.setenv("CCP_OUTPUT", "json")
+    mock_api.get(f"/v1/app-gateways/{GW_ID}/listeners").mock(
+        return_value=httpx.Response(200, json=[{
+            "id": LISTENER_ID, "hostname": "api.example.com", "cache_enabled": None,
+        }])
+    )
+    result = runner.invoke(
+        app, ["appgw", "listener", "cache", GW_ID, "--listener-id", LISTENER_ID]
+    )
+    assert result.exit_code == 0, result.stdout
+    payload = json.loads(result.stdout)
+    assert payload["cache_enabled"] is None
+    assert payload["supported"] is True
+    assert payload["configuration"] == "unset"
+
+
+def test_listener_cache_old_api_reports_unavailable(runner, mock_api, monkeypatch):
+    monkeypatch.setenv("CCP_OUTPUT", "json")
+    mock_api.get(f"/v1/app-gateways/{GW_ID}/listeners").mock(
+        return_value=httpx.Response(200, json=[{"id": LISTENER_ID}])
+    )
+    result = runner.invoke(
+        app, ["appgw", "listener", "cache", GW_ID, "--listener-id", LISTENER_ID]
+    )
+    assert result.exit_code == 0, result.stdout
+    payload = json.loads(result.stdout)
+    assert payload["supported"] is False
+    assert payload["cache_enabled"] is None
+    assert payload["configuration"] == "unsupported"
+
+
+def test_listener_cache_disable_uses_exact_id_and_confirms_response(runner, mock_api):
+    captured: dict[str, Any] = {}
+    mock_api.get(f"/v1/app-gateways/{GW_ID}/listeners").mock(
+        return_value=httpx.Response(200, json=[{
+            "id": LISTENER_ID, "hostname": "api.example.com", "cache_enabled": True,
+        }])
+    )
+
+    def _capture(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(200, json={
+            "id": LISTENER_ID, "hostname": "api.example.com", "cache_enabled": False,
+        })
+
+    mock_api.patch(f"/v1/app-gateways/{GW_ID}/listeners/{LISTENER_ID}/cache").mock(
+        side_effect=_capture
+    )
+    result = runner.invoke(
+        app, ["appgw", "listener", "cache", GW_ID,
+              "--listener-id", LISTENER_ID[:8], "--disable"]
+    )
+    assert result.exit_code == 0, result.stdout
+    assert captured["body"] == {"cache_enabled": False}
+    assert "Disabled" in result.stdout
+
+
+def test_listener_cache_rejects_mutation_on_old_api(runner, mock_api):
+    mock_api.get(f"/v1/app-gateways/{GW_ID}/listeners").mock(
+        return_value=httpx.Response(200, json=[{"id": LISTENER_ID}])
+    )
+    result = runner.invoke(
+        app, ["appgw", "listener", "cache", GW_ID,
+              "--listener-id", LISTENER_ID, "--enable"]
+    )
+    assert result.exit_code == 1
+    assert "does not provide the per-domain cache" in result.stdout
+
+
+def test_listener_cache_enable_confirmed(runner, mock_api):
+    mock_api.get(f"/v1/app-gateways/{GW_ID}/listeners").mock(
+        return_value=httpx.Response(200, json=[{
+            "id": LISTENER_ID, "cache_enabled": None,
+        }])
+    )
+    mock_api.patch(f"/v1/app-gateways/{GW_ID}/listeners/{LISTENER_ID}/cache").mock(
+        return_value=httpx.Response(200, json={"id": LISTENER_ID, "cache_enabled": True})
+    )
+    result = runner.invoke(
+        app, ["appgw", "listener", "cache", GW_ID,
+              "--listener-id", LISTENER_ID, "--enable"]
+    )
+    assert result.exit_code == 0, result.stdout
+    assert "Enabled" in result.stdout
+
+
+def test_listener_cache_gateway_off_keeps_domain_unchanged(runner, mock_api):
+    mock_api.get(f"/v1/app-gateways/{GW_ID}/listeners").mock(
+        return_value=httpx.Response(200, json=[{
+            "id": LISTENER_ID, "cache_enabled": False,
+        }])
+    )
+    mock_api.patch(f"/v1/app-gateways/{GW_ID}/listeners/{LISTENER_ID}/cache").mock(
+        return_value=httpx.Response(409, json={"detail": "gateway cache must be enabled"})
+    )
+    result = runner.invoke(
+        app, ["appgw", "listener", "cache", GW_ID,
+              "--listener-id", LISTENER_ID, "--enable"]
+    )
+    assert result.exit_code == 1
+    assert "Conflict" in result.stdout
+
+
+def test_listener_cache_rejects_unconfirmed_response(runner, mock_api):
+    mock_api.get(f"/v1/app-gateways/{GW_ID}/listeners").mock(
+        return_value=httpx.Response(200, json=[{
+            "id": LISTENER_ID, "cache_enabled": False,
+        }])
+    )
+    mock_api.patch(f"/v1/app-gateways/{GW_ID}/listeners/{LISTENER_ID}/cache").mock(
+        return_value=httpx.Response(200, json={"id": LISTENER_ID, "cache_enabled": False})
+    )
+    result = runner.invoke(
+        app, ["appgw", "listener", "cache", GW_ID,
+              "--listener-id", LISTENER_ID, "--enable"]
+    )
+    assert result.exit_code == 1
+    assert "did not confirm" in result.stdout
+
+
+def test_listener_cache_enable_on_mtls_domain_is_stored_with_warning(runner, mock_api):
+    """L'API enregistre le choix sans servir de cache tant que le mTLS est actif (#2481)."""
+    mock_api.get(f"/v1/app-gateways/{GW_ID}/listeners").mock(
+        return_value=httpx.Response(200, json=[{
+            "id": LISTENER_ID, "cache_enabled": False,
+            "mtls": {"mode": "required", "forward_client_cert": False, "ca_fingerprint": "ab"},
+        }])
+    )
+    patch = mock_api.patch(f"/v1/app-gateways/{GW_ID}/listeners/{LISTENER_ID}/cache").mock(
+        return_value=httpx.Response(200, json={
+            "id": LISTENER_ID, "cache_enabled": True,
+            "mtls": {"mode": "required", "forward_client_cert": False, "ca_fingerprint": "ab"},
+        })
+    )
+    result = runner.invoke(
+        app, ["appgw", "listener", "cache", GW_ID,
+              "--listener-id", LISTENER_ID, "--enable"]
+    )
+    assert result.exit_code == 0, result.stdout
+    assert patch.called
+    assert json.loads(patch.calls[0].request.content) == {"cache_enabled": True}
+    assert "no cache is served while mTLS is active" in result.stdout
+    assert "Disabled (mTLS domain)" in result.stdout
+
+
+def test_listener_cache_mtls_domain_reads_disabled(runner, mock_api, monkeypatch):
+    monkeypatch.setenv("CCP_OUTPUT", "json")
+    mock_api.get(f"/v1/app-gateways/{GW_ID}/listeners").mock(
+        return_value=httpx.Response(200, json=[{
+            "id": LISTENER_ID, "cache_enabled": True,
+            "mtls": {"mode": "optional", "forward_client_cert": True, "ca_fingerprint": "ab"},
+        }])
+    )
+    result = runner.invoke(
+        app, ["appgw", "listener", "cache", GW_ID, "--listener-id", LISTENER_ID]
+    )
+    assert result.exit_code == 0, result.stdout
+    assert json.loads(result.stdout)["configuration"] == "disabled_mtls"
+
+
+def test_listener_cache_french_label(runner, mock_api, monkeypatch):
+    from cetic import i18n
+
+    mock_api.get(f"/v1/app-gateways/{GW_ID}/listeners").mock(
+        return_value=httpx.Response(200, json=[{"id": LISTENER_ID, "cache_enabled": None}])
+    )
+    monkeypatch.setenv("CCP_LANG", "fr")
+    i18n.reset()
+    try:
+        result = runner.invoke(
+            app, ["appgw", "listener", "cache", GW_ID, "--listener-id", LISTENER_ID]
+        )
+    finally:
+        monkeypatch.setenv("CCP_LANG", "en")
+        i18n.reset()
+    assert result.exit_code == 0, result.stdout
+    assert "Non défini (domaine historique)" in result.stdout
+
+
 # ---------------------------------------------------------------------------
 # Sub-app : route create avec basic auth (v0.12.0)
 # ---------------------------------------------------------------------------
@@ -1859,15 +2039,9 @@ def test_no_legacy_brand_terminology():
 
 
 def test_appgw_app_command_count():
-    """v0.12.0 : 8 top-level + 5 listener + 4 tg + 2 tg member + 5 route = 24 commandes.
+    """L'inventaire CLI inclut la commande de cache domaine.
 
-    v0.11.0 → v0.12.0 ajoute :
-    - top-level : `acme-providers`
-    - listener  : `get`
-    - tg        : `update`
-    - route     : `get`, `update`
-
-    Note : Typer stocke `c.name=None` quand `@app.command()` est utilisé sans
+    Typer stocke `c.name=None` quand `@app.command()` est utilisé sans
     paramètre `name=...`. Dans ce cas le nom CLI dérive de la fonction.
     """
     from cetic.commands import appgw
@@ -1886,9 +2060,9 @@ def test_appgw_app_command_count():
         assert expected in top_level, f"{expected} manquant dans {top_level}"
 
     listener_cmds = _names(appgw.listener_app.registered_commands)
-    # add, get, list, delete, renew-cert, rotate-cert (#53 : certificat client)
-    assert len(listener_cmds) == 7, listener_cmds
-    for expected in ("add", "get", "list", "delete", "renew-cert", "rotate-cert", "update"):
+    # add, get, list, cache, delete, renew-cert, rotate-cert (#53 : certificat client), update
+    assert len(listener_cmds) == 8, listener_cmds
+    for expected in ("add", "get", "list", "cache", "delete", "renew-cert", "rotate-cert", "update"):
         assert expected in listener_cmds, f"listener {expected} manquant"
 
     tg_cmds = _names(appgw.tg_app.registered_commands)
@@ -1914,7 +2088,7 @@ def test_appgw_app_command_count():
         + len(route_cmds)
         + len(cache_cmds)
     )
-    assert total == 31  # #1828 : listener update, politiques d’accès
+    assert total == 32  # #1828 : listener update, politiques d’accès ; cache par domaine
 
 
 def test_format_api_error_messages():

@@ -699,6 +699,15 @@ def listener_get(
     listener_id: str = typer.Option(..., "--listener-id", help=tr("UUID of the listener")),
 ) -> None:
     gid = _resolve_appgw(id_or_name)
+    listener = _find_listener(gid, listener_id)
+    render_one(
+        listener,
+        title=f"Listener {listener.get('hostname', listener['id'])}",
+    )
+
+
+def _find_listener(gid: str, listener_id: str) -> dict[str, Any]:
+    """Trouve un listener par UUID ou préfixe unique dans la liste API."""
     try:
         items = client.get(f"{APPGW_PATH}/{gid}/listeners")
     except client.APIError as e:
@@ -716,10 +725,86 @@ def listener_get(
         rprint("[red]" + tr("Error: ambiguous prefix {id} ({count} listeners match).").format(
             id=listener_id, count=len(matches)) + "[/red]")
         raise typer.Exit(1)
-    listener = matches[0]
+    return matches[0]
+
+
+# Valeurs json/yaml de `configuration`, indépendantes de la langue.
+_DOMAIN_CACHE_STATES = {
+    "unsupported": "unsupported",
+    "unset": "unset",
+    "mtls": "disabled_mtls",
+    True: "enabled",
+    False: "disabled",
+}
+
+
+@listener_app.command(name="cache", help=tr(
+        "Read or change the HTTP cache of a domain.\n"
+        "\n"
+        "The cache must first be enabled on the gateway. A historical domain\n"
+        "without a choice keeps an unset state, distinct from disabled. On a mTLS\n"
+        "domain, --enable is stored but no cache is served while mTLS is active.\n"
+        "\n"
+        "Examples:\n"
+        "  cetic appgw listener cache web-edge --listener-id <listener-uuid>\n"
+        "  cetic appgw listener cache web-edge --listener-id <listener-uuid> --enable"
+    ))
+def listener_cache(
+    id_or_name: str = typer.Argument(..., metavar="GW_ID|GW_NAME"),
+    listener_id: str = typer.Option(..., "--listener-id", help=tr("UUID of the listener")),
+    enabled: bool | None = typer.Option(
+        None, "--enable/--disable",
+        help=tr("Enable or disable the cache for this domain; without an option, read the state"),
+    ),
+) -> None:
+    gid = _resolve_appgw(id_or_name)
+    listener = _find_listener(gid, listener_id)
+    if "cache_enabled" not in listener and enabled is not None:
+        rprint("[red]" + tr(
+            "Error: this API does not provide the per-domain cache yet. "
+            "Deploy the compatible version before changing it."
+        ) + "[/red]")
+        raise typer.Exit(1)
+    if enabled is not None:
+        try:
+            listener = client.patch(
+                f"{APPGW_PATH}/{gid}/listeners/{listener['id']}/cache",
+                json={"cache_enabled": enabled},
+            )
+        except client.APIError as e:
+            raise _bail(e) from e
+        if listener.get("cache_enabled") is not enabled:
+            rprint("[red]" + tr(
+                "Error: the API did not confirm the requested cache state. "
+                "Read the domain again before going on."
+            ) + "[/red]")
+            raise typer.Exit(1)
+        # L'API enregistre le choix mais ne sert jamais de cache sur un domaine
+        # mTLS (#2481). Préparer le cache avant de retirer le mTLS reste légitime.
+        if enabled is True and listener.get("mtls"):
+            rprint("[yellow]" + tr(
+                "Stored, but no cache is served while mTLS is active on this domain."
+            ) + "[/yellow]")
+
+    supported = "cache_enabled" in listener
+    state = listener.get("cache_enabled")
+    if not supported:
+        key, label = "unsupported", tr("Unavailable (old API)")
+    elif listener.get("mtls"):
+        key, label = "mtls", tr("Disabled (mTLS domain)")
+    elif state is None:
+        key, label = "unset", tr("Unset (historical domain)")
+    else:
+        key, label = state, tr("Enabled") if state else tr("Disabled")
     render_one(
-        listener,
-        title=f"Listener {listener.get('hostname', listener['id'])}",
+        {
+            "listener_id": listener["id"],
+            "hostname": listener.get("hostname"),
+            "cache_enabled": state,
+            "supported": supported,
+            "configuration": shown(label, _DOMAIN_CACHE_STATES[key]),
+        },
+        title=tr("HTTP cache of the domain"),
     )
 
 

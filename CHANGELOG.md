@@ -24,6 +24,12 @@
   does not confirm the requested state. `--hc-enabled` is refused on a bucket
   target group, which never has a health check. `tg list` adds a
   `Health check` column (`health_check`: `true`, `false` or `null` in json/yaml).
+- `cetic appgw listener cache` reads the HTTP cache of a domain and changes it
+  with `--enable` or `--disable` (`PATCH /listeners/{id}/cache`). On a mTLS
+  domain, `--enable` is stored with a warning: no cache is served while mTLS is
+  active. In json/yaml, `configuration`
+  is `enabled`, `disabled`, `disabled_mtls`, `unset` or `unsupported`, in
+  every language.
 
 ### Fixed
 
