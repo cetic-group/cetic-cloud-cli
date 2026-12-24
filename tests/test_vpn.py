@@ -1084,9 +1084,6 @@ def test_secret_not_printable_without_console(monkeypatch):
 
 
 def test_gateway_create_escapes_markup(runner, mock_api):
-    mock_api.post("/v1/vpn/gateways").mock(
-        return_value=httpx.Response(201, json={"id": GW_ID, "name": "gw[red]", "status": "creating"})
-    )
     for nom in ("gw[red]", "gw[/red]"):
         mock_api.post("/v1/vpn/gateways").mock(
             return_value=httpx.Response(201, json={"id": GW_ID, "name": nom, "status": "creating",
@@ -1345,8 +1342,9 @@ def test_list_cell_with_markup_does_not_crash(runner, mock_api):
     mock_api.get("/v1/vpn/gateways").mock(return_value=httpx.Response(
         200, json=[{"id": GW_ID, "name": "gw", "status": "active", "region": "RNN",
                     "endpoint_host": ["a[/red]"]}]))
-    result = runner.invoke(app, ["vpn", "gateway", "list"])
+    result = runner.invoke(app, ["vpn", "gateway", "list"], terminal_width=250)
     assert result.exit_code == 0, result.output
+    assert "a[/red]" in result.stdout
 
 
 
@@ -1448,6 +1446,114 @@ def test_5xx_on_peer_add_does_not_say_retry(runner, mock_api):
     result = runner.invoke(app, ["vpn", "peer", "add", GW_ID, "bob", "--managed"])
     assert result.exit_code == 1
     assert "Retry later" not in result.stdout
+    assert "upstream" in result.stdout  # détail du serveur gardé
+
+
+def test_peer_add_managed_no_store_lost_response_says_to_rotate(runner, mock_api):
+    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers").mock(side_effect=httpx.ReadTimeout("t"))
+    result = runner.invoke(app, ["vpn", "peer", "add", GW_ID, "bob", "--managed", "--no-store"])
+    assert result.exit_code == 1
+    texte = " ".join(result.stdout.split())
+    assert "cetic vpn peer list" in texte
+    assert f"cetic vpn rotate {GW_ID} PEER_ID --managed" in texte
+
+
+def test_peer_add_unusable_without_config_has_no_green_check(runner, mock_api):
+    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers").mock(
+        return_value=httpx.Response(201, json={"id": PEER_ID, "name": "bob", "config": ""})
+    )
+    result = runner.invoke(app, ["vpn", "peer", "add", GW_ID, "bob"])
+    assert result.exit_code == 1
+    assert "✓" not in result.stdout
+
+
+def test_write_conf_root_accepts_a_file_of_another_user(tmp_path, monkeypatch):
+    """root (sudo, conteneur) : fichier d'un autre propriétaire accepté en 0600."""
+    import os as _os
+
+    from cetic.commands import vpn as vpn_cmd
+
+    if _os.name == "nt":
+        pytest.skip("droits POSIX")
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "wg0.conf").write_text("ANCIENNE", encoding="utf-8")
+    monkeypatch.setattr(vpn_cmd.os, "geteuid", lambda: 0)
+    vpn_cmd._write_conf("wg0", "NOUVELLE")
+    assert (tmp_path / "wg0.conf").read_text(encoding="utf-8") == "NOUVELLE"
+
+
+def test_write_conf_other_owner_refused_before_chmod(tmp_path, monkeypatch):
+    """Fichier d'un autre (non root) : refusé AVANT tout changement de droits."""
+    import os as _os
+
+    from cetic.commands import vpn as vpn_cmd
+
+    if _os.name == "nt":
+        pytest.skip("droits POSIX")
+    monkeypatch.chdir(tmp_path)
+    conf = tmp_path / "wg0.conf"
+    conf.write_text("ANCIENNE", encoding="utf-8")
+    conf.chmod(0o644)
+    vrai = _os.geteuid()
+    monkeypatch.setattr(vpn_cmd.os, "geteuid", lambda: vrai + 4242)
+    with pytest.raises(PermissionError):
+        vpn_cmd._write_conf("wg0", "NOUVELLE")
+    assert conf.stat().st_mode & 0o777 == 0o644
+    assert conf.read_text(encoding="utf-8") == "ANCIENNE"
+
+
+def test_write_conf_refuses_a_symlink_of_another_user(tmp_path, monkeypatch):
+    import os as _os
+
+    from cetic.commands import vpn as vpn_cmd
+
+    if _os.name == "nt":
+        pytest.skip("droits POSIX")
+    monkeypatch.chdir(tmp_path)
+    cible = tmp_path / "zshrc"
+    cible.write_text("RC", encoding="utf-8")
+    (tmp_path / "wg0.conf").symlink_to(cible)
+    vrai = _os.geteuid()
+    monkeypatch.setattr(vpn_cmd.os, "geteuid", lambda: vrai + 4242)
+    with pytest.raises(PermissionError):
+        vpn_cmd._write_conf("wg0", "NOUVELLE")
+    assert cible.read_text(encoding="utf-8") == "RC"
+
+
+def test_save_conf_ctrl_c_gives_the_advice_and_exits_130(tmp_path, monkeypatch, capsys):
+    import typer as _typer
+
+    from cetic.commands import vpn as vpn_cmd
+
+    monkeypatch.chdir(tmp_path)
+
+    def interrompu(*_a, **_k):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(vpn_cmd, "_write_conf", interrompu)
+    with pytest.raises(_typer.Exit) as exc:
+        vpn_cmd._save_conf("wg0", "CONF", "CONSIGNE-ROTATE")
+    assert exc.value.exit_code == 130
+    assert "CONSIGNE-ROTATE" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("donnees", "attendu"), [
+    ("{\"g\": \"équipe\"}".encode("utf-16"), "{\"g\": \"équipe\"}"),
+    ("{\"g\": \"équipe\"}".encode("utf-8-sig"), "{\"g\": \"équipe\"}"),
+    ("{\"g\": \"équipe\"}".encode("cp1252"), "{\"g\": \"équipe\"}"),
+])
+def test_decoder_bom_utf8_and_local(donnees, attendu):
+    from cetic.commands import vpn as vpn_cmd
+
+    assert vpn_cmd._decoder(donnees, "cp1252") == attendu
+
+
+def test_decoder_damaged_utf8_is_never_read_as_cp1252():
+    from cetic.commands import vpn as vpn_cmd
+
+    abime = "{\"g\": \"équipe\"}".encode() + b"\xff"
+    with pytest.raises(UnicodeDecodeError):
+        vpn_cmd._decoder(abime, "cp1252")
 
 
 def test_gateway_get_escapes_keys(runner, mock_api):

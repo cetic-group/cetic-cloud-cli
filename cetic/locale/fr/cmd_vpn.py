@@ -127,7 +127,8 @@ MESSAGES: dict[str, str] = {
     "Configuration written: [cyan]{path}[/cyan] ({rights})":
         "Configuration écrite : [cyan]{path}[/cyan] ({rights})",
     "mode 0600": "mode 0600",
-            "One-time download: keep this file, it cannot be downloaded again.":
+    "permissions inherited from the folder": "droits hérités du dossier",
+    "One-time download: keep this file, it cannot be downloaded again.":
         "Téléchargement unique : conservez ce fichier, il ne pourra plus être re-téléchargé.",
     "List the peers of a VPN gateway.": "Liste les peers d'une passerelle VPN.",
     "VPN peers ({count})": "Peers VPN ({count})",
@@ -173,10 +174,20 @@ MESSAGES: dict[str, str] = {
     "interrupted: the request may have reached the platform.":
         "interrompu : la requête a peut-être atteint la plateforme.",
     "server error ({status}).": "erreur du serveur ({status}).",
-    "the file is not private (mode 0600, owned by you) and its permissions "
-    "could not be restricted":
+    "the file is not private (mode 0600, owned by you) and its permissions could "
+    "not be restricted; on a file system without POSIX permissions (WSL /mnt/c, "
+    "SMB share, USB drive), use a path in your home directory":
         "le fichier n'est pas privé (mode 0600, à vous) et ses droits n'ont pas pu "
-        "être restreints",
+        "être restreints ; sur un système de fichiers sans droits POSIX (WSL /mnt/c, "
+        "partage SMB, clé USB), utilisez un chemin de votre dossier personnel",
+    "the file is a symbolic link owned by another user":
+        "le fichier est un lien symbolique d'un autre utilisateur",
+    "interrupted while saving the configuration.":
+        "interrompu pendant la sauvegarde de la configuration.",
+    "If it is listed, its configuration is lost: run "
+    "`cetic vpn rotate {gateway} PEER_ID --managed` to use it.":
+        "S'il est listé, sa configuration est perdue : lancez "
+        "`cetic vpn rotate {gateway} PEER_ID --managed` pour l'utiliser.",
     "The configuration could not be saved.": "La configuration n'a pas pu être sauvegardée.",
     "The peer may already be created: check with `cetic vpn peer list {gateway}` "
     "before trying again.":

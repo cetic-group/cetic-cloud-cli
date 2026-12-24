@@ -134,7 +134,8 @@ def _format_api_error(e: client.APIError) -> str:
 def _erreur_serveur(e: client.APIError) -> str:
     """5xx dont la plateforme a pu agir : sans « réessayez » (un nouvel essai
     créerait un doublon), la consigne qui suit dit quoi vérifier."""
-    return tr("server error ({status}).").format(status=e.status_code)
+    message = tr("server error ({status}).").format(status=e.status_code)
+    return f"{message} {escape(e.detail)}" if e.detail else message
 
 
 def _bail(e: client.APIError) -> typer.Exit:
@@ -168,10 +169,8 @@ def _restreindre(fd: int, path: Path) -> None:
     """Droits 0600 sur le fichier ouvert, avant toute écriture.
 
     `os.fchmod` manque sous Windows en Python 3.12 : `os.chmod` du chemin.
-    Un refus (fichier d'un autre propriétaire ouvert par le groupe, système
-    de fichiers sans droits POSIX comme vfat ou certains CIFS) n'empêche pas
-    l'écriture par lui-même : `_write_conf` refuse ensuite un fichier resté
-    lisible par TOUS, et `_droits` signale un fichier lisible par le groupe."""
+    Une erreur est ignorée ici : `_write_conf` contrôle ensuite le résultat
+    (`_fichier_sur`) et refuse tout fichier qui n'est pas exactement 0600."""
     try:
         if hasattr(os, "fchmod"):
             os.fchmod(fd, 0o600)
@@ -181,20 +180,35 @@ def _restreindre(fd: int, path: Path) -> None:
         pass
 
 
-def _droits(path: Path) -> str:  # noqa: ARG001 (garanti par `_write_conf`)
-    """Mention des droits du message de succès. `_write_conf` n'écrit la clé
-    que dans un fichier 0600 de l'utilisateur (POSIX) : la mention est donc
-    toujours exacte."""
+def _droits() -> str:
+    """Mention des droits du message de succès. POSIX : `_write_conf` n'écrit
+    la clé que dans un fichier 0600 de l'utilisateur, la mention est exacte.
+    Windows : aucun droit POSIX, les ACL héritées du dossier s'appliquent."""
+    if os.name == "nt":
+        return tr("permissions inherited from the folder")
     return tr("mode 0600")
 
 
 def _fichier_sur(fd: int) -> bool:
     """Le fichier ouvert est en 0600 exactement et appartient à l'utilisateur
-    (POSIX). Sous Windows, pas de droits POSIX : vrai."""
+    (POSIX ; root : tout propriétaire, cas d'un fichier monté dans un
+    conteneur ou d'un `sudo`). Sous Windows, pas de droits POSIX : vrai."""
     if os.name == "nt":
         return True
     st = os.fstat(fd)
-    return (st.st_mode & 0o777) == 0o600 and st.st_uid == os.geteuid()
+    return (st.st_mode & 0o777) == 0o600 and _a_moi(st.st_uid)
+
+
+def _a_moi(uid: int) -> bool:
+    """POSIX : propriétaire = l'utilisateur effectif, ou l'utilisateur est root."""
+    return os.geteuid() in (0, uid)
+
+
+def _refus_non_prive() -> PermissionError:
+    return PermissionError(errno.EACCES, tr(
+        "the file is not private (mode 0600, owned by you) and its permissions could "
+        "not be restricted; on a file system without POSIX permissions (WSL /mnt/c, "
+        "SMB share, USB drive), use a path in your home directory"))
 
 
 def _write_conf(name: str, config: str) -> Path:
@@ -215,15 +229,21 @@ def _write_conf(name: str, config: str) -> Path:
     retiré (la cible d'un lien symbolique, jamais le lien)."""
     path = Path(f"{name}.conf")
     donnees = config.encode("utf-8")  # avant toute ouverture (texte validé en amont)
+    if os.name != "nt" and path.is_symlink() and path.lstat().st_uid != os.geteuid():
+        # Lien posé par un autre utilisateur (dossier partagé, /tmp) : le
+        # suivre écraserait un fichier choisi par lui. Refusé, rien touché.
+        raise PermissionError(errno.EACCES, tr(
+            "the file is a symbolic link owned by another user"))
     existait = os.path.exists(path)  # suit les liens : un lien pendant = cible à créer
     fd = os.open(str(path), os.O_WRONLY | os.O_CREAT, 0o600)
     tronque = False
     try:
+        if os.name != "nt" and not _a_moi(os.fstat(fd).st_uid):
+            # Fichier d'un autre : refusé AVANT tout changement de droits.
+            raise _refus_non_prive()
         _restreindre(fd, path)
         if not _fichier_sur(fd):
-            raise PermissionError(errno.EACCES, tr(
-                "the file is not private (mode 0600, owned by you) and its permissions "
-                "could not be restricted"))
+            raise _refus_non_prive()
         os.ftruncate(fd, 0)
         tronque = True
         ecrit = 0
@@ -283,6 +303,11 @@ def _save_conf(name: str, config: str, consigne: str) -> Path:
 
     try:
         return _write_conf(name, config)
+    except KeyboardInterrupt as e:
+        # `_write_conf` a vidé ou retiré le fichier : aucune clé partielle,
+        # mais la configuration est perdue. La consigne dit comment en obtenir une.
+        raise _sortie_reponse_perdue(tr("interrupted while saving the configuration."),
+                                     consigne, code=130) from e
     except OSError as e:
         rprint("[red]" + tr("Error: {message}").format(message=tr(
             "cannot write {file} ({error}).").format(
@@ -373,13 +398,31 @@ def _config_rendue(resp: Any, consigne: str) -> str:
     return config
 
 
+#: Séquences UTF-8 multi-octets valides : leur présence montre un fichier
+#: UTF-8 (abîmé ailleurs), à ne jamais relire dans l'encodage local.
+_MULTIOCTET_UTF8 = re.compile(
+    rb"[\xc2-\xdf][\x80-\xbf]|[\xe0-\xef][\x80-\xbf]{2}|[\xf0-\xf4][\x80-\xbf]{3}")
+
+
 def _decoder(donnees: bytes, secondaire: str | None) -> str:
-    """UTF-8 (BOM toléré), à défaut l'encodage local (cp1252 d'un tube ou
-    d'un fichier sous Windows) ; lève `UnicodeDecodeError` sinon."""
+    """UTF-16/32 si une marque d'ordre l'annonce (redirection `>` de Windows
+    PowerShell 5.1), sinon UTF-8 (BOM toléré), à défaut l'encodage local
+    (cp1252 sous Windows) mais SEULEMENT pour un texte sans aucune séquence
+    UTF-8 : un fichier UTF-8 abîmé n'est jamais relu en cp1252, qui
+    transformerait chaque « é » en « Ã© » sans erreur. Lève
+    `UnicodeDecodeError` sinon."""
+    import codecs
+
+    for bom, codec in ((codecs.BOM_UTF32_LE, "utf-32"), (codecs.BOM_UTF32_BE, "utf-32"),
+                       (codecs.BOM_UTF16_LE, "utf-16"), (codecs.BOM_UTF16_BE, "utf-16")):
+        if donnees.startswith(bom):
+            return donnees.decode(codec)
     try:
         return donnees.decode("utf-8-sig")
     except UnicodeDecodeError:
         if not secondaire or secondaire.lower().replace("-", "") in ("utf8", "utf8sig"):
+            raise
+        if _MULTIOCTET_UTF8.search(donnees):
             raise
         return donnees.decode(secondaire)
 
@@ -702,6 +745,13 @@ def peer_add(
         consigne_creation += " " + tr(
             "If it is listed, its private key was generated locally and is lost: run "
             "`cetic vpn rotate {gateway} PEER_ID` to use it.").format(gateway=_echapper(gateway_id))
+    elif no_store or one_time:
+        # Clé non conservée ou téléchargement unique : la config est perdue
+        # avec la réponse, seule une rotation rend le peer utilisable.
+        consigne_creation += " " + tr(
+            "If it is listed, its configuration is lost: run "
+            "`cetic vpn rotate {gateway} PEER_ID --managed` to use it.").format(
+                gateway=_echapper(gateway_id))
     try:
         peer = client.post(f"{VPN_PATH}/{gateway_id}/peers", json=body)
     except client.APIError as e:
@@ -729,10 +779,11 @@ def peer_add(
     if config is not None and (not isinstance(config, str) or not _encodable(config)):
         raise _sortie_reponse_perdue(tr("unexpected response from the platform."), consigne_cree)
     if not config or not config.strip():
-        rprint("[green]✓[/green] " + tr(
+        inutilisable = local_private_key is not None or (managed and (no_store or one_time))
+        rprint(("[yellow]![/yellow] " if inutilisable else "[green]✓[/green] ") + tr(
             "Peer created: [bold]{name}[/bold] ([dim]{id}[/dim]); no configuration returned."
         ).format(name=escape(str(peer.get("name", "?"))), id=escape(str(peer.get("id", "?")))))
-        if local_private_key is not None or (managed and (no_store or one_time)):
+        if inutilisable:
             # Souverain (clé locale sans destination), clé non stockée ou
             # téléchargement unique : la config ne pourra plus être obtenue.
             rprint(consigne_cree)
@@ -749,7 +800,7 @@ def peer_add(
              ip=_echapper(str(peer.get("ip", "?")))))
     path = _save_conf(name, config, consigne_cree)
     rprint("  " + tr("Configuration written: [cyan]{path}[/cyan] ({rights})").format(
-        path=escape(str(path)), rights=_droits(path)))
+        path=escape(str(path)), rights=_droits()))
     if managed and one_time:
         rprint("  [yellow]" + tr(
             "One-time download: keep this file, it cannot be downloaded again."
@@ -872,7 +923,7 @@ def config_download(
         "Run `cetic vpn rotate {gateway} {peer} --managed` to get a new "
         "configuration.").format(gateway=_echapper(gateway_id), peer=_echapper(peer_id)))
     rprint("[green]✓[/green] " + tr("Configuration written: [cyan]{path}[/cyan] ({rights})").format(
-        path=escape(str(path)), rights=_droits(path)))
+        path=escape(str(path)), rights=_droits()))
     _print_usage_hint(path, resp.get("peer_type") or "client")
 
 
@@ -932,7 +983,7 @@ def rotate(
     path = _save_conf(out_name, config, consigne_rotation)
     rprint("[green]✓[/green] " + tr(
         "Key renewed. Configuration written: [cyan]{path}[/cyan] ({rights})"
-    ).format(path=escape(str(path)), rights=_droits(path)))
+    ).format(path=escape(str(path)), rights=_droits()))
     _print_usage_hint(path, resp.get("peer_type") or "client")
 
 

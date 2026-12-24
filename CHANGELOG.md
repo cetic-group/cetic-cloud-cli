@@ -25,29 +25,39 @@
   add` shows the peer ID before writing the file.
 - `cetic vpn peer add` in sovereign mode, answered without a configuration,
   now exits in error and says to run `cetic vpn rotate` (the local private key
-  is lost). `cetic vpn policy set` reads a file or stdin with a UTF-8 BOM or in the local encoding (cp1252 on Windows), and reports an unreadable one without a traceback.
+  is lost).
+- `cetic vpn policy set` reads a file or stdin in UTF-8 (BOM allowed), in
+  UTF-16/32 with a byte order mark (`>` redirection of Windows PowerShell 5.1),
+  or in the local encoding (cp1252 on Windows) only when it holds no UTF-8
+  sequence: a damaged UTF-8 file is reported as unreadable, never sent with
+  garbled characters. An unreadable file is reported without a traceback.
 - `cetic vpn rotate` and `cetic vpn peer add`: a lost, unexpected or empty
   response no longer ends in a traceback; the CLI says the key may already be
   renewed, or the peer already created (and, in sovereign mode, that its local
   private key is lost and `cetic vpn rotate` makes it usable).
 - `cetic vpn config` answered `410` (configuration already retrieved) now says
-  to run `cetic vpn rotate GATEWAY PEER_ID`.
+  to run `cetic vpn rotate GATEWAY PEER_ID --managed`.
 - The private key is written only into a `.conf` file that is mode `0600` and
   owned by the user: an existing file is switched to `0600` before anything is
   written (it was restricted only afterwards). A file whose mode cannot be
   changed (owned by another user, or a filesystem without POSIX permissions
-  such as vfat) is left untouched and the configuration goes to the `0600`
-  fallback file (exit 1). An interruption or a failure while writing leaves an
+  such as vfat, WSL `/mnt/c` or an SMB share) is left untouched and the
+  configuration goes to the `0600` fallback file (exit 1); the message says to
+  use a path in the home directory. Run as root (`sudo`, a container), a file
+  owned by another user is accepted once in `0600`. A symbolic link owned by
+  another user is refused (a link planted in a shared folder would overwrite a
+  file chosen by them). An interruption or a failure while writing leaves an
   empty file, never part of a key, and a file created by the command is
   removed (the target of a symbolic link, never the link). The file is still
   written in place, so its owner, ACLs, links and a bind mount keep working.
-  Works on Windows (Python 3.12).
+  On Windows (Python 3.12) there are no POSIX permissions: the file keeps the
+  ACLs of its folder, and the message says so instead of « mode 0600 ».
 - `cetic vpn config`, `rotate` and `peer add`: an unreachable platform now
   shows the cause (unknown host, connection refused, proxy), not only the error
   class.
-- `cetic vpn config`, `rotate` and `peer add`: any `5xx` (without « retry
-  later », a retry could create a duplicate) and a Ctrl+C while the request runs
-  (exit code `130`) give the same advice as a lost response, since the platform
+- `cetic vpn config`, `rotate` and `peer add`: any `5xx` (with the server
+  detail, without « retry later », a retry could create a duplicate) and a Ctrl+C while the request runs
+  (exit code `130`, also while saving the file) give the same advice as a lost response, since the platform
   may have acted. The advice gives the full `cetic vpn rotate GATEWAY PEER_ID`
   command (with `--managed` for a managed or one-time peer). `peer add` exits
   in error when a managed peer with `--no-store` or `--one-time` comes back
