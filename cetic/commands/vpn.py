@@ -29,8 +29,10 @@ Sous-commandes :
 """
 from __future__ import annotations
 
+import errno
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -69,16 +71,26 @@ app.add_typer(policy_app, name="policy")
 
 
 
+_BALISE = re.compile(r"(\\*)(\[[a-z#/@][^[]*?])")
+
+
+def _echapper(texte: str) -> str:
+    """`rich.markup.escape` SANS sa règle de fin : elle double une barre
+    oblique finale pour protéger une balise qui suivrait, or rien ne suit une
+    cellule ni un titre (`gw\\` s'affichait `gw\\\\`)."""
+    return _BALISE.sub(lambda m: f"{m.group(1)}{m.group(1)}\\{m.group(2)}", texte)
+
+
 def _texte_sans_balisage(valeur: Any) -> Any:
     """Une valeur de cellule : chaîne échappée, conteneur rendu en texte PUIS
     échappé (échapper les feuilles puis appeler `str()` doublerait les
     barres obliques, et Rich relirait la balise)."""
     if isinstance(valeur, str):
-        return escape(valeur)
+        return _echapper(valeur)
     if isinstance(valeur, list) and all(isinstance(x, str | int | float) for x in valeur):
-        return [escape(x) if isinstance(x, str) else x for x in valeur]
+        return [_echapper(x) if isinstance(x, str) else x for x in valeur]
     if isinstance(valeur, list | dict):
-        return escape(str(valeur))
+        return _echapper(str(valeur))
     return valeur
 
 
@@ -148,7 +160,8 @@ def _restreindre(fd: int, path: Path) -> None:
     `os.fchmod` manque sous Windows en Python 3.12 : `os.chmod` du chemin.
     Un refus (fichier d'un autre propriétaire ouvert par le groupe, système
     de fichiers sans droits POSIX comme vfat ou certains CIFS) n'empêche pas
-    l'écriture, comme avant : `_droits` le signale ensuite à l'utilisateur."""
+    l'écriture par lui-même : `_write_conf` refuse ensuite un fichier resté
+    lisible par TOUS, et `_droits` signale un fichier lisible par le groupe."""
     try:
         if hasattr(os, "fchmod"):
             os.fchmod(fd, 0o600)
@@ -168,7 +181,7 @@ def _droits(path: Path) -> str:
             mode = 0o600
         if mode & 0o077:
             return tr(
-                "mode {mode}: readable by other users, the permissions could not be "
+                "mode {mode}: readable by its group, the permissions could not be "
                 "restricted").format(mode=f"{mode:04o}")
     return tr("mode 0600")
 
@@ -188,6 +201,13 @@ def _write_conf(name: str, config: str) -> Path:
     fd = os.open(str(path), os.O_WRONLY | os.O_CREAT, 0o600)
     try:
         _restreindre(fd, path)
+        if os.name != "nt" and os.fstat(fd).st_mode & 0o007:
+            # Lisible par tous (vfat, fichier 0644 d'un autre propriétaire) :
+            # rien n'est écrit, le fichier reste intact, `_save_conf` passe
+            # au fichier de secours 0600. Lisible par le groupe seul (choix de
+            # son propriétaire, `root:wg` 0660) : écrit, mode réel affiché.
+            raise PermissionError(errno.EACCES, tr(
+                "file readable by all users, its permissions could not be restricted"))
         os.ftruncate(fd, 0)
         ecrit = 0
         try:
@@ -445,7 +465,7 @@ def gateway_get(
         gw = client.get(f"{VPN_PATH}/{gateway_id}")
     except client.APIError as e:
         raise _bail(e) from e
-    render_one(_sans_balisage(gw), title=tr("VPN gateway {name}").format(name=escape(str(gw.get("name", gateway_id)))))
+    render_one(_sans_balisage(gw), title=tr("VPN gateway {name}").format(name=_echapper(str(gw.get("name", gateway_id)))))
 
 
 @gateway_app.command(name="delete", help=tr("Delete a VPN gateway (irreversible)."))
@@ -646,10 +666,17 @@ def peer_add(
     config = peer.get("config")
     if config is not None and (not isinstance(config, str) or not _encodable(config)):
         raise _sortie_reponse_perdue(tr("unexpected response from the platform."), consigne_creation)
-    if not config:
+    if not config or not config.strip():
         rprint("[green]✓[/green] " + tr(
             "Peer created: [bold]{name}[/bold] ([dim]{id}[/dim]); no configuration returned."
         ).format(name=escape(str(peer.get("name", "?"))), id=escape(str(peer.get("id", "?")))))
+        if local_private_key is not None:
+            # Souverain : la clé privée locale n'a nulle part où aller.
+            rprint(tr(
+                "Its private key was generated locally and is lost: run "
+                "`cetic vpn rotate {gateway} {peer}` to use it.").format(
+                    gateway=escape(gateway_id), peer=escape(str(peer.get("id", "PEER_ID")))))
+            raise typer.Exit(1)
         return
 
     if local_private_key is not None:
@@ -872,7 +899,8 @@ def policy_set(
             raise typer.Exit(1)
         try:
             raw = path.read_text(encoding="utf-8")
-        except OSError as e:
+        except (OSError, UnicodeDecodeError) as e:
+            # Fichier non UTF-8 (Latin-1…) : message, pas de trace.
             rprint("[red]" + tr("Cannot read {file}: {error}").format(
                 file=escape(file), error=escape(str(e))) + "[/red]")
             raise typer.Exit(1) from e

@@ -21,8 +21,11 @@
 - `cetic vpn config`, `cetic vpn rotate` and `cetic vpn peer add` no longer
   lose a configuration the platform already returned when the `.conf` file
   cannot be written: it is saved in a `0600` file of the temporary directory,
-  or printed only to an interactive terminal outside CI (`CI` unset, or `false`/`0`). `peer
+  or printed only to an interactive terminal outside CI (`CI` unset or empty, or `0`, `false`, `no`, `off`). `peer
   add` shows the peer ID before writing the file.
+- `cetic vpn peer add` in sovereign mode, answered without a configuration,
+  now exits in error and says to run `cetic vpn rotate` (the local private key
+  is lost). `cetic vpn policy set` reads a non UTF-8 file without a traceback.
 - `cetic vpn rotate` and `cetic vpn peer add`: a lost, unexpected or empty
   response no longer ends in a traceback; the CLI says the key may already be
   renewed, or the peer already created (and, in sovereign mode, that its local
@@ -31,13 +34,16 @@
   to run `cetic vpn rotate GATEWAY PEER_ID`.
 - An existing `.conf` file is switched to mode `0600` before the private key is
   written to it (it was restricted only afterwards), and is emptied only after
-  that: a file whose mode cannot be changed (owned by another user, or on a
-  filesystem without POSIX permissions such as vfat) is written as before, and
-  the success message shows its real mode instead of announcing `0600`. A write
+  that. If its mode cannot be changed (owned by another user, or a filesystem
+  without POSIX permissions such as vfat): a file readable by all users is left
+  untouched and the configuration goes to the `0600` fallback file (exit 1); a
+  file readable by its group only (`root:wg` `0660`) is written and the success
+  message shows its real mode instead of announcing `0600`. A write
   failure leaves an empty file, never part of a key. The file is still written in place, so its owner, ACLs,
   links and a bind mount keep working. Works on Windows (Python 3.12).
-- `cetic vpn`: an unreachable platform now shows the cause (unknown host,
-  connection refused, proxy), not only the error class.
+- `cetic vpn config`, `rotate` and `peer add`: an unreachable platform now
+  shows the cause (unknown host, connection refused, proxy), not only the error
+  class.
 - `cetic vpn config`, `rotate` and `peer add`: a `502`, `503` or `504` (proxy
   in front of the platform) gives the same advice as a lost response, since the
   platform may have acted.

@@ -127,9 +127,14 @@ MESSAGES: dict[str, str] = {
     "Configuration written: [cyan]{path}[/cyan] ({rights})":
         "Configuration écrite : [cyan]{path}[/cyan] ({rights})",
     "mode 0600": "mode 0600",
-    "mode {mode}: readable by other users, the permissions could not be restricted":
-        "mode {mode} : lisible par d'autres utilisateurs, les droits n'ont pas pu être "
-        "restreints",
+    "mode {mode}: readable by its group, the permissions could not be restricted":
+        "mode {mode} : lisible par son groupe, les droits n'ont pas pu être restreints",
+    "file readable by all users, its permissions could not be restricted":
+        "fichier lisible par tous les utilisateurs, ses droits n'ont pas pu être restreints",
+    "Its private key was generated locally and is lost: run "
+    "`cetic vpn rotate {gateway} {peer}` to use it.":
+        "Sa clé privée, générée localement, est perdue : lancez "
+        "`cetic vpn rotate {gateway} {peer}` pour l'utiliser.",
     "One-time download: keep this file, it cannot be downloaded again.":
         "Téléchargement unique : conservez ce fichier, il ne pourra plus être re-téléchargé.",
     "List the peers of a VPN gateway.": "Liste les peers d'une passerelle VPN.",

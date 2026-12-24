@@ -1084,9 +1084,16 @@ def test_gateway_create_escapes_markup(runner, mock_api):
     mock_api.post("/v1/vpn/gateways").mock(
         return_value=httpx.Response(201, json={"id": GW_ID, "name": "gw[red]", "status": "creating"})
     )
-    result = runner.invoke(app, ["vpn", "gateway", "create", "--name", "gw[red]", "--vpc", VPC_ID,
-                                 "--region", "RNN"])
-    assert "gw[red]" in result.stdout, result.output
+    for nom in ("gw[red]", "gw[/red]"):
+        mock_api.post("/v1/vpn/gateways").mock(
+            return_value=httpx.Response(201, json={"id": GW_ID, "name": nom, "status": "creating",
+                                                   "endpoint_host": "h[/b]"})
+        )
+        result = runner.invoke(app, ["vpn", "gateway", "create", "--name", nom, "--vpc", VPC_ID,
+                                     "--region", "RNN"])
+        assert result.exit_code == 0, result.output
+        assert nom in result.stdout
+        assert "h[/b]" in result.stdout
 
 
 
@@ -1112,6 +1119,7 @@ def test_write_conf_delegated_file_is_not_emptied(tmp_path, monkeypatch):
 
     monkeypatch.chdir(tmp_path)
     (tmp_path / "wg0.conf").write_text("ANCIENNE", encoding="utf-8")
+    (tmp_path / "wg0.conf").chmod(0o660)  # `root:wg` 0660 : lisible par le groupe seul
 
     def refus(*_a, **_k):
         raise PermissionError(1, "Operation not permitted")
@@ -1121,12 +1129,16 @@ def test_write_conf_delegated_file_is_not_emptied(tmp_path, monkeypatch):
     assert (tmp_path / "wg0.conf").read_text(encoding="utf-8") == "NOUVELLE"
 
 
-def test_write_conf_rights_refused_on_vfat_still_writes_and_warns(tmp_path, monkeypatch, runner, mock_api):
-    """Système de fichiers sans droits POSIX (vfat) : le fichier est écrit et le
-    message dit le mode réel au lieu d'annoncer 0600."""
+def test_write_conf_world_readable_file_goes_to_the_fallback(tmp_path, monkeypatch, runner, mock_api):
+    """Fichier resté lisible par tous (vfat, 0644 d'un autre propriétaire) :
+    rien n'y est écrit, la config part dans le fichier de secours 0600."""
     import os as _os
 
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TMPDIR", str(tmp_path / "tmp"))
+    (tmp_path / "tmp").mkdir()
+    import tempfile
+    monkeypatch.setattr(tempfile, "tempdir", None)
     conf = tmp_path / "bob.conf"
     conf.write_text("ANCIENNE", encoding="utf-8")
     conf.chmod(0o644)
@@ -1139,10 +1151,73 @@ def test_write_conf_rights_refused_on_vfat_still_writes_and_warns(tmp_path, monk
         return_value=httpx.Response(200, json={"config": "PrivateKey = X", "peer_type": "client"})
     )
     result = runner.invoke(app, ["vpn", "config", GW_ID, PEER_ID, "--name", "bob"])
+    assert result.exit_code == 1, result.output
+    assert conf.read_text(encoding="utf-8") == "ANCIENNE"
+    secours = list((tmp_path / "tmp").glob("cetic-vpn-*.conf"))
+    assert len(secours) == 1
+    assert secours[0].read_text(encoding="utf-8") == "PrivateKey = X"
+    assert (secours[0].stat().st_mode & 0o777) == 0o600
+
+
+def test_write_conf_group_readable_file_is_written_with_its_real_mode(tmp_path, monkeypatch, runner, mock_api):
+    """Fichier lisible par son groupe seul (`root:wg` 0660) : écrit, mode réel annoncé."""
+    import os as _os
+
+    monkeypatch.chdir(tmp_path)
+    conf = tmp_path / "bob.conf"
+    conf.write_text("ANCIENNE", encoding="utf-8")
+    conf.chmod(0o660)
+
+    def refus(*_a, **_k):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(_os, "fchmod", refus)
+    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
+        return_value=httpx.Response(200, json={"config": "PrivateKey = X", "peer_type": "client"})
+    )
+    result = runner.invoke(app, ["vpn", "config", GW_ID, PEER_ID, "--name", "bob"])
     assert result.exit_code == 0, result.output
     assert conf.read_text(encoding="utf-8") == "PrivateKey = X"
     sortie = " ".join(result.stdout.split())
-    assert "0644" in sortie and "readable by other users" in sortie
+    assert "0660" in sortie and "readable by its group" in sortie
+
+
+def test_peer_add_sovereign_without_config_says_the_key_is_lost(runner, mock_api):
+    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers").mock(
+        return_value=httpx.Response(201, json={"id": PEER_ID, "name": "bob", "config": "   "})
+    )
+    result = runner.invoke(app, ["vpn", "peer", "add", GW_ID, "bob"])
+    assert result.exit_code == 1
+    assert f"cetic vpn rotate {GW_ID} {PEER_ID}" in " ".join(result.stdout.split())
+
+
+def test_peer_add_managed_blank_config_writes_nothing(runner, mock_api, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers").mock(
+        return_value=httpx.Response(201, json={"id": PEER_ID, "name": "bob", "config": "   "})
+    )
+    result = runner.invoke(app, ["vpn", "peer", "add", GW_ID, "bob", "--managed"])
+    assert result.exit_code == 0, result.output
+    assert "no configuration returned" in " ".join(result.stdout.split())
+    assert not list(tmp_path.glob("*.conf"))
+
+
+def test_policy_set_non_utf8_file_is_a_clean_error(runner, mock_api, tmp_path):
+    f = tmp_path / "policy.json"
+    f.write_bytes('{"groups": {"équipe": []}}'.encode("latin-1"))
+    result = runner.invoke(app, ["vpn", "policy", "set", GW_ID, "--file", str(f)])
+    assert result.exit_code == 1
+    assert "Traceback" not in result.output
+    assert "Cannot read" in result.stdout
+
+
+def test_table_trailing_backslash_is_shown_once(runner, mock_api):
+    gw = {"id": GW_ID, "name": "gw\\", "tags": ["a\\"]}
+    mock_api.get(f"/v1/vpn/gateways/{GW_ID}").mock(return_value=httpx.Response(200, json=gw))
+    result = runner.invoke(app, ["vpn", "gateway", "get", GW_ID])
+    assert result.exit_code == 0, result.output
+    assert "gw\\\\" not in result.stdout
+    assert "gw\\" in result.stdout
 
 
 def test_config_with_lone_surrogate_is_unexpected(runner, mock_api, tmp_path, monkeypatch):
