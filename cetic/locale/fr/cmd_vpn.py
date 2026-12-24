@@ -124,8 +124,12 @@ MESSAGES: dict[str, str] = {
         "Peer créé : [bold]{name}[/bold] ([dim]{id}[/dim]) ; aucune configuration retournée.",
     "Peer created: [bold]{name}[/bold] ([dim]{id}[/dim], IP {ip})":
         "Peer créé : [bold]{name}[/bold] ([dim]{id}[/dim], IP {ip})",
-    "Configuration written: [cyan]{path}[/cyan] (mode 0600)":
-        "Configuration écrite : [cyan]{path}[/cyan] (mode 0600)",
+    "Configuration written: [cyan]{path}[/cyan] ({rights})":
+        "Configuration écrite : [cyan]{path}[/cyan] ({rights})",
+    "mode 0600": "mode 0600",
+    "mode {mode}: readable by other users, the permissions could not be restricted":
+        "mode {mode} : lisible par d'autres utilisateurs, les droits n'ont pas pu être "
+        "restreints",
     "One-time download: keep this file, it cannot be downloaded again.":
         "Téléchargement unique : conservez ce fichier, il ne pourra plus être re-téléchargé.",
     "List the peers of a VPN gateway.": "Liste les peers d'une passerelle VPN.",
@@ -201,8 +205,8 @@ MESSAGES: dict[str, str] = {
     "By default, sovereign rotation (key generated again locally).":
         "Le peer est en mode géré : la plateforme régénère la clé. "
         "Par défaut, rotation souveraine (clé régénérée localement).",
-    "Key renewed. Configuration written: [cyan]{path}[/cyan] (mode 0600)":
-        "Clé renouvelée. Configuration écrite : [cyan]{path}[/cyan] (mode 0600)",
+    "Key renewed. Configuration written: [cyan]{path}[/cyan] ({rights})":
+        "Clé renouvelée. Configuration écrite : [cyan]{path}[/cyan] ({rights})",
     "Show the access policy of a VPN gateway (JSON).":
         "Affiche la politique d'accès d'une passerelle VPN (JSON).",
     "Replace the access policy of a VPN gateway.\n\n"

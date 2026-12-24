@@ -937,7 +937,7 @@ def test_write_conf_keeps_hard_links(tmp_path, monkeypatch):
 
 
 def test_write_conf_accepts_a_long_name(tmp_path, monkeypatch):
-    """Le fichier temporaire a un préfixe court : un nom proche de NAME_MAX passe."""
+    """Un nom proche de NAME_MAX est écrit en place (aucun fichier temporaire allongé)."""
     from cetic.commands import vpn as vpn_cmd
 
     monkeypatch.chdir(tmp_path)
@@ -1117,27 +1117,64 @@ def test_write_conf_delegated_file_is_not_emptied(tmp_path, monkeypatch):
         raise PermissionError(1, "Operation not permitted")
 
     monkeypatch.setattr(_os, "fchmod", refus)
-    monkeypatch.setattr(_os, "geteuid", lambda: -42)
     vpn_cmd._write_conf("wg0", "NOUVELLE")
     assert (tmp_path / "wg0.conf").read_text(encoding="utf-8") == "NOUVELLE"
 
 
-def test_write_conf_own_file_rights_refused_keeps_content(tmp_path, monkeypatch):
-    """Refus des droits sur SON fichier : erreur, contenu d'avant intact."""
+def test_write_conf_rights_refused_on_vfat_still_writes_and_warns(tmp_path, monkeypatch, runner, mock_api):
+    """Système de fichiers sans droits POSIX (vfat) : le fichier est écrit et le
+    message dit le mode réel au lieu d'annoncer 0600."""
     import os as _os
 
-    from cetic.commands import vpn as vpn_cmd
-
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "wg0.conf").write_text("ANCIENNE", encoding="utf-8")
+    conf = tmp_path / "bob.conf"
+    conf.write_text("ANCIENNE", encoding="utf-8")
+    conf.chmod(0o644)
 
     def refus(*_a, **_k):
         raise PermissionError(1, "Operation not permitted")
 
     monkeypatch.setattr(_os, "fchmod", refus)
-    with pytest.raises(PermissionError):
-        vpn_cmd._write_conf("wg0", "NOUVELLE")
-    assert (tmp_path / "wg0.conf").read_text(encoding="utf-8") == "ANCIENNE"
+    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
+        return_value=httpx.Response(200, json={"config": "PrivateKey = X", "peer_type": "client"})
+    )
+    result = runner.invoke(app, ["vpn", "config", GW_ID, PEER_ID, "--name", "bob"])
+    assert result.exit_code == 0, result.output
+    assert conf.read_text(encoding="utf-8") == "PrivateKey = X"
+    sortie = " ".join(result.stdout.split())
+    assert "0644" in sortie and "readable by other users" in sortie
+
+
+def test_config_with_lone_surrogate_is_unexpected(runner, mock_api, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
+        return_value=httpx.Response(200, content=b'{"config": "PrivateKey = \\ud800"}',
+                                    headers={"content-type": "application/json"})
+    )
+    result = runner.invoke(app, ["vpn", "config", GW_ID, PEER_ID])
+    assert result.exit_code == 1
+    assert "unexpected response" in result.stdout
+    assert "Traceback" not in result.output
+    assert not list(tmp_path.glob("*.conf"))
+
+
+@pytest.mark.parametrize("statut", [502, 504])
+def test_gateway_error_gives_the_lost_response_advice(runner, mock_api, statut):
+    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers").mock(
+        return_value=httpx.Response(statut, json={"detail": "upstream"})
+    )
+    result = runner.invoke(app, ["vpn", "peer", "add", GW_ID, "bob", "--managed"])
+    assert result.exit_code == 1
+    assert "cetic vpn peer list" in " ".join(result.stdout.split())
+
+
+def test_gateway_get_nested_markup_does_not_crash(runner, mock_api):
+    gw = {"id": GW_ID, "name": "gw", "vpcs": [{"name": "x[/red]"}], "tags": ["t[red]"]}
+    mock_api.get(f"/v1/vpn/gateways/{GW_ID}").mock(return_value=httpx.Response(200, json=gw))
+    result = runner.invoke(app, ["vpn", "gateway", "get", GW_ID])
+    assert result.exit_code == 0, result.output
+    assert "x[/red]" in result.stdout
+    assert "t[red]" in result.stdout
 
 
 def test_write_conf_failure_leaves_no_partial_key(tmp_path, monkeypatch):

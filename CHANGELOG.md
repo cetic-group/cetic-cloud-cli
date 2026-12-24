@@ -31,12 +31,16 @@
   to run `cetic vpn rotate GATEWAY PEER_ID`.
 - An existing `.conf` file is switched to mode `0600` before the private key is
   written to it (it was restricted only afterwards), and is emptied only after
-  that: a file whose mode cannot be changed (owned by another user, writable by
-  the group) is written as before, and a write failure leaves an empty file,
-  never part of a key. The file is still written in place, so its owner, ACLs,
+  that: a file whose mode cannot be changed (owned by another user, or on a
+  filesystem without POSIX permissions such as vfat) is written as before, and
+  the success message shows its real mode instead of announcing `0600`. A write
+  failure leaves an empty file, never part of a key. The file is still written in place, so its owner, ACLs,
   links and a bind mount keep working. Works on Windows (Python 3.12).
 - `cetic vpn`: an unreachable platform now shows the cause (unknown host,
   connection refused, proxy), not only the error class.
+- `cetic vpn config`, `rotate` and `peer add`: a `502`, `503` or `504` (proxy
+  in front of the platform) gives the same advice as a lost response, since the
+  platform may have acted.
 - `cetic vpn`: a server detail, a file name or a name returned by the platform
   (gateway, VPC, peer), in messages and in `list`/`get` tables, holding
   brackets is no longer read as Rich markup (text dropped, or a crash on a

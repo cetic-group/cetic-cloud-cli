@@ -69,18 +69,30 @@ app.add_typer(policy_app, name="policy")
 
 
 
-def _sans_balisage(valeur: Any) -> Any:
-    """Valeur rendue en tableau Rich : les crochets restent du texte (un nom
-    `gw[/red]` faisait planter le rendu). json/yaml : valeur brute."""
-    if structured():
-        return valeur
-    if isinstance(valeur, dict):
-        return {k: _sans_balisage(v) for k, v in valeur.items()}
-    if isinstance(valeur, list):
-        return [_sans_balisage(v) for v in valeur]
+def _texte_sans_balisage(valeur: Any) -> Any:
+    """Une valeur de cellule : chaîne échappée, conteneur rendu en texte PUIS
+    échappé (échapper les feuilles puis appeler `str()` doublerait les
+    barres obliques, et Rich relirait la balise)."""
     if isinstance(valeur, str):
         return escape(valeur)
+    if isinstance(valeur, list) and all(isinstance(x, str | int | float) for x in valeur):
+        return [escape(x) if isinstance(x, str) else x for x in valeur]
+    if isinstance(valeur, list | dict):
+        return escape(str(valeur))
     return valeur
+
+
+def _sans_balisage(valeur: Any) -> Any:
+    """Ligne (dict) ou liste de lignes rendue en tableau Rich : les crochets
+    restent du texte (un nom `gw[/red]` faisait planter le rendu).
+    json/yaml : valeur brute."""
+    if structured():
+        return valeur
+    if isinstance(valeur, list):
+        return [_sans_balisage(v) for v in valeur]
+    if isinstance(valeur, dict):
+        return {k: _texte_sans_balisage(v) for k, v in valeur.items()}
+    return _texte_sans_balisage(valeur)
 
 def _format_api_error(e: client.APIError) -> str:
     if e.status_code == 401:
@@ -134,17 +146,31 @@ def _restreindre(fd: int, path: Path) -> None:
     """Droits 0600 sur le fichier ouvert, avant toute écriture.
 
     `os.fchmod` manque sous Windows en Python 3.12 : `os.chmod` du chemin.
-    Fichier délégué (propriétaire autre, ouvert par le groupe) : le mode ne
-    peut pas être changé (EPERM), il reste celui choisi par son propriétaire,
-    comme avant."""
+    Un refus (fichier d'un autre propriétaire ouvert par le groupe, système
+    de fichiers sans droits POSIX comme vfat ou certains CIFS) n'empêche pas
+    l'écriture, comme avant : `_droits` le signale ensuite à l'utilisateur."""
     try:
         if hasattr(os, "fchmod"):
             os.fchmod(fd, 0o600)
         else:
             os.chmod(path, 0o600)
-    except PermissionError:
-        if os.fstat(fd).st_uid == getattr(os, "geteuid", lambda: -1)():
-            raise
+    except OSError:
+        pass
+
+
+def _droits(path: Path) -> str:
+    """Mention des droits pour le message de succès : `mode 0600`, ou le mode
+    réel quand le fichier reste lisible par d'autres (POSIX seulement)."""
+    if os.name != "nt":
+        try:
+            mode = path.stat().st_mode & 0o777
+        except OSError:
+            mode = 0o600
+        if mode & 0o077:
+            return tr(
+                "mode {mode}: readable by other users, the permissions could not be "
+                "restricted").format(mode=f"{mode:04o}")
+    return tr("mode 0600")
 
 
 def _write_conf(name: str, config: str) -> Path:
@@ -158,11 +184,11 @@ def _write_conf(name: str, config: str) -> Path:
     le fichier intact ; un échec en cours d'écriture le vide (jamais une
     clé partielle) et `_save_conf` met la config à l'abri."""
     path = Path(f"{name}.conf")
+    donnees = config.encode("utf-8")  # avant toute ouverture (texte validé en amont)
     fd = os.open(str(path), os.O_WRONLY | os.O_CREAT, 0o600)
     try:
         _restreindre(fd, path)
         os.ftruncate(fd, 0)
-        donnees = config.encode("utf-8")
         ecrit = 0
         try:
             while ecrit < len(donnees):
@@ -261,6 +287,10 @@ def _sortie_non_partie(e: Exception) -> typer.Exit:
     return typer.Exit(1)
 
 
+#: Passerelle ou proxy en erreur : la plateforme derrière a pu agir.
+_STATUTS_REPONSE_PERDUE = (502, 503, 504)
+
+
 def _sortie_reponse_perdue(cause: str, consigne: str) -> typer.Exit:
     rprint("[red]" + tr("Error: {message}").format(message=cause) + "[/red]")
     rprint(consigne)
@@ -276,7 +306,18 @@ def _config_rendue(resp: Any, consigne: str) -> str:
         # L'action a pu avoir lieu (révélation consommée, clé renouvelée) :
         # la consigne est donnée aussi pour une config vide.
         raise _sortie_reponse_perdue(tr("no configuration returned."), consigne)
+    if not _encodable(config):
+        raise _sortie_reponse_perdue(tr("unexpected response from the platform."), consigne)
     return config
+
+
+def _encodable(texte: str) -> bool:
+    """Texte écrivable en UTF-8 (un `\\ud800` isolé, admis par JSON, ne l'est pas)."""
+    try:
+        texte.encode("utf-8")
+    except UnicodeError:
+        return False
+    return True
 
 
 def _parse_site_cidrs(values: list[str]) -> list[str]:
@@ -591,6 +632,8 @@ def peer_add(
     try:
         peer = client.post(f"{VPN_PATH}/{gateway_id}/peers", json=body)
     except client.APIError as e:
+        if e.status_code in _STATUTS_REPONSE_PERDUE:
+            raise _sortie_reponse_perdue(_format_api_error(e), consigne_creation) from e
         raise _bail(e) from e
     except _REQUETE_NON_PARTIE as e:
         raise _sortie_non_partie(e) from e
@@ -601,7 +644,7 @@ def peer_add(
         raise _sortie_reponse_perdue(tr("unexpected response from the platform."), consigne_creation)
 
     config = peer.get("config")
-    if config is not None and not isinstance(config, str):
+    if config is not None and (not isinstance(config, str) or not _encodable(config)):
         raise _sortie_reponse_perdue(tr("unexpected response from the platform."), consigne_creation)
     if not config:
         rprint("[green]✓[/green] " + tr(
@@ -618,7 +661,8 @@ def peer_add(
     ).format(name=escape(str(peer.get("name", "?"))), id=escape(str(peer.get("id", "?"))),
              ip=escape(str(peer.get("ip", "?")))))
     path = _save_conf(name, config)
-    rprint("  " + tr("Configuration written: [cyan]{path}[/cyan] (mode 0600)").format(path=escape(str(path))))
+    rprint("  " + tr("Configuration written: [cyan]{path}[/cyan] ({rights})").format(
+        path=escape(str(path)), rights=_droits(path)))
     if managed and one_time:
         rprint("  [yellow]" + tr(
             "One-time download: keep this file, it cannot be downloaded again."
@@ -716,6 +760,8 @@ def config_download(
             rprint(tr("Run `cetic vpn rotate {gateway} {peer}` to get a new configuration.").format(
                 gateway=escape(gateway_id), peer=escape(peer_id)))
             raise typer.Exit(1) from e
+        if e.status_code in _STATUTS_REPONSE_PERDUE:
+            raise _sortie_reponse_perdue(_format_api_error(e), consigne_revelation) from e
         raise _bail(e) from e
     except _REQUETE_NON_PARTIE as e:
         # La requête n'a jamais atteint la plateforme : rien n'est consommé.
@@ -730,8 +776,8 @@ def config_download(
     out_name = name or peer_id
     # La révélation est peut-être consommée : ne jamais perdre la config.
     path = _save_conf(out_name, config)
-    rprint("[green]✓[/green] " + tr("Configuration written: [cyan]{path}[/cyan] (mode 0600)").format(
-        path=escape(str(path))))
+    rprint("[green]✓[/green] " + tr("Configuration written: [cyan]{path}[/cyan] ({rights})").format(
+        path=escape(str(path)), rights=_droits(path)))
     _print_usage_hint(path, resp.get("peer_type") or "client")
 
 
@@ -770,6 +816,8 @@ def rotate(
     try:
         resp = client.post(f"{VPN_PATH}/{gateway_id}/peers/{peer_id}/rotate", json=body)
     except client.APIError as e:
+        if e.status_code in _STATUTS_REPONSE_PERDUE:
+            raise _sortie_reponse_perdue(_format_api_error(e), consigne_rotation) from e
         raise _bail(e) from e
     except _REQUETE_NON_PARTIE as e:
         raise _sortie_non_partie(e) from e
@@ -784,8 +832,8 @@ def rotate(
     out_name = name or peer_id
     path = _save_conf(out_name, config)
     rprint("[green]✓[/green] " + tr(
-        "Key renewed. Configuration written: [cyan]{path}[/cyan] (mode 0600)"
-    ).format(path=escape(str(path))))
+        "Key renewed. Configuration written: [cyan]{path}[/cyan] ({rights})"
+    ).format(path=escape(str(path)), rights=_droits(path)))
     _print_usage_hint(path, resp.get("peer_type") or "client")
 
 
