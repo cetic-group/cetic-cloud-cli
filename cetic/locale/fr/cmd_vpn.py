@@ -150,11 +150,13 @@ MESSAGES: dict[str, str] = {
     "If the refusal comes from the role: the configuration contains the private "
     "key of the peer and is refused to the read-only role, hence to viewer "
     "members and to read and write API keys, whatever role is added. Members "
-    "with the member or admin role, the owner and admin API keys have access.":
+    "with the member or admin role, the owner and admin API keys holding neither "
+    "the read nor the write scope have access.":
         "Si le refus vient du rôle : la configuration contient la clé privée du peer "
         "et elle est refusée au rôle de lecture seule, donc aux membres viewer et aux "
         "clés d'API read et write, quel que soit le rôle ajouté. Y accèdent les "
-        "membres member ou admin, le propriétaire et les clés d'API admin.",
+        "membres member ou admin, le propriétaire et les clés d'API admin qui ne "
+        "portent ni la portée read ni la portée write.",
     "unexpected response from the platform.": "réponse inattendue de la plateforme.",
     "no configuration returned.": "aucune configuration retournée.",
     "If it is listed, its private key was generated locally and is lost: run "

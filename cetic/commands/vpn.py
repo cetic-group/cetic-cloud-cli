@@ -841,7 +841,8 @@ def config_download(
                     "If the refusal comes from the role: the configuration contains the private "
                     "key of the peer and is refused to the read-only role, hence to viewer "
                     "members and to read and write API keys, whatever role is added. Members "
-                    "with the member or admin role, the owner and admin API keys have access."))
+                    "with the member or admin role, the owner and admin API keys holding neither "
+                    "the read nor the write scope have access."))
             raise typer.Exit(1) from e
         if e.status_code == 410:
             # Révélation déjà consommée : seule une rotation en redonne une.
