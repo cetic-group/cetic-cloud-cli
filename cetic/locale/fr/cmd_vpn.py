@@ -155,6 +155,15 @@ MESSAGES: dict[str, str] = {
         "et elle est refusée au rôle de lecture seule, donc aux membres viewer et aux "
         "clés d'API read et write, quel que soit le rôle ajouté. Y accèdent les "
         "membres member ou admin, le propriétaire et les clés d'API admin.",
+    "unexpected response from the platform.": "réponse inattendue de la plateforme.",
+    "The peer may already be created: check with `cetic vpn peer list {gateway}` "
+    "before trying again.":
+        "Le peer est peut-être déjà créé : vérifiez avec `cetic vpn peer list {gateway}` "
+        "avant de réessayer.",
+    "The key may already be renewed on the platform: run `cetic vpn rotate` again "
+    "to get a working configuration.":
+        "La clé est peut-être déjà renouvelée sur la plateforme : relancez "
+        "`cetic vpn rotate` pour obtenir une configuration valide.",
     "the platform could not be reached ({error}).":
         "la plateforme est injoignable ({error}).",
     "cannot write {file} ({error}).": "impossible d'écrire {file} ({error}).",

@@ -116,23 +116,51 @@ def _generate_keypair() -> tuple[str, str]:
     return base64.b64encode(bytes(raw)).decode(), base64.b64encode(pub).decode()
 
 
+def _write_conf_en_place(path: Path, config: str) -> None:
+    """Écriture à travers le fichier (liens compris), mode 0600."""
+    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(config)
+    finally:
+        # Garantit 0600 même si le fichier préexistait avec d'autres droits.
+        os.chmod(str(path), 0o600)
+
+
 def _write_conf(name: str, config: str) -> Path:
     """Écrit la config VPN dans <name>.conf (mode 0600) et retourne le chemin.
 
-    Écriture atomique : fichier temporaire 0600 dans le même dossier, puis
-    `os.replace`. Un échec en cours d'écriture (disque plein) laisse intact un
-    `<name>.conf` existant au lieu de le vider."""
+    Écriture atomique quand c'est possible : fichier temporaire 0600 dans le
+    dossier de la CIBLE (lien symbolique résolu, préfixe court pour ne pas
+    dépasser NAME_MAX), puis `os.replace`. Un échec en cours d'écriture (disque
+    plein) laisse intact un `.conf` existant. Écriture en place, comme avant,
+    pour un fichier à liens durs (ils seraient rompus) ou dans un dossier où
+    l'on ne peut pas créer de fichier mais où le `.conf` existe déjà."""
     import tempfile
 
     path = Path(f"{name}.conf")
-    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
+    cible = Path(os.path.realpath(path))
+    try:
+        existant = os.stat(cible)
+    except FileNotFoundError:
+        existant = None
+    if existant is not None and existant.st_nlink > 1:
+        _write_conf_en_place(cible, config)
+        return path
+    try:
+        fd, tmp = tempfile.mkstemp(dir=str(cible.parent), prefix=".cetic-vpn-", suffix=".tmp")
+    except PermissionError:
+        if existant is None:
+            raise
+        _write_conf_en_place(cible, config)
+        return path
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(config)
             f.flush()
             os.fsync(f.fileno())
         os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
+        os.replace(tmp, cible)
     except BaseException:
         try:
             os.unlink(tmp)
@@ -142,13 +170,18 @@ def _write_conf(name: str, config: str) -> Path:
     return path
 
 
+def _peut_afficher_un_secret() -> bool:
+    """Un humain devant un terminal, pas un job (CI avec pseudo-terminal)."""
+    return sys.stdin.isatty() and sys.stdout.isatty() and not os.environ.get("CI")
+
+
 def _save_conf(name: str, config: str) -> Path:
     """`_write_conf`, sans jamais perdre une configuration déjà rendue.
 
     Le serveur a déjà agi (révélation consommée, peer créé, clé renouvelée) :
     si `<name>.conf` ne s'écrit pas, la config part dans un fichier 0600 du
-    dossier temporaire ; à défaut, sur la sortie standard SEULEMENT si c'est
-    un terminal (jamais dans un journal de CI). Sort toujours en erreur."""
+    dossier temporaire ; à défaut, sur la sortie standard SEULEMENT devant un
+    terminal interactif hors CI. Sort toujours en erreur."""
     import tempfile
 
     try:
@@ -158,13 +191,20 @@ def _save_conf(name: str, config: str) -> Path:
             "cannot write {file} ({error}).").format(
                 file=escape(f"{name}.conf"), error=escape(e.strerror or type(e).__name__)))
             + "[/red]", file=sys.stderr)
+        secours: str | None = None
         try:
             fd, secours = tempfile.mkstemp(prefix="cetic-vpn-", suffix=".conf")
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write(config)
             os.chmod(secours, 0o600)
         except OSError:
-            if sys.stdout.isatty():
+            # Jamais de fichier de secours partiel (il porterait la clé).
+            if secours is not None:
+                try:
+                    os.unlink(secours)
+                except OSError:
+                    pass
+            if _peut_afficher_un_secret():
                 rprint(tr(
                     "The configuration is printed below: save it now, it may not be "
                     "returned again."), file=sys.stderr)
@@ -178,6 +218,41 @@ def _save_conf(name: str, config: str) -> Path:
             "Configuration saved instead in [cyan]{path}[/cyan] (mode 0600): move it, "
             "it may not be returned again.").format(path=escape(secours)), file=sys.stderr)
         raise typer.Exit(1) from e
+
+
+#: Erreurs levées AVANT que la requête n'atteigne la plateforme.
+_REQUETE_NON_PARTIE = (
+    httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError,
+    httpx.UnsupportedProtocol, httpx.LocalProtocolError,
+)
+#: Requête partie, réponse perdue ou illisible : la plateforme a pu agir.
+_REPONSE_PERDUE = (httpx.RequestError, json.JSONDecodeError, UnicodeDecodeError)
+
+
+def _sortie_non_partie(e: Exception) -> typer.Exit:
+    rprint("[red]" + tr("Error: {message}").format(message=tr(
+        "the platform could not be reached ({error}).").format(error=type(e).__name__))
+        + "[/red]")
+    return typer.Exit(1)
+
+
+def _sortie_reponse_perdue(cause: str, consigne: str) -> typer.Exit:
+    rprint("[red]" + tr("Error: {message}").format(message=cause) + "[/red]")
+    rprint(consigne)
+    return typer.Exit(1)
+
+
+def _config_rendue(resp: Any, consigne: str) -> str:
+    """La config d'une réponse 2xx, ou une sortie en erreur explicite."""
+    if not isinstance(resp, dict):
+        raise _sortie_reponse_perdue(tr("unexpected response from the platform."), consigne)
+    config = resp.get("config")
+    if not config:
+        rprint("[red]" + tr("Error: no configuration returned.") + "[/red]")
+        raise typer.Exit(1)
+    if not isinstance(config, str):
+        raise _sortie_reponse_perdue(tr("unexpected response from the platform."), consigne)
+    return config
 
 
 def _parse_site_cidrs(values: list[str]) -> list[str]:
@@ -480,25 +555,39 @@ def peer_add(
         local_private_key, public_key = _generate_keypair()
         body["public_key"] = public_key
 
+    consigne_creation = tr(
+        "The peer may already be created: check with `cetic vpn peer list {gateway}` "
+        "before trying again.").format(gateway=escape(gateway_id))
     try:
         peer = client.post(f"{VPN_PATH}/{gateway_id}/peers", json=body)
     except client.APIError as e:
         raise _bail(e) from e
+    except _REQUETE_NON_PARTIE as e:
+        raise _sortie_non_partie(e) from e
+    except _REPONSE_PERDUE as e:
+        raise _sortie_reponse_perdue(tr("the request did not complete ({error}).").format(
+            error=type(e).__name__), consigne_creation) from e
+    if not isinstance(peer, dict):
+        raise _sortie_reponse_perdue(tr("unexpected response from the platform."), consigne_creation)
 
     config = peer.get("config")
     if not config:
         rprint("[green]✓[/green] " + tr(
             "Peer created: [bold]{name}[/bold] ([dim]{id}[/dim]); no configuration returned."
-        ).format(name=peer["name"], id=peer["id"]))
+        ).format(name=escape(str(peer.get("name", "?"))), id=escape(str(peer.get("id", "?")))))
         return
+    if not isinstance(config, str):
+        raise _sortie_reponse_perdue(tr("unexpected response from the platform."), consigne_creation)
 
     if local_private_key is not None:
         config = config.replace(LOCAL_KEY_PLACEHOLDER, local_private_key)
 
-    path = _save_conf(name, config)
+    # Le peer existe : son ID est affiché AVANT l'écriture, même si elle échoue.
     rprint("[green]✓[/green] " + tr(
         "Peer created: [bold]{name}[/bold] ([dim]{id}[/dim], IP {ip})"
-    ).format(name=peer["name"], id=peer["id"], ip=peer.get("ip", "?")))
+    ).format(name=escape(str(peer.get("name", "?"))), id=escape(str(peer.get("id", "?"))),
+             ip=escape(str(peer.get("ip", "?")))))
+    path = _save_conf(name, config)
     rprint("  " + tr("Configuration written: [cyan]{path}[/cyan] (mode 0600)").format(path=escape(str(path))))
     if managed and one_time:
         rprint("  [yellow]" + tr(
@@ -563,6 +652,9 @@ def config_download(
     ),
 ) -> None:
     path_config = f"{VPN_PATH}/{gateway_id}/peers/{peer_id}/config"
+    consigne_revelation = tr(
+        "For a one-time peer, the configuration may already be consumed: if a new "
+        "attempt answers 410, run `cetic vpn rotate` to get a new one.")
     repli_get = False
     try:
         try:
@@ -589,37 +681,15 @@ def config_download(
                     "with the member or admin role, the owner and admin API keys have access."))
             raise typer.Exit(1) from e
         raise _bail(e) from e
-    except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError,
-            httpx.UnsupportedProtocol, httpx.LocalProtocolError) as e:
+    except _REQUETE_NON_PARTIE as e:
         # La requête n'a jamais atteint la plateforme : rien n'est consommé.
-        rprint("[red]" + tr("Error: {message}").format(message=tr(
-            "the platform could not be reached ({error}).").format(error=type(e).__name__))
-            + "[/red]")
-        raise typer.Exit(1) from e
-    except (httpx.RequestError, json.JSONDecodeError, UnicodeDecodeError) as e:
+        raise _sortie_non_partie(e) from e
+    except _REPONSE_PERDUE as e:
         # Requête partie, réponse perdue ou illisible (délai, coupure, corps
         # corrompu ou non JSON) : la plateforme a pu consommer la révélation.
-        rprint("[red]" + tr("Error: {message}").format(message=tr(
-            "the request did not complete ({error}).").format(error=type(e).__name__)) + "[/red]")
-        rprint(tr(
-            "For a one-time peer, the configuration may already be consumed: if a new "
-            "attempt answers 410, run `cetic vpn rotate` to get a new one."))
-        raise typer.Exit(1) from e
-
-    if not isinstance(resp, dict):
-        # 2xx au JSON valide mais qui n'est pas un objet (proxy, plateforme
-        # boguée) : même cas qu'une réponse illisible.
-        rprint("[red]" + tr("Error: {message}").format(message=tr(
-            "the request did not complete ({error}).").format(error=type(resp).__name__))
-            + "[/red]")
-        rprint(tr(
-            "For a one-time peer, the configuration may already be consumed: if a new "
-            "attempt answers 410, run `cetic vpn rotate` to get a new one."))
-        raise typer.Exit(1)
-    config = resp.get("config")
-    if not config:
-        rprint("[red]" + tr("Error: no configuration returned.") + "[/red]")
-        raise typer.Exit(1)
+        raise _sortie_reponse_perdue(tr("the request did not complete ({error}).").format(
+            error=type(e).__name__), consigne_revelation) from e
+    config = _config_rendue(resp, consigne_revelation)
 
     out_name = name or peer_id
     # La révélation est peut-être consommée : ne jamais perdre la config.
@@ -658,15 +728,19 @@ def rotate(
         local_private_key, public_key = _generate_keypair()
         body["public_key"] = public_key
 
+    consigne_rotation = tr(
+        "The key may already be renewed on the platform: run `cetic vpn rotate` again "
+        "to get a working configuration.")
     try:
         resp = client.post(f"{VPN_PATH}/{gateway_id}/peers/{peer_id}/rotate", json=body)
     except client.APIError as e:
         raise _bail(e) from e
-
-    config = resp.get("config")
-    if not config:
-        rprint("[red]" + tr("Error: no configuration returned.") + "[/red]")
-        raise typer.Exit(1)
+    except _REQUETE_NON_PARTIE as e:
+        raise _sortie_non_partie(e) from e
+    except _REPONSE_PERDUE as e:
+        raise _sortie_reponse_perdue(tr("the request did not complete ({error}).").format(
+            error=type(e).__name__), consigne_rotation) from e
+    config = _config_rendue(resp, consigne_rotation)
 
     if local_private_key is not None:
         config = config.replace(LOCAL_KEY_PLACEHOLDER, local_private_key)
@@ -710,12 +784,13 @@ def policy_set(
     if file is not None:
         path = Path(file)
         if not path.is_file():
-            rprint("[red]" + tr("File not found: {file}").format(file=file) + "[/red]")
+            rprint("[red]" + tr("File not found: {file}").format(file=escape(file)) + "[/red]")
             raise typer.Exit(1)
         try:
             raw = path.read_text(encoding="utf-8")
         except OSError as e:
-            rprint("[red]" + tr("Cannot read {file}: {error}").format(file=file, error=e) + "[/red]")
+            rprint("[red]" + tr("Cannot read {file}: {error}").format(
+                file=escape(file), error=escape(str(e))) + "[/red]")
             raise typer.Exit(1) from e
     else:
         raw = sys.stdin.read()

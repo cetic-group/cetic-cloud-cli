@@ -887,3 +887,136 @@ def test_config_download_403_on_fallback_get_has_no_role_explanation(runner, moc
     assert result.exit_code == 1
     assert "Forbidden" in result.stdout
     assert "read-only" not in result.stdout
+
+
+# ---------------------------------------------------------------------------
+# Écriture du .conf : comportements d'avant gardés (revue PR #107, 3e tour)
+# ---------------------------------------------------------------------------
+
+
+def test_write_conf_writes_through_a_symlink(tmp_path, monkeypatch):
+    from cetic.commands import vpn as vpn_cmd
+
+    monkeypatch.chdir(tmp_path)
+    reel = tmp_path / "etc"
+    reel.mkdir()
+    (reel / "wg0.conf").write_text("ANCIENNE", encoding="utf-8")
+    (tmp_path / "wg0.conf").symlink_to(reel / "wg0.conf")
+    vpn_cmd._write_conf("wg0", "NOUVELLE")
+    assert (tmp_path / "wg0.conf").is_symlink()
+    assert (reel / "wg0.conf").read_text(encoding="utf-8") == "NOUVELLE"
+
+
+def test_write_conf_keeps_hard_links(tmp_path, monkeypatch):
+    import os as _os
+
+    from cetic.commands import vpn as vpn_cmd
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "wg0.conf").write_text("ANCIENNE", encoding="utf-8")
+    _os.link(tmp_path / "wg0.conf", tmp_path / "copie.conf")
+    vpn_cmd._write_conf("wg0", "NOUVELLE")
+    assert (tmp_path / "copie.conf").read_text(encoding="utf-8") == "NOUVELLE"
+
+
+def test_write_conf_accepts_a_long_name(tmp_path, monkeypatch):
+    """Le fichier temporaire a un préfixe court : un nom proche de NAME_MAX passe."""
+    from cetic.commands import vpn as vpn_cmd
+
+    monkeypatch.chdir(tmp_path)
+    nom = "n" * 240
+    vpn_cmd._write_conf(nom, "X")
+    assert (tmp_path / f"{nom}.conf").read_text(encoding="utf-8") == "X"
+
+
+def test_write_conf_in_place_when_the_directory_is_not_writable(tmp_path, monkeypatch):
+    """Fichier délégué dans un dossier non inscriptible : écrit en place, comme avant."""
+    import tempfile
+
+    from cetic.commands import vpn as vpn_cmd
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "wg0.conf").write_text("ANCIENNE", encoding="utf-8")
+
+    def refuse(*_a, **_k):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(tempfile, "mkstemp", refuse)
+    vpn_cmd._write_conf("wg0", "NOUVELLE")
+    assert (tmp_path / "wg0.conf").read_text(encoding="utf-8") == "NOUVELLE"
+
+
+def test_peer_add_write_failure_still_shows_the_peer_id(runner, mock_api, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _secours(monkeypatch, tmp_path)
+    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers").mock(
+        return_value=httpx.Response(201, json=_peer(model="B", config=_config_managed()))
+    )
+    result = runner.invoke(app, ["vpn", "peer", "add", GW_ID, "absent/bob", "--managed"])
+    assert result.exit_code == 1
+    assert PEER_ID in result.stdout
+
+
+def test_peer_add_lost_response_says_the_peer_may_exist(runner, mock_api):
+    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers").mock(side_effect=httpx.ReadTimeout("t"))
+    result = runner.invoke(app, ["vpn", "peer", "add", GW_ID, "bob", "--managed"])
+    assert result.exit_code == 1
+    assert "cetic vpn peer list" in result.stdout
+    assert "Traceback" not in result.output
+
+
+def test_rotate_lost_response_says_to_rotate_again(runner, mock_api):
+    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/rotate").mock(
+        side_effect=httpx.ReadTimeout("t")
+    )
+    result = runner.invoke(app, ["vpn", "rotate", GW_ID, PEER_ID, "--managed"])
+    assert result.exit_code == 1
+    assert "cetic vpn rotate" in result.stdout
+    assert "Traceback" not in result.output
+
+
+def test_config_download_non_string_config_is_unexpected(runner, mock_api):
+    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
+        return_value=httpx.Response(200, json={"config": {"x": 1}})
+    )
+    result = runner.invoke(app, ["vpn", "config", GW_ID, PEER_ID])
+    assert result.exit_code == 1
+    assert "unexpected response" in result.stdout
+    assert "Traceback" not in result.output
+
+
+def test_secret_never_printed_in_ci_even_with_a_tty(monkeypatch):
+    import sys as _sys
+
+    from cetic.commands import vpn as vpn_cmd
+
+    monkeypatch.setattr(_sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr(_sys.stdout, "isatty", lambda: True, raising=False)
+    monkeypatch.setenv("CI", "true")
+    assert vpn_cmd._peut_afficher_un_secret() is False
+    monkeypatch.delenv("CI")
+    assert vpn_cmd._peut_afficher_un_secret() is True
+
+
+def test_partial_fallback_file_is_removed(tmp_path, monkeypatch):
+    """Le fichier de secours échoue après sa création : il ne reste pas."""
+    import os as _os
+
+    import typer as _typer
+
+    from cetic.commands import vpn as vpn_cmd
+
+    monkeypatch.chdir(tmp_path)
+    dossier = _secours(monkeypatch, tmp_path)
+    vrai_chmod = _os.chmod
+
+    def chmod_qui_casse(chemin, mode, *a, **k):
+        if str(chemin).startswith(str(dossier)):
+            raise OSError(28, "No space left on device")
+        return vrai_chmod(chemin, mode, *a, **k)
+
+    monkeypatch.setattr(_os, "chmod", chmod_qui_casse)
+    monkeypatch.setattr(vpn_cmd, "_peut_afficher_un_secret", lambda: False)
+    with pytest.raises(_typer.Exit):
+        vpn_cmd._save_conf("absent/bob", "PrivateKey = X")
+    assert list(dossier.iterdir()) == []

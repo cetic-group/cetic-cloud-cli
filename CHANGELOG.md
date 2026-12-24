@@ -18,12 +18,18 @@
 
 ### Fixed
 
-- `cetic vpn config`, `cetic vpn rotate` and `cetic vpn peer create` no longer
+- `cetic vpn config`, `cetic vpn rotate` and `cetic vpn peer add` no longer
   lose a configuration the platform already returned when the `.conf` file
   cannot be written: it is saved in a `0600` file of the temporary directory,
-  or printed only when the standard output is a terminal (never in a CI log).
-- The `.conf` file is written atomically: a failure while writing (disk full)
-  no longer empties an existing file of the same name.
+  or printed only to an interactive terminal outside CI (`CI` unset). `peer
+  add` shows the peer ID before writing the file.
+- `cetic vpn rotate` and `cetic vpn peer add`: a lost or unexpected response
+  no longer ends in a traceback; the CLI says the key may already be renewed,
+  or the peer already created.
+- The `.conf` file is written atomically when possible (temporary file next to
+  the target, symbolic link resolved): a failure while writing (disk full) no
+  longer empties an existing file. It is still written in place for a file with
+  hard links, or in a directory where only the existing file is writable.
 - `cetic vpn`: a server detail or a file name holding brackets is no longer
   read as Rich markup (text dropped, or a crash on a closing tag).
 
