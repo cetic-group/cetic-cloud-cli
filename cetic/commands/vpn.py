@@ -181,7 +181,7 @@ def _restreindre(fd: int, path: Path) -> None:
         pass
 
 
-def _droits(path: Path) -> str:  # noqa: ARG001 — garanti par `_write_conf`
+def _droits(path: Path) -> str:  # noqa: ARG001 (garanti par `_write_conf`)
     """Mention des droits du message de succès. `_write_conf` n'écrit la clé
     que dans un fichier 0600 de l'utilisateur (POSIX) : la mention est donc
     toujours exacte."""
