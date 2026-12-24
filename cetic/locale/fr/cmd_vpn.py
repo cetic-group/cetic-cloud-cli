@@ -131,10 +131,6 @@ MESSAGES: dict[str, str] = {
         "mode {mode} : lisible par son groupe, les droits n'ont pas pu être restreints",
     "file readable by all users, its permissions could not be restricted":
         "fichier lisible par tous les utilisateurs, ses droits n'ont pas pu être restreints",
-    "Its private key was generated locally and is lost: run "
-    "`cetic vpn rotate {gateway} {peer}` to use it.":
-        "Sa clé privée, générée localement, est perdue : lancez "
-        "`cetic vpn rotate {gateway} {peer}` pour l'utiliser.",
     "One-time download: keep this file, it cannot be downloaded again.":
         "Téléchargement unique : conservez ce fichier, il ne pourra plus être re-téléchargé.",
     "List the peers of a VPN gateway.": "Liste les peers d'une passerelle VPN.",
@@ -169,16 +165,24 @@ MESSAGES: dict[str, str] = {
     "`cetic vpn rotate {gateway} PEER_ID` to use it.":
         "S'il est listé, sa clé privée, générée localement, est perdue : lancez "
         "`cetic vpn rotate {gateway} PEER_ID` pour l'utiliser.",
-    "Run `cetic vpn rotate {gateway} {peer}` to get a new configuration.":
-        "Lancez `cetic vpn rotate {gateway} {peer}` pour obtenir une nouvelle configuration.",
+    "Run `cetic vpn rotate {gateway} {peer} --managed` to get a new configuration.":
+        "Lancez `cetic vpn rotate {gateway} {peer} --managed` pour obtenir une nouvelle "
+        "configuration.",
+    "The peer is created ({id}) but its configuration cannot be used: run "
+    "`cetic vpn rotate {gateway} {id}{managed}` to get one.":
+        "Le peer est créé ({id}) mais sa configuration est inutilisable : lancez "
+        "`cetic vpn rotate {gateway} {id}{managed}` pour en obtenir une.",
+    "interrupted.": "interrompu.",
     "The peer may already be created: check with `cetic vpn peer list {gateway}` "
     "before trying again.":
         "Le peer est peut-être déjà créé : vérifiez avec `cetic vpn peer list {gateway}` "
         "avant de réessayer.",
-    "The key may already be renewed on the platform: run `cetic vpn rotate` again "
-    "to get a working configuration.":
+    "The key may already be renewed on the platform: run "
+    "`cetic vpn rotate {gateway} {peer}{managed}` again to get a working "
+    "configuration.":
         "La clé est peut-être déjà renouvelée sur la plateforme : relancez "
-        "`cetic vpn rotate` pour obtenir une configuration valide.",
+        "`cetic vpn rotate {gateway} {peer}{managed}` pour obtenir une configuration "
+        "valide.",
     "the platform could not be reached ({error}).":
         "la plateforme est injoignable ({error}).",
     "cannot write {file} ({error}).": "impossible d'écrire {file} ({error}).",
@@ -196,10 +200,11 @@ MESSAGES: dict[str, str] = {
         "déplacez-la, elle ne sera peut-être plus rendue.",
     "the request did not complete ({error}).": "la requête n'a pas abouti ({error}).",
     "For a one-time peer, the configuration may already be consumed: if a new "
-    "attempt answers 410, run `cetic vpn rotate` to get a new one.":
+    "attempt answers 410, run `cetic vpn rotate {gateway} {peer} --managed` to get "
+    "a new one.":
         "Pour un peer à usage unique, la configuration est peut-être déjà consommée : "
-        "si un nouvel essai répond 410, lancez `cetic vpn rotate` pour en obtenir une "
-        "nouvelle.",
+        "si un nouvel essai répond 410, lancez `cetic vpn rotate {gateway} {peer} "
+        "--managed` pour en obtenir une nouvelle.",
     "Renew the key of a peer and rewrite its configuration.\n\n"
     "Sovereign mode (default): generates a new key pair locally and sends the new "
     "public key. `--managed` mode: the platform generates the new key pair.":

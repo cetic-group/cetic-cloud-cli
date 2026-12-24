@@ -21,11 +21,11 @@
 - `cetic vpn config`, `cetic vpn rotate` and `cetic vpn peer add` no longer
   lose a configuration the platform already returned when the `.conf` file
   cannot be written: it is saved in a `0600` file of the temporary directory,
-  or printed only to an interactive terminal outside CI (`CI` unset or empty, or `0`, `false`, `no`, `off`). `peer
+  or printed only to an interactive terminal outside CI (`CI` unset or empty, or `0`, `false`, `no`, `off`, and no Jenkins, Azure Pipelines, TeamCity, Bamboo, GoCD, Buildkite, GitLab or GitHub Actions marker). `peer
   add` shows the peer ID before writing the file.
 - `cetic vpn peer add` in sovereign mode, answered without a configuration,
   now exits in error and says to run `cetic vpn rotate` (the local private key
-  is lost). `cetic vpn policy set` reads a non UTF-8 file without a traceback.
+  is lost). `cetic vpn policy set` reads a non UTF-8 file or stdin without a traceback.
 - `cetic vpn rotate` and `cetic vpn peer add`: a lost, unexpected or empty
   response no longer ends in a traceback; the CLI says the key may already be
   renewed, or the peer already created (and, in sovereign mode, that its local
@@ -44,9 +44,12 @@
 - `cetic vpn config`, `rotate` and `peer add`: an unreachable platform now
   shows the cause (unknown host, connection refused, proxy), not only the error
   class.
-- `cetic vpn config`, `rotate` and `peer add`: a `502`, `503` or `504` (proxy
-  in front of the platform) gives the same advice as a lost response, since the
-  platform may have acted.
+- `cetic vpn config`, `rotate` and `peer add`: any `5xx`, and a Ctrl+C while
+  the request runs, give the same advice as a lost response, since the platform
+  may have acted. The advice gives the full `cetic vpn rotate GATEWAY PEER_ID`
+  command (with `--managed` for a managed or one-time peer). `peer add` exits
+  in error when a managed peer with `--no-store` or `--one-time` comes back
+  without a configuration.
 - `cetic vpn`: a server detail, a file name or a name returned by the platform
   (gateway, VPC, peer), in messages and in `list`/`get` tables, holding
   brackets is no longer read as Rich markup (text dropped, or a crash on a

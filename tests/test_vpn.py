@@ -1272,6 +1272,14 @@ def test_write_conf_failure_leaves_no_partial_key(tmp_path, monkeypatch):
     monkeypatch.setattr(_os, "write", write_partiel)
     with pytest.raises(OSError):
         vpn_cmd._write_conf("bob", "[Interface]\nPrivateKey = SECRET\n")
+    # Créé par l'appel : retiré, aucun `.conf` laissé derrière.
+    assert not (tmp_path / "bob.conf").exists()
+
+    # Existait déjà : vidé (même inode), jamais une clé partielle.
+    (tmp_path / "bob.conf").write_text("ANCIENNE", encoding="utf-8")
+    appels["n"] = 0
+    with pytest.raises(OSError):
+        vpn_cmd._write_conf("bob", "[Interface]\nPrivateKey = SECRET\n")
     assert (tmp_path / "bob.conf").read_bytes() == b""
 
 
@@ -1300,3 +1308,77 @@ def test_gateway_get_and_list_escape_markup(runner, mock_api):
         result = runner.invoke(app, args)
         assert result.exit_code == 0, result.output
         assert "gw[/red]" in result.stdout
+
+
+
+def test_peer_add_managed_one_time_without_config_is_an_error(runner, mock_api):
+    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers").mock(
+        return_value=httpx.Response(201, json={"id": PEER_ID, "name": "bob", "config": None})
+    )
+    result = runner.invoke(app, ["vpn", "peer", "add", GW_ID, "bob", "--managed", "--one-time"])
+    assert result.exit_code == 1
+    assert f"cetic vpn rotate {GW_ID} {PEER_ID} --managed" in " ".join(result.stdout.split())
+
+
+def test_peer_add_unexpected_config_gives_the_peer_id(runner, mock_api):
+    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers").mock(
+        return_value=httpx.Response(201, json={"id": PEER_ID, "name": "bob", "config": {"x": 1}})
+    )
+    result = runner.invoke(app, ["vpn", "peer", "add", GW_ID, "bob"])
+    assert result.exit_code == 1
+    assert f"cetic vpn rotate {GW_ID} {PEER_ID}" in " ".join(result.stdout.split())
+
+
+def test_config_410_advises_managed_rotation(runner, mock_api):
+    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
+        return_value=httpx.Response(410, json={"detail": "déjà lue"})
+    )
+    result = runner.invoke(app, ["vpn", "config", GW_ID, PEER_ID])
+    assert f"cetic vpn rotate {GW_ID} {PEER_ID} --managed" in " ".join(result.stdout.split())
+
+
+def test_rotate_500_gives_the_lost_response_advice(runner, mock_api):
+    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/rotate").mock(
+        return_value=httpx.Response(500, json={"detail": "boom"})
+    )
+    result = runner.invoke(app, ["vpn", "rotate", GW_ID, PEER_ID, "--managed"])
+    assert result.exit_code == 1
+    assert f"cetic vpn rotate {GW_ID} {PEER_ID} --managed" in " ".join(result.stdout.split())
+
+
+def test_ctrl_c_during_reveal_gives_the_advice(runner, mock_api, monkeypatch):
+    from cetic.commands import vpn as vpn_cmd
+
+    def interrompu(*_a, **_k):
+        raise KeyboardInterrupt()
+
+    monkeypatch.setattr(vpn_cmd.client, "post", interrompu)
+    result = runner.invoke(app, ["vpn", "config", GW_ID, PEER_ID])
+    assert result.exit_code == 1
+    assert "410" in result.stdout
+
+
+def test_policy_set_non_utf8_stdin_is_a_clean_error(runner, mock_api):
+    result = runner.invoke(app, ["vpn", "policy", "set", GW_ID], input='{"g": "\xe9"}'.encode("latin-1"))
+    assert result.exit_code == 1
+    assert "Traceback" not in result.output
+    assert "Cannot read" in result.stdout
+
+
+def test_jenkins_without_ci_is_ci(monkeypatch):
+    from cetic.commands import vpn as vpn_cmd
+
+    monkeypatch.delenv("CI", raising=False)
+    for m in vpn_cmd._MARQUEURS_CI:
+        monkeypatch.delenv(m, raising=False)
+    assert vpn_cmd._en_ci() is False
+    monkeypatch.setenv("JENKINS_URL", "https://jenkins.example")
+    assert vpn_cmd._en_ci() is True
+
+
+def test_list_cell_with_markup_does_not_crash(runner, mock_api):
+    mock_api.get("/v1/vpn/gateways").mock(return_value=httpx.Response(
+        200, json=[{"id": GW_ID, "name": "gw", "status": "active", "region": "RNN",
+                    "endpoint_host": ["a[/red]"]}]))
+    result = runner.invoke(app, ["vpn", "gateway", "list"])
+    assert result.exit_code == 0, result.output
