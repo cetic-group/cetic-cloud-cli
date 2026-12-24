@@ -803,13 +803,13 @@ def test_write_conf_restricts_rights_before_writing(tmp_path, monkeypatch):
     conf.write_text("ANCIENNE", encoding="utf-8")
     conf.chmod(0o644)
     vu: dict[str, int] = {}
-    vraie_fdopen = _os.fdopen
+    vraie_write = _os.write
 
-    def fdopen_espion(fd, *a, **k):
-        vu["mode"] = _os.fstat(fd).st_mode & 0o777
-        return vraie_fdopen(fd, *a, **k)
+    def write_espion(fd, data):
+        vu.setdefault("mode", _os.fstat(fd).st_mode & 0o777)
+        return vraie_write(fd, data)
 
-    monkeypatch.setattr(_os, "fdopen", fdopen_espion)
+    monkeypatch.setattr(_os, "write", write_espion)
     vpn_cmd._write_conf("bob", "PrivateKey = X")
     assert vu["mode"] == 0o600
     assert (conf.stat().st_mode & 0o777) == 0o600
@@ -1087,3 +1087,104 @@ def test_gateway_create_escapes_markup(runner, mock_api):
     result = runner.invoke(app, ["vpn", "gateway", "create", "--name", "gw[red]", "--vpc", VPC_ID,
                                  "--region", "RNN"])
     assert "gw[red]" in result.stdout, result.output
+
+
+
+def test_write_conf_without_fchmod_windows(tmp_path, monkeypatch):
+    """Python 3.12 sous Windows n'a pas `os.fchmod` : repli sur `os.chmod`."""
+    import os as _os
+
+    from cetic.commands import vpn as vpn_cmd
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delattr(_os, "fchmod")
+    vpn_cmd._write_conf("bob", "PrivateKey = X")
+    assert (tmp_path / "bob.conf").read_text(encoding="utf-8") == "PrivateKey = X"
+    assert ((tmp_path / "bob.conf").stat().st_mode & 0o777) == 0o600
+
+
+def test_write_conf_delegated_file_is_not_emptied(tmp_path, monkeypatch):
+    """Fichier d'un autre propriétaire ouvert par le groupe : droits non
+    modifiables, la config est écrite quand même (rien n'est vidé avant)."""
+    import os as _os
+
+    from cetic.commands import vpn as vpn_cmd
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "wg0.conf").write_text("ANCIENNE", encoding="utf-8")
+
+    def refus(*_a, **_k):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(_os, "fchmod", refus)
+    monkeypatch.setattr(_os, "geteuid", lambda: -42)
+    vpn_cmd._write_conf("wg0", "NOUVELLE")
+    assert (tmp_path / "wg0.conf").read_text(encoding="utf-8") == "NOUVELLE"
+
+
+def test_write_conf_own_file_rights_refused_keeps_content(tmp_path, monkeypatch):
+    """Refus des droits sur SON fichier : erreur, contenu d'avant intact."""
+    import os as _os
+
+    from cetic.commands import vpn as vpn_cmd
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "wg0.conf").write_text("ANCIENNE", encoding="utf-8")
+
+    def refus(*_a, **_k):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(_os, "fchmod", refus)
+    with pytest.raises(PermissionError):
+        vpn_cmd._write_conf("wg0", "NOUVELLE")
+    assert (tmp_path / "wg0.conf").read_text(encoding="utf-8") == "ANCIENNE"
+
+
+def test_write_conf_failure_leaves_no_partial_key(tmp_path, monkeypatch):
+    """Disque plein en cours d'écriture : le fichier est vidé, pas une clé partielle."""
+    import errno
+    import os as _os
+
+    from cetic.commands import vpn as vpn_cmd
+
+    monkeypatch.chdir(tmp_path)
+    vraie_write = _os.write
+    appels = {"n": 0}
+
+    def write_partiel(fd, data):
+        appels["n"] += 1
+        if appels["n"] == 1:
+            return vraie_write(fd, data[:10])
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(_os, "write", write_partiel)
+    with pytest.raises(OSError):
+        vpn_cmd._write_conf("bob", "[Interface]\nPrivateKey = SECRET\n")
+    assert (tmp_path / "bob.conf").read_bytes() == b""
+
+
+def test_ci_false_is_not_ci(monkeypatch):
+    from cetic.commands import vpn as vpn_cmd
+
+    for valeur, attendu in (("false", False), ("0", False), ("", False), ("true", True), ("1", True)):
+        monkeypatch.setenv("CI", valeur)
+        assert vpn_cmd._en_ci() is attendu
+
+
+def test_unreachable_platform_shows_the_cause(runner, mock_api):
+    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
+        side_effect=httpx.ConnectError("Name or service not known")
+    )
+    result = runner.invoke(app, ["vpn", "config", GW_ID, PEER_ID])
+    assert result.exit_code == 1
+    assert "Name or service not known" in " ".join(result.stdout.split())
+
+
+def test_gateway_get_and_list_escape_markup(runner, mock_api):
+    gw = {"id": GW_ID, "name": "gw[/red]", "status": "active"}
+    mock_api.get(f"/v1/vpn/gateways/{GW_ID}").mock(return_value=httpx.Response(200, json=gw))
+    mock_api.get("/v1/vpn/gateways").mock(return_value=httpx.Response(200, json=[gw]))
+    for args in (["vpn", "gateway", "get", GW_ID], ["vpn", "gateway", "list"]):
+        result = runner.invoke(app, args)
+        assert result.exit_code == 0, result.output
+        assert "gw[/red]" in result.stdout

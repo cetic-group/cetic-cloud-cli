@@ -21,7 +21,7 @@
 - `cetic vpn config`, `cetic vpn rotate` and `cetic vpn peer add` no longer
   lose a configuration the platform already returned when the `.conf` file
   cannot be written: it is saved in a `0600` file of the temporary directory,
-  or printed only to an interactive terminal outside CI (`CI` unset). `peer
+  or printed only to an interactive terminal outside CI (`CI` unset, or `false`/`0`). `peer
   add` shows the peer ID before writing the file.
 - `cetic vpn rotate` and `cetic vpn peer add`: a lost, unexpected or empty
   response no longer ends in a traceback; the CLI says the key may already be
@@ -30,11 +30,17 @@
 - `cetic vpn config` answered `410` (configuration already retrieved) now says
   to run `cetic vpn rotate GATEWAY PEER_ID`.
 - An existing `.conf` file is switched to mode `0600` before the private key is
-  written to it (it was restricted only afterwards). The file is still written
-  in place, so its owner, ACLs, links and a bind mount keep working.
+  written to it (it was restricted only afterwards), and is emptied only after
+  that: a file whose mode cannot be changed (owned by another user, writable by
+  the group) is written as before, and a write failure leaves an empty file,
+  never part of a key. The file is still written in place, so its owner, ACLs,
+  links and a bind mount keep working. Works on Windows (Python 3.12).
+- `cetic vpn`: an unreachable platform now shows the cause (unknown host,
+  connection refused, proxy), not only the error class.
 - `cetic vpn`: a server detail, a file name or a name returned by the platform
-  (gateway, VPC, peer) holding brackets is no longer read as Rich markup (text
-  dropped, or a crash on a closing tag).
+  (gateway, VPC, peer), in messages and in `list`/`get` tables, holding
+  brackets is no longer read as Rich markup (text dropped, or a crash on a
+  closing tag).
 
 ## v3.0.0 (2026-12-23)
 
