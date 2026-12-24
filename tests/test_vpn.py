@@ -483,7 +483,7 @@ def test_config_download_uses_post(runner, mock_api, tmp_path, monkeypatch):
 def test_config_download_falls_back_to_get_on_old_platform(runner, mock_api, tmp_path, monkeypatch):
     """Plateforme antérieure à #2575 : POST inconnu (405), repli sur le GET."""
     monkeypatch.chdir(tmp_path)
-    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
+    route_post = mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
         return_value=httpx.Response(405, json={"detail": "Method Not Allowed"})
     )
     route_get = mock_api.get(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
@@ -491,6 +491,7 @@ def test_config_download_falls_back_to_get_on_old_platform(runner, mock_api, tmp
     )
     result = runner.invoke(app, ["vpn", "config", GW_ID, PEER_ID, "--name", "bob"])
     assert result.exit_code == 0, result.stdout
+    assert route_post.call_count == 1
     assert route_get.call_count == 1
     assert Path(tmp_path / "bob.conf").is_file()
 
@@ -504,9 +505,34 @@ def test_config_download_403_explains_the_permission(runner, mock_api):
     )
     result = runner.invoke(app, ["vpn", "config", GW_ID, PEER_ID])
     assert result.exit_code == 1
-    assert "vpn:GetPeerConfig" in result.stdout
+    # Détail du serveur conservé, et le refus est expliqué (clés write comprises).
+    assert "Forbidden" in result.stdout
+    assert "write" in result.stdout
     # Un refus n'est jamais contourné par l'ancienne route.
     assert route_get.call_count == 0
+
+
+def test_config_download_fallback_get_refusal_is_reported(runner, mock_api):
+    """405 puis 410 sur le GET de repli : le refus du GET est rendu tel quel."""
+    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
+        return_value=httpx.Response(405, json={"detail": "Method Not Allowed"})
+    )
+    mock_api.get(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
+        return_value=httpx.Response(410, json={"detail": "Config déjà récupérée."})
+    )
+    result = runner.invoke(app, ["vpn", "config", GW_ID, PEER_ID])
+    assert result.exit_code == 1
+    assert "Config déjà récupérée." in result.stdout
+
+
+def test_config_download_network_error_explains_one_time(runner, mock_api):
+    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
+        side_effect=httpx.ReadTimeout("timeout")
+    )
+    result = runner.invoke(app, ["vpn", "config", GW_ID, PEER_ID])
+    assert result.exit_code == 1
+    assert "ReadTimeout" in result.stdout
+    assert "cetic vpn rotate" in result.stdout
 
 
 # ---------------------------------------------------------------------------

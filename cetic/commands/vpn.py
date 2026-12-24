@@ -34,6 +34,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import httpx
 import typer
 from rich import print as rprint
 
@@ -522,12 +523,26 @@ def config_download(
             resp = client.get(path_config)
     except client.APIError as e:
         if e.status_code == 403:
+            # Le détail du serveur reste affiché : un 403 peut avoir une autre
+            # cause (Deny d'un rôle personnalisé, organisation bloquée).
             rprint("[red]" + tr("Error: {message}").format(message=tr(
-                "Access denied: the configuration contains the private key of the peer. "
-                "It requires the vpn:GetPeerConfig permission (Member or VpnViewer role); "
-                "the read-only role and read API keys are refused.")) + "[/red]")
+                "Access denied: {detail}").format(detail=e.detail or "403")) + "[/red]")
+            rprint(tr(
+                "The configuration contains the private key of the peer: it is refused to the "
+                "read-only role, hence to viewer members and to read and write API keys, "
+                "whatever role is added. Members with the member or admin role, the owner "
+                "and admin API keys have access."))
             raise typer.Exit(1) from e
         raise _bail(e) from e
+    except httpx.TransportError as e:
+        # La plateforme a pu consommer la révélation avant que la réponse ne
+        # se perde : un peer à usage unique répondra alors 410.
+        rprint("[red]" + tr("Error: {message}").format(message=tr(
+            "the request did not complete ({error}).").format(error=type(e).__name__)) + "[/red]")
+        rprint(tr(
+            "For a one-time peer, the configuration may already be consumed: if a new "
+            "attempt answers 410, run `cetic vpn rotate` to get a new one."))
+        raise typer.Exit(1) from e
 
     config = (resp or {}).get("config")
     if not config:

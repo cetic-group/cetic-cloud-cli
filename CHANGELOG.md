@@ -8,9 +8,12 @@
   `POST /v1/vpn/gateways/{id}/peers/{peer_id}/config` (cetic-cloud-platform#2575):
   the response holds the private key and the reveal of a one-time peer is
   consumed, so it is not a read. Against a platform that only knows the former
-  `GET` (`405`), the CLI falls back to it. A `403` now says that the
-  `vpn:GetPeerConfig` permission is required (`Member` or `VpnViewer`); the
-  read-only role and `read` API keys are refused.
+  `GET` (`405`), the CLI falls back to it; any other refusal is reported as
+  is. A `403` keeps the server's detail and explains that the configuration is
+  refused to the read-only role, hence to `viewer` members and to `read` and
+  `write` API keys, whatever role is added. A network error says that a
+  one-time configuration may already be consumed, and to run
+  `cetic vpn rotate` if a new attempt answers `410`.
 
 ## v3.0.0 (2026-12-23)
 

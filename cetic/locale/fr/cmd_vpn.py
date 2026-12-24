@@ -146,12 +146,21 @@ MESSAGES: dict[str, str] = {
         "ne connaît pas la clé privée : il faut alors utiliser `cetic vpn rotate`.",
     "Name of the .conf file (<peer_id> otherwise).": "Nom du fichier .conf (sinon <peer_id>).",
     "Error: no configuration returned.": "Erreur : aucune configuration retournée.",
-    "Access denied: the configuration contains the private key of the peer. "
-    "It requires the vpn:GetPeerConfig permission (Member or VpnViewer role); "
-    "the read-only role and read API keys are refused.":
-        "Accès refusé : la configuration contient la clé privée du peer. Il faut "
-        "la permission vpn:GetPeerConfig (rôle Member ou VpnViewer) ; le rôle de "
-        "lecture seule et les clés d'API read sont refusés.",
+    "Access denied: {detail}": "Accès refusé : {detail}",
+    "The configuration contains the private key of the peer: it is refused to the "
+    "read-only role, hence to viewer members and to read and write API keys, "
+    "whatever role is added. Members with the member or admin role, the owner "
+    "and admin API keys have access.":
+        "La configuration contient la clé privée du peer : elle est refusée au rôle "
+        "de lecture seule, donc aux membres viewer et aux clés d'API read et write, "
+        "quel que soit le rôle ajouté. Y accèdent les membres member ou admin, le "
+        "propriétaire et les clés d'API admin.",
+    "the request did not complete ({error}).": "la requête n'a pas abouti ({error}).",
+    "For a one-time peer, the configuration may already be consumed: if a new "
+    "attempt answers 410, run `cetic vpn rotate` to get a new one.":
+        "Pour un peer à usage unique, la configuration est peut-être déjà consommée : "
+        "si un nouvel essai répond 410, lancez `cetic vpn rotate` pour en obtenir une "
+        "nouvelle.",
     "Renew the key of a peer and rewrite its configuration.\n\n"
     "Sovereign mode (default): generates a new key pair locally and sends the new "
     "public key. `--managed` mode: the platform generates the new key pair.":
