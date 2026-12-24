@@ -127,11 +127,7 @@ MESSAGES: dict[str, str] = {
     "Configuration written: [cyan]{path}[/cyan] ({rights})":
         "Configuration écrite : [cyan]{path}[/cyan] ({rights})",
     "mode 0600": "mode 0600",
-    "mode {mode}: readable by its group, the permissions could not be restricted":
-        "mode {mode} : lisible par son groupe, les droits n'ont pas pu être restreints",
-    "file readable by all users, its permissions could not be restricted":
-        "fichier lisible par tous les utilisateurs, ses droits n'ont pas pu être restreints",
-    "One-time download: keep this file, it cannot be downloaded again.":
+            "One-time download: keep this file, it cannot be downloaded again.":
         "Téléchargement unique : conservez ce fichier, il ne pourra plus être re-téléchargé.",
     "List the peers of a VPN gateway.": "Liste les peers d'une passerelle VPN.",
     "VPN peers ({count})": "Peers VPN ({count})",
@@ -172,7 +168,14 @@ MESSAGES: dict[str, str] = {
     "`cetic vpn rotate {gateway} {id}{managed}` to get one.":
         "Le peer est créé ({id}) mais sa configuration est inutilisable : lancez "
         "`cetic vpn rotate {gateway} {id}{managed}` pour en obtenir une.",
-    "interrupted.": "interrompu.",
+    "interrupted: the request may have reached the platform.":
+        "interrompu : la requête a peut-être atteint la plateforme.",
+    "server error ({status}).": "erreur du serveur ({status}).",
+    "the file is not private (mode 0600, owned by you) and its permissions "
+    "could not be restricted":
+        "le fichier n'est pas privé (mode 0600, à vous) et ses droits n'ont pas pu "
+        "être restreints",
+    "The configuration could not be saved.": "La configuration n'a pas pu être sauvegardée.",
     "The peer may already be created: check with `cetic vpn peer list {gateway}` "
     "before trying again.":
         "Le peer est peut-être déjà créé : vérifiez avec `cetic vpn peer list {gateway}` "
@@ -190,10 +193,6 @@ MESSAGES: dict[str, str] = {
     "returned again.":
         "La configuration est affichée ci-dessous : sauvegardez-la maintenant, elle ne "
         "sera peut-être plus rendue.",
-    "The configuration could not be saved. If it cannot be downloaded "
-    "again, run `cetic vpn rotate` to get a new one.":
-        "La configuration n'a pas pu être sauvegardée. Si elle ne peut plus être "
-        "téléchargée, lancez `cetic vpn rotate` pour en obtenir une nouvelle.",
     "Configuration saved instead in [cyan]{path}[/cyan] (mode 0600): move it, "
     "it may not be returned again.":
         "Configuration sauvegardée à la place dans [cyan]{path}[/cyan] (mode 0600) : "

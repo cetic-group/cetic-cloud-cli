@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import errno
 import json
+import locale
 import os
 import re
 import sys
@@ -105,7 +106,8 @@ def _sans_balisage(valeur: Any) -> Any:
     if isinstance(valeur, list):
         return [_sans_balisage(v) for v in valeur]
     if isinstance(valeur, dict):
-        return {k: _texte_sans_balisage(v) for k, v in valeur.items()}
+        # Les clés aussi : `render_one` les rend en balisage Rich.
+        return {_echapper(str(k)): _texte_sans_balisage(v) for k, v in valeur.items()}
     return _texte_sans_balisage(valeur)
 
 def _format_api_error(e: client.APIError) -> str:
@@ -127,6 +129,12 @@ def _format_api_error(e: client.APIError) -> str:
     if e.status_code >= 500:
         return tr("Server error ({status}). Retry later.").format(status=e.status_code)
     return escape(e.detail) if e.detail else tr("HTTP error {status}").format(status=e.status_code)
+
+
+def _erreur_serveur(e: client.APIError) -> str:
+    """5xx dont la plateforme a pu agir : sans « réessayez » (un nouvel essai
+    créerait un doublon), la consigne qui suit dit quoi vérifier."""
+    return tr("server error ({status}).").format(status=e.status_code)
 
 
 def _bail(e: client.APIError) -> typer.Exit:
@@ -173,61 +181,66 @@ def _restreindre(fd: int, path: Path) -> None:
         pass
 
 
-def _droits(path: Path) -> str:
-    """Mention des droits pour le message de succès : `mode 0600`, ou le mode
-    réel quand le fichier reste lisible par d'autres (POSIX seulement)."""
-    if os.name != "nt":
-        try:
-            mode = path.stat().st_mode & 0o777
-        except OSError:
-            mode = 0o600
-        if mode & 0o040:
-            return tr(
-                "mode {mode}: readable by its group, the permissions could not be "
-                "restricted").format(mode=f"{mode:04o}")
+def _droits(path: Path) -> str:  # noqa: ARG001 — garanti par `_write_conf`
+    """Mention des droits du message de succès. `_write_conf` n'écrit la clé
+    que dans un fichier 0600 de l'utilisateur (POSIX) : la mention est donc
+    toujours exacte."""
     return tr("mode 0600")
+
+
+def _fichier_sur(fd: int) -> bool:
+    """Le fichier ouvert est en 0600 exactement et appartient à l'utilisateur
+    (POSIX). Sous Windows, pas de droits POSIX : vrai."""
+    if os.name == "nt":
+        return True
+    st = os.fstat(fd)
+    return (st.st_mode & 0o777) == 0o600 and st.st_uid == os.geteuid()
 
 
 def _write_conf(name: str, config: str) -> Path:
     """Écrit la config VPN dans <name>.conf (mode 0600) et retourne le chemin.
 
     Écriture EN PLACE, volontairement (pas de fichier temporaire suivi d'un
-    `os.replace`) : l'inode est gardé, donc le propriétaire, le groupe, les
-    ACL, un lien symbolique ou dur, et un fichier monté seul dans un conteneur
-    WireGuard voient la nouvelle clé. Ordre : ouverture SANS troncature,
-    droits restreints, troncature, écriture. Un refus des droits laisse donc
-    le fichier intact ; un échec en cours d'écriture le vide (jamais une
-    clé partielle) et `_save_conf` met la config à l'abri."""
+    `os.replace`) : l'inode est gardé, donc le propriétaire, les ACL, un lien
+    symbolique ou dur, et un fichier monté seul dans un conteneur WireGuard
+    voient la nouvelle clé. Ordre : ouverture SANS troncature, droits 0600,
+    contrôle, troncature, écriture.
+
+    Règle (POSIX) : la clé privée n'est écrite QUE dans un fichier 0600 qui
+    appartient à l'utilisateur. Sinon (fichier d'un autre utilisateur, système
+    de fichiers sans droits POSIX comme vfat, droits non modifiables), rien
+    n'est écrit, le fichier reste intact et `_save_conf` passe au fichier de
+    secours 0600. Une interruption ou un échec en cours d'écriture vide le
+    fichier (jamais une clé partielle) ; un fichier créé par cet appel est
+    retiré (la cible d'un lien symbolique, jamais le lien)."""
     path = Path(f"{name}.conf")
     donnees = config.encode("utf-8")  # avant toute ouverture (texte validé en amont)
-    existait = path.exists()
+    existait = os.path.exists(path)  # suit les liens : un lien pendant = cible à créer
     fd = os.open(str(path), os.O_WRONLY | os.O_CREAT, 0o600)
+    tronque = False
     try:
         _restreindre(fd, path)
-        if os.name != "nt" and os.fstat(fd).st_mode & 0o004:
-            # Lisible par tous (vfat, fichier 0644 d'un autre propriétaire) :
-            # rien n'est écrit, le fichier reste intact, `_save_conf` passe
-            # au fichier de secours 0600. Lisible par le groupe seul (choix de
-            # son propriétaire, `root:wg` 0660) : écrit, mode réel affiché.
+        if not _fichier_sur(fd):
             raise PermissionError(errno.EACCES, tr(
-                "file readable by all users, its permissions could not be restricted"))
+                "the file is not private (mode 0600, owned by you) and its permissions "
+                "could not be restricted"))
         os.ftruncate(fd, 0)
+        tronque = True
         ecrit = 0
-        try:
-            while ecrit < len(donnees):
-                ecrit += os.write(fd, donnees[ecrit:])
-        except OSError:
+        while ecrit < len(donnees):
+            ecrit += os.write(fd, donnees[ecrit:])
+    except BaseException:
+        if tronque:
+            # Ctrl+C, disque plein… : jamais le début d'une clé dans le fichier.
             try:
                 os.ftruncate(fd, 0)
             except OSError:
                 pass
-            raise
-    except BaseException:
         os.close(fd)
         if not existait:
-            # Créé par cet appel : pas de `.conf` vide laissé derrière.
+            # Créé par cet appel : retiré (la cible, un lien symbolique reste).
             try:
-                path.unlink()
+                os.unlink(os.path.realpath(path))
             except OSError:
                 pass
         raise
@@ -258,13 +271,14 @@ def _peut_afficher_un_secret() -> bool:
         return False
 
 
-def _save_conf(name: str, config: str) -> Path:
+def _save_conf(name: str, config: str, consigne: str) -> Path:
     """`_write_conf`, sans jamais perdre une configuration déjà rendue.
 
     Le serveur a déjà agi (révélation consommée, peer créé, clé renouvelée) :
     si `<name>.conf` ne s'écrit pas, la config part dans un fichier 0600 du
     dossier temporaire ; à défaut, sur la sortie standard SEULEMENT devant un
-    terminal interactif hors CI. Sort toujours en erreur."""
+    terminal interactif hors CI. Sort toujours en erreur. `consigne` : la
+    commande complète pour obtenir une nouvelle config (dernier recours)."""
     import tempfile
 
     try:
@@ -293,9 +307,8 @@ def _save_conf(name: str, config: str) -> Path:
                     "returned again."), file=sys.stderr)
                 sys.stdout.write(config if config.endswith("\n") else config + "\n")
             else:
-                rprint(tr(
-                    "The configuration could not be saved. If it cannot be downloaded "
-                    "again, run `cetic vpn rotate` to get a new one."), file=sys.stderr)
+                rprint(tr("The configuration could not be saved."), file=sys.stderr)
+                rprint(consigne, file=sys.stderr)
             raise typer.Exit(1) from e
         rprint(tr(
             "Configuration saved instead in [cyan]{path}[/cyan] (mode 0600): move it, "
@@ -333,10 +346,17 @@ def _reponse_peut_etre_perdue(e: client.APIError) -> bool:
     return e.status_code >= 500
 
 
-def _sortie_reponse_perdue(cause: str, consigne: str) -> typer.Exit:
+def _sortie_reponse_perdue(cause: str, consigne: str, code: int = 1) -> typer.Exit:
     rprint("[red]" + tr("Error: {message}").format(message=cause) + "[/red]")
     rprint(consigne)
-    return typer.Exit(1)
+    return typer.Exit(code)
+
+
+def _sortie_interrompue(consigne: str) -> typer.Exit:
+    """Ctrl+C pendant la requête : on ne sait pas si elle est partie. Code
+    130, comme toute interruption par SIGINT."""
+    return _sortie_reponse_perdue(
+        tr("interrupted: the request may have reached the platform."), consigne, code=130)
 
 
 def _config_rendue(resp: Any, consigne: str) -> str:
@@ -351,6 +371,17 @@ def _config_rendue(resp: Any, consigne: str) -> str:
     if not _encodable(config):
         raise _sortie_reponse_perdue(tr("unexpected response from the platform."), consigne)
     return config
+
+
+def _decoder(donnees: bytes, secondaire: str | None) -> str:
+    """UTF-8 (BOM toléré), à défaut l'encodage local (cp1252 d'un tube ou
+    d'un fichier sous Windows) ; lève `UnicodeDecodeError` sinon."""
+    try:
+        return donnees.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        if not secondaire or secondaire.lower().replace("-", "") in ("utf8", "utf8sig"):
+            raise
+        return donnees.decode(secondaire)
 
 
 def _encodable(texte: str) -> bool:
@@ -675,7 +706,7 @@ def peer_add(
         peer = client.post(f"{VPN_PATH}/{gateway_id}/peers", json=body)
     except client.APIError as e:
         if _reponse_peut_etre_perdue(e):
-            raise _sortie_reponse_perdue(_format_api_error(e), consigne_creation) from e
+            raise _sortie_reponse_perdue(_erreur_serveur(e), consigne_creation) from e
         raise _bail(e) from e
     except _REQUETE_NON_PARTIE as e:
         raise _sortie_non_partie(e) from e
@@ -684,7 +715,7 @@ def peer_add(
             error=_cause(e)), consigne_creation) from e
     except KeyboardInterrupt as e:
         # Ctrl+C requête partie : la plateforme a pu agir.
-        raise _sortie_reponse_perdue(tr("interrupted."), consigne_creation) from e
+        raise _sortie_interrompue(consigne_creation) from e
     if not isinstance(peer, dict):
         raise _sortie_reponse_perdue(tr("unexpected response from the platform."), consigne_creation)
 
@@ -716,7 +747,7 @@ def peer_add(
         "Peer created: [bold]{name}[/bold] ([dim]{id}[/dim], IP {ip})"
     ).format(name=escape(str(peer.get("name", "?"))), id=escape(str(peer.get("id", "?"))),
              ip=_echapper(str(peer.get("ip", "?")))))
-    path = _save_conf(name, config)
+    path = _save_conf(name, config, consigne_cree)
     rprint("  " + tr("Configuration written: [cyan]{path}[/cyan] ({rights})").format(
         path=escape(str(path)), rights=_droits(path)))
     if managed and one_time:
@@ -820,7 +851,7 @@ def config_download(
                 gateway=_echapper(gateway_id), peer=_echapper(peer_id)))
             raise typer.Exit(1) from e
         if _reponse_peut_etre_perdue(e):
-            raise _sortie_reponse_perdue(_format_api_error(e), consigne_revelation) from e
+            raise _sortie_reponse_perdue(_erreur_serveur(e), consigne_revelation) from e
         raise _bail(e) from e
     except _REQUETE_NON_PARTIE as e:
         # La requête n'a jamais atteint la plateforme : rien n'est consommé.
@@ -831,12 +862,14 @@ def config_download(
         raise _sortie_reponse_perdue(tr("the request did not complete ({error}).").format(
             error=_cause(e)), consigne_revelation) from e
     except KeyboardInterrupt as e:
-        raise _sortie_reponse_perdue(tr("interrupted."), consigne_revelation) from e
+        raise _sortie_interrompue(consigne_revelation) from e
     config = _config_rendue(resp, consigne_revelation)
 
     out_name = name or peer_id
     # La révélation est peut-être consommée : ne jamais perdre la config.
-    path = _save_conf(out_name, config)
+    path = _save_conf(out_name, config, tr(
+        "Run `cetic vpn rotate {gateway} {peer} --managed` to get a new "
+        "configuration.").format(gateway=_echapper(gateway_id), peer=_echapper(peer_id)))
     rprint("[green]✓[/green] " + tr("Configuration written: [cyan]{path}[/cyan] ({rights})").format(
         path=escape(str(path)), rights=_droits(path)))
     _print_usage_hint(path, resp.get("peer_type") or "client")
@@ -880,7 +913,7 @@ def rotate(
         resp = client.post(f"{VPN_PATH}/{gateway_id}/peers/{peer_id}/rotate", json=body)
     except client.APIError as e:
         if _reponse_peut_etre_perdue(e):
-            raise _sortie_reponse_perdue(_format_api_error(e), consigne_rotation) from e
+            raise _sortie_reponse_perdue(_erreur_serveur(e), consigne_rotation) from e
         raise _bail(e) from e
     except _REQUETE_NON_PARTIE as e:
         raise _sortie_non_partie(e) from e
@@ -888,14 +921,14 @@ def rotate(
         raise _sortie_reponse_perdue(tr("the request did not complete ({error}).").format(
             error=_cause(e)), consigne_rotation) from e
     except KeyboardInterrupt as e:
-        raise _sortie_reponse_perdue(tr("interrupted."), consigne_rotation) from e
+        raise _sortie_interrompue(consigne_rotation) from e
     config = _config_rendue(resp, consigne_rotation)
 
     if local_private_key is not None:
         config = config.replace(LOCAL_KEY_PLACEHOLDER, local_private_key)
 
     out_name = name or peer_id
-    path = _save_conf(out_name, config)
+    path = _save_conf(out_name, config, consigne_rotation)
     rprint("[green]✓[/green] " + tr(
         "Key renewed. Configuration written: [cyan]{path}[/cyan] ({rights})"
     ).format(path=escape(str(path)), rights=_droits(path)))
@@ -936,7 +969,7 @@ def policy_set(
             rprint("[red]" + tr("File not found: {file}").format(file=escape(file)) + "[/red]")
             raise typer.Exit(1)
         try:
-            raw = path.read_text(encoding="utf-8")
+            raw = _decoder(path.read_bytes(), locale.getpreferredencoding(False))
         except (OSError, UnicodeDecodeError) as e:
             # Fichier non UTF-8 (Latin-1…) : message, pas de trace.
             rprint("[red]" + tr("Cannot read {file}: {error}").format(
@@ -944,7 +977,7 @@ def policy_set(
             raise typer.Exit(1) from e
     else:
         try:
-            raw = sys.stdin.buffer.read().decode("utf-8")
+            raw = _decoder(sys.stdin.buffer.read(), getattr(sys.stdin, "encoding", None))
         except (OSError, UnicodeDecodeError, AttributeError) as e:
             rprint("[red]" + tr("Cannot read {file}: {error}").format(
                 file="stdin", error=escape(str(e))) + "[/red]")

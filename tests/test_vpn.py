@@ -1043,7 +1043,7 @@ def test_partial_fallback_file_is_removed(tmp_path, monkeypatch):
     monkeypatch.setattr(_os, "chmod", chmod_qui_casse)
     monkeypatch.setattr(vpn_cmd, "_peut_afficher_un_secret", lambda: False)
     with pytest.raises(_typer.Exit):
-        vpn_cmd._save_conf("absent/bob", "PrivateKey = X")
+        vpn_cmd._save_conf("absent/bob", "PrivateKey = X", "consigne")
     assert list(dossier.iterdir()) == []
 
 
@@ -1113,25 +1113,6 @@ def test_write_conf_without_fchmod_windows(tmp_path, monkeypatch):
     assert ((tmp_path / "bob.conf").stat().st_mode & 0o777) == 0o600
 
 
-def test_write_conf_delegated_file_is_not_emptied(tmp_path, monkeypatch):
-    """Fichier d'un autre propriétaire ouvert par le groupe : droits non
-    modifiables, la config est écrite quand même (rien n'est vidé avant)."""
-    import os as _os
-
-    from cetic.commands import vpn as vpn_cmd
-
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / "wg0.conf").write_text("ANCIENNE", encoding="utf-8")
-    (tmp_path / "wg0.conf").chmod(0o660)  # `root:wg` 0660 : lisible par le groupe seul
-
-    def refus(*_a, **_k):
-        raise PermissionError(1, "Operation not permitted")
-
-    monkeypatch.setattr(_os, "fchmod", refus)
-    vpn_cmd._write_conf("wg0", "NOUVELLE")
-    assert (tmp_path / "wg0.conf").read_text(encoding="utf-8") == "NOUVELLE"
-
-
 def test_write_conf_world_readable_file_goes_to_the_fallback(tmp_path, monkeypatch, runner, mock_api):
     """Fichier resté lisible par tous (vfat, 0644 d'un autre propriétaire) :
     rien n'y est écrit, la config part dans le fichier de secours 0600."""
@@ -1160,29 +1141,6 @@ def test_write_conf_world_readable_file_goes_to_the_fallback(tmp_path, monkeypat
     assert len(secours) == 1
     assert secours[0].read_text(encoding="utf-8") == "PrivateKey = X"
     assert (secours[0].stat().st_mode & 0o777) == 0o600
-
-
-def test_write_conf_group_readable_file_is_written_with_its_real_mode(tmp_path, monkeypatch, runner, mock_api):
-    """Fichier lisible par son groupe seul (`root:wg` 0660) : écrit, mode réel annoncé."""
-    import os as _os
-
-    monkeypatch.chdir(tmp_path)
-    conf = tmp_path / "bob.conf"
-    conf.write_text("ANCIENNE", encoding="utf-8")
-    conf.chmod(0o660)
-
-    def refus(*_a, **_k):
-        raise PermissionError(1, "Operation not permitted")
-
-    monkeypatch.setattr(_os, "fchmod", refus)
-    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
-        return_value=httpx.Response(200, json={"config": "PrivateKey = X", "peer_type": "client"})
-    )
-    result = runner.invoke(app, ["vpn", "config", GW_ID, PEER_ID, "--name", "bob"])
-    assert result.exit_code == 0, result.output
-    assert conf.read_text(encoding="utf-8") == "PrivateKey = X"
-    sortie = " ".join(result.stdout.split())
-    assert "0660" in sortie and "readable by its group" in sortie
 
 
 def test_peer_add_sovereign_without_config_says_the_key_is_lost(runner, mock_api):
@@ -1361,7 +1319,7 @@ def test_ctrl_c_during_reveal_gives_the_advice(runner, mock_api, monkeypatch):
 
     monkeypatch.setattr(vpn_cmd.client, "post", interrompu)
     result = runner.invoke(app, ["vpn", "config", GW_ID, PEER_ID])
-    assert result.exit_code == 1
+    assert result.exit_code == 130
     assert "410" in result.stdout
 
 
@@ -1388,4 +1346,123 @@ def test_list_cell_with_markup_does_not_crash(runner, mock_api):
         200, json=[{"id": GW_ID, "name": "gw", "status": "active", "region": "RNN",
                     "endpoint_host": ["a[/red]"]}]))
     result = runner.invoke(app, ["vpn", "gateway", "list"])
+    assert result.exit_code == 0, result.output
+
+
+
+@pytest.mark.parametrize("mode", [0o660, 0o620, 0o602, 0o700])
+def test_write_conf_only_into_a_private_file(tmp_path, monkeypatch, mode):
+    """Clé privée écrite SEULEMENT dans un fichier 0600 de l'utilisateur :
+    droits non modifiables (fichier d'un autre, vfat) = fichier intact, refus."""
+    import os as _os
+
+    from cetic.commands import vpn as vpn_cmd
+
+    if _os.name == "nt":
+        pytest.skip("droits POSIX")
+    monkeypatch.chdir(tmp_path)
+    conf = tmp_path / "wg0.conf"
+    conf.write_text("ANCIENNE", encoding="utf-8")
+    conf.chmod(mode)
+    monkeypatch.setattr(_os, "fchmod", lambda *_a: (_ for _ in ()).throw(PermissionError(1, "EPERM")))
+    with pytest.raises(PermissionError):
+        vpn_cmd._write_conf("wg0", "NOUVELLE")
+    conf.chmod(0o600)
+    assert conf.read_text(encoding="utf-8") == "ANCIENNE"
+
+
+def test_write_conf_refuses_a_file_owned_by_someone_else(tmp_path, monkeypatch):
+    import os as _os
+
+    from cetic.commands import vpn as vpn_cmd
+
+    if _os.name == "nt":
+        pytest.skip("droits POSIX")
+    monkeypatch.chdir(tmp_path)
+    conf = tmp_path / "wg0.conf"
+    conf.write_text("ANCIENNE", encoding="utf-8")
+    conf.chmod(0o600)
+    monkeypatch.setattr(_os, "geteuid", lambda: _os.getuid() + 1)
+    with pytest.raises(PermissionError):
+        vpn_cmd._write_conf("wg0", "NOUVELLE")
+    assert conf.read_text(encoding="utf-8") == "ANCIENNE"
+
+
+def test_write_conf_ctrl_c_during_write_leaves_no_partial_key(tmp_path, monkeypatch):
+    import os as _os
+
+    from cetic.commands import vpn as vpn_cmd
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "bob.conf").write_text("ANCIENNE", encoding="utf-8")
+    vraie_write = _os.write
+    appels = {"n": 0}
+
+    def write_puis_ctrl_c(fd, data):
+        appels["n"] += 1
+        if appels["n"] == 1:
+            return vraie_write(fd, data[:10])
+        raise KeyboardInterrupt()
+
+    monkeypatch.setattr(_os, "write", write_puis_ctrl_c)
+    with pytest.raises(KeyboardInterrupt):
+        vpn_cmd._write_conf("bob", "[Interface]\nPrivateKey = SECRET\n")
+    assert (tmp_path / "bob.conf").read_bytes() == b""
+
+
+def test_write_conf_failure_keeps_a_dangling_symlink(tmp_path, monkeypatch):
+    import errno
+    import os as _os
+
+    from cetic.commands import vpn as vpn_cmd
+
+    monkeypatch.chdir(tmp_path)
+    cible = tmp_path / "etc" / "wg0.conf"
+    cible.parent.mkdir()
+    (tmp_path / "wg0.conf").symlink_to(cible)
+    monkeypatch.setattr(_os, "write", lambda *_a: (_ for _ in ()).throw(OSError(errno.ENOSPC, "plein")))
+    with pytest.raises(OSError):
+        vpn_cmd._write_conf("wg0", "PrivateKey = X")
+    assert (tmp_path / "wg0.conf").is_symlink()
+    assert not cible.exists()
+
+
+def test_save_conf_last_resort_gives_the_full_command(tmp_path, monkeypatch, capsys):
+    import tempfile
+
+    from cetic.commands import vpn as vpn_cmd
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(vpn_cmd, "_write_conf", lambda *_a: (_ for _ in ()).throw(OSError(13, "refus")))
+    monkeypatch.setattr(tempfile, "mkstemp", lambda **_k: (_ for _ in ()).throw(OSError(13, "refus")))
+    monkeypatch.setattr(vpn_cmd, "_peut_afficher_un_secret", lambda: False)
+    with pytest.raises(vpn_cmd.typer.Exit):
+        vpn_cmd._save_conf("bob", "PrivateKey = X", "Run `cetic vpn rotate GW P --managed`")
+    assert "cetic vpn rotate GW P --managed" in " ".join(capsys.readouterr().err.split())
+
+
+def test_5xx_on_peer_add_does_not_say_retry(runner, mock_api):
+    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers").mock(
+        return_value=httpx.Response(502, json={"detail": "upstream"})
+    )
+    result = runner.invoke(app, ["vpn", "peer", "add", GW_ID, "bob", "--managed"])
+    assert result.exit_code == 1
+    assert "Retry later" not in result.stdout
+
+
+def test_gateway_get_escapes_keys(runner, mock_api):
+    gw = {"id": GW_ID, "name": "gw", "labels[/red]": "x"}
+    mock_api.get(f"/v1/vpn/gateways/{GW_ID}").mock(return_value=httpx.Response(200, json=gw))
+    result = runner.invoke(app, ["vpn", "gateway", "get", GW_ID])
+    assert result.exit_code == 0, result.output
+    assert "labels[/red]" in result.stdout
+
+
+def test_policy_set_utf8_bom_file_is_accepted(runner, mock_api, tmp_path):
+    f = tmp_path / "policy.json"
+    f.write_bytes(b"\xef\xbb\xbf" + b'{"groups": {}, "rules": []}')
+    mock_api.put(f"/v1/vpn/gateways/{GW_ID}/policy").mock(
+        return_value=httpx.Response(200, json={"groups": {}, "rules": []})
+    )
+    result = runner.invoke(app, ["vpn", "policy", "set", GW_ID, "--file", str(f)])
     assert result.exit_code == 0, result.output
