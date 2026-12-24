@@ -1012,6 +1012,9 @@ def test_secret_never_printed_in_ci_even_with_a_tty(monkeypatch):
 
     from cetic.commands import vpn as vpn_cmd
 
+    for m in vpn_cmd._MARQUEURS_CI:
+        monkeypatch.delenv(m, raising=False)
+
     monkeypatch.setattr(_sys.stdin, "isatty", lambda: True, raising=False)
     monkeypatch.setattr(_sys.stdout, "isatty", lambda: True, raising=False)
     monkeypatch.setenv("CI", "true")
@@ -1285,6 +1288,10 @@ def test_write_conf_failure_leaves_no_partial_key(tmp_path, monkeypatch):
 
 def test_ci_false_is_not_ci(monkeypatch):
     from cetic.commands import vpn as vpn_cmd
+
+    # Le job de CI lui-même pose ses marqueurs (`GITHUB_ACTIONS`…).
+    for m in vpn_cmd._MARQUEURS_CI:
+        monkeypatch.delenv(m, raising=False)
 
     for valeur, attendu in (("false", False), ("0", False), ("", False), ("true", True), ("1", True)):
         monkeypatch.setenv("CI", valeur)
