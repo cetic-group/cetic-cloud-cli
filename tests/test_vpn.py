@@ -422,7 +422,7 @@ def test_peer_rm_success(runner, mock_api):
 
 def test_config_download_managed(runner, mock_api, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    mock_api.get(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
+    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
         return_value=httpx.Response(200, json={"config": _config_managed()})
     )
     result = runner.invoke(app, ["vpn", "config", GW_ID, PEER_ID, "--name", "bob"])
@@ -436,7 +436,7 @@ def test_config_download_managed(runner, mock_api, tmp_path, monkeypatch):
 
 def test_config_download_site_hint(runner, mock_api, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    mock_api.get(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
+    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
         return_value=httpx.Response(
             200, json={"config": _config_managed(), "peer_type": "site"}
         )
@@ -448,7 +448,7 @@ def test_config_download_site_hint(runner, mock_api, tmp_path, monkeypatch):
 
 
 def test_config_download_409_sovereign(runner, mock_api):
-    mock_api.get(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
+    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
         return_value=httpx.Response(409, json={"detail": "Clé inconnue du serveur — rotation requise."})
     )
     result = runner.invoke(app, ["vpn", "config", GW_ID, PEER_ID])
@@ -457,12 +457,56 @@ def test_config_download_409_sovereign(runner, mock_api):
 
 
 def test_config_download_410_one_time(runner, mock_api):
-    mock_api.get(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
+    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
         return_value=httpx.Response(410, json={"detail": "Config déjà récupérée."})
     )
     result = runner.invoke(app, ["vpn", "config", GW_ID, PEER_ID])
     assert result.exit_code == 1
     assert "Unavailable" in result.stdout
+
+
+def test_config_download_uses_post(runner, mock_api, tmp_path, monkeypatch):
+    """Plateforme #2575 : la révélation passe par POST, le GET n'est pas appelé."""
+    monkeypatch.chdir(tmp_path)
+    route_post = mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
+        return_value=httpx.Response(200, json={"config": _config_managed()})
+    )
+    route_get = mock_api.get(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
+        return_value=httpx.Response(200, json={"config": _config_managed()})
+    )
+    result = runner.invoke(app, ["vpn", "config", GW_ID, PEER_ID, "--name", "bob"])
+    assert result.exit_code == 0, result.stdout
+    assert route_post.call_count == 1
+    assert route_get.call_count == 0
+
+
+def test_config_download_falls_back_to_get_on_old_platform(runner, mock_api, tmp_path, monkeypatch):
+    """Plateforme antérieure à #2575 : POST inconnu (405), repli sur le GET."""
+    monkeypatch.chdir(tmp_path)
+    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
+        return_value=httpx.Response(405, json={"detail": "Method Not Allowed"})
+    )
+    route_get = mock_api.get(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
+        return_value=httpx.Response(200, json={"config": _config_managed()})
+    )
+    result = runner.invoke(app, ["vpn", "config", GW_ID, PEER_ID, "--name", "bob"])
+    assert result.exit_code == 0, result.stdout
+    assert route_get.call_count == 1
+    assert Path(tmp_path / "bob.conf").is_file()
+
+
+def test_config_download_403_explains_the_permission(runner, mock_api):
+    route_get = mock_api.get(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
+        return_value=httpx.Response(200, json={"config": "ne doit pas servir"})
+    )
+    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
+        return_value=httpx.Response(403, json={"detail": "Forbidden"})
+    )
+    result = runner.invoke(app, ["vpn", "config", GW_ID, PEER_ID])
+    assert result.exit_code == 1
+    assert "vpn:GetPeerConfig" in result.stdout
+    # Un refus n'est jamais contourné par l'ancienne route.
+    assert route_get.call_count == 0
 
 
 # ---------------------------------------------------------------------------

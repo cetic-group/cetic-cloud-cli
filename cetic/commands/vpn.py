@@ -509,12 +509,27 @@ def config_download(
         None, "--name", help=tr("Name of the .conf file (<peer_id> otherwise).")
     ),
 ) -> None:
+    path_config = f"{VPN_PATH}/{gateway_id}/peers/{peer_id}/config"
     try:
-        resp = client.get(f"{VPN_PATH}/{gateway_id}/peers/{peer_id}/config")
+        try:
+            # POST : la révélation consomme celle d'un peer `one_time`
+            # (plateforme #2575).
+            resp = client.post(path_config, json={})
+        except client.APIError as e:
+            if e.status_code != 405:
+                raise
+            # Plateforme antérieure à #2575 : seul le GET existe.
+            resp = client.get(path_config)
     except client.APIError as e:
+        if e.status_code == 403:
+            rprint("[red]" + tr("Error: {message}").format(message=tr(
+                "Access denied: the configuration contains the private key of the peer. "
+                "It requires the vpn:GetPeerConfig permission (Member or VpnViewer role); "
+                "the read-only role and read API keys are refused.")) + "[/red]")
+            raise typer.Exit(1) from e
         raise _bail(e) from e
 
-    config = resp.get("config")
+    config = (resp or {}).get("config")
     if not config:
         rprint("[red]" + tr("Error: no configuration returned.") + "[/red]")
         raise typer.Exit(1)

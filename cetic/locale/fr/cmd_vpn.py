@@ -146,6 +146,12 @@ MESSAGES: dict[str, str] = {
         "ne connaît pas la clé privée : il faut alors utiliser `cetic vpn rotate`.",
     "Name of the .conf file (<peer_id> otherwise).": "Nom du fichier .conf (sinon <peer_id>).",
     "Error: no configuration returned.": "Erreur : aucune configuration retournée.",
+    "Access denied: the configuration contains the private key of the peer. "
+    "It requires the vpn:GetPeerConfig permission (Member or VpnViewer role); "
+    "the read-only role and read API keys are refused.":
+        "Accès refusé : la configuration contient la clé privée du peer. Il faut "
+        "la permission vpn:GetPeerConfig (rôle Member ou VpnViewer) ; le rôle de "
+        "lecture seule et les clés d'API read sont refusés.",
     "Renew the key of a peer and rewrite its configuration.\n\n"
     "Sovereign mode (default): generates a new key pair locally and sends the new "
     "public key. `--managed` mode: the platform generates the new key pair.":
