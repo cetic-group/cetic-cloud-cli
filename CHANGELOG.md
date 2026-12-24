@@ -23,15 +23,18 @@
   cannot be written: it is saved in a `0600` file of the temporary directory,
   or printed only to an interactive terminal outside CI (`CI` unset). `peer
   add` shows the peer ID before writing the file.
-- `cetic vpn rotate` and `cetic vpn peer add`: a lost or unexpected response
-  no longer ends in a traceback; the CLI says the key may already be renewed,
-  or the peer already created.
-- The `.conf` file is written atomically when possible (temporary file next to
-  the target, symbolic link resolved): a failure while writing (disk full) no
-  longer empties an existing file. It is still written in place for a file with
-  hard links, or in a directory where only the existing file is writable.
-- `cetic vpn`: a server detail or a file name holding brackets is no longer
-  read as Rich markup (text dropped, or a crash on a closing tag).
+- `cetic vpn rotate` and `cetic vpn peer add`: a lost, unexpected or empty
+  response no longer ends in a traceback; the CLI says the key may already be
+  renewed, or the peer already created (and, in sovereign mode, that its local
+  private key is lost and `cetic vpn rotate` makes it usable).
+- `cetic vpn config` answered `410` (configuration already retrieved) now says
+  to run `cetic vpn rotate GATEWAY PEER_ID`.
+- An existing `.conf` file is switched to mode `0600` before the private key is
+  written to it (it was restricted only afterwards). The file is still written
+  in place, so its owner, ACLs, links and a bind mount keep working.
+- `cetic vpn`: a server detail, a file name or a name returned by the platform
+  (gateway, VPC, peer) holding brackets is no longer read as Rich markup (text
+  dropped, or a crash on a closing tag).
 
 ## v3.0.0 (2026-12-23)
 

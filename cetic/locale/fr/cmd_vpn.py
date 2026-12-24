@@ -145,7 +145,6 @@ MESSAGES: dict[str, str] = {
         "En mode souverain (clé générée localement) ou `--no-store`, la plateforme "
         "ne connaît pas la clé privée : il faut alors utiliser `cetic vpn rotate`.",
     "Name of the .conf file (<peer_id> otherwise).": "Nom du fichier .conf (sinon <peer_id>).",
-    "Error: no configuration returned.": "Erreur : aucune configuration retournée.",
     "Access denied: {detail}": "Accès refusé : {detail}",
     "If the refusal comes from the role: the configuration contains the private "
     "key of the peer and is refused to the read-only role, hence to viewer "
@@ -156,6 +155,13 @@ MESSAGES: dict[str, str] = {
         "clés d'API read et write, quel que soit le rôle ajouté. Y accèdent les "
         "membres member ou admin, le propriétaire et les clés d'API admin.",
     "unexpected response from the platform.": "réponse inattendue de la plateforme.",
+    "no configuration returned.": "aucune configuration retournée.",
+    "If it is listed, its private key was generated locally and is lost: run "
+    "`cetic vpn rotate {gateway} PEER_ID` to use it.":
+        "S'il est listé, sa clé privée, générée localement, est perdue : lancez "
+        "`cetic vpn rotate {gateway} PEER_ID` pour l'utiliser.",
+    "Run `cetic vpn rotate {gateway} {peer}` to get a new configuration.":
+        "Lancez `cetic vpn rotate {gateway} {peer}` pour obtenir une nouvelle configuration.",
     "The peer may already be created: check with `cetic vpn peer list {gateway}` "
     "before trying again.":
         "Le peer est peut-être déjà créé : vérifiez avec `cetic vpn peer list {gateway}` "
