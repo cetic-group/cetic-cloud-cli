@@ -29,6 +29,7 @@ Sous-commandes :
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 from pathlib import Path
@@ -40,10 +41,9 @@ from rich import print as rprint
 from rich.markup import escape
 
 from cetic import client
-from cetic.commands._render import render_list, render_one
 from cetic._auth_hint import NON_AUTHENTIFIE
+from cetic.commands._render import render_list, render_one
 from cetic.i18n import tr
-
 
 VPN_PATH = "/v1/vpn/gateways"
 
@@ -117,17 +117,67 @@ def _generate_keypair() -> tuple[str, str]:
 
 
 def _write_conf(name: str, config: str) -> Path:
-    """Écrit la config VPN dans <name>.conf (mode 0600) et retourne le chemin."""
+    """Écrit la config VPN dans <name>.conf (mode 0600) et retourne le chemin.
+
+    Écriture atomique : fichier temporaire 0600 dans le même dossier, puis
+    `os.replace`. Un échec en cours d'écriture (disque plein) laisse intact un
+    `<name>.conf` existant au lieu de le vider."""
+    import tempfile
+
     path = Path(f"{name}.conf")
-    # Crée le fichier avec des permissions restrictives dès l'ouverture.
-    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(config)
-    finally:
-        # Garantit 0600 même si le fichier préexistait avec d'autres droits.
-        os.chmod(str(path), 0o600)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
     return path
+
+
+def _save_conf(name: str, config: str) -> Path:
+    """`_write_conf`, sans jamais perdre une configuration déjà rendue.
+
+    Le serveur a déjà agi (révélation consommée, peer créé, clé renouvelée) :
+    si `<name>.conf` ne s'écrit pas, la config part dans un fichier 0600 du
+    dossier temporaire ; à défaut, sur la sortie standard SEULEMENT si c'est
+    un terminal (jamais dans un journal de CI). Sort toujours en erreur."""
+    import tempfile
+
+    try:
+        return _write_conf(name, config)
+    except OSError as e:
+        rprint("[red]" + tr("Error: {message}").format(message=tr(
+            "cannot write {file} ({error}).").format(
+                file=escape(f"{name}.conf"), error=escape(e.strerror or type(e).__name__)))
+            + "[/red]", file=sys.stderr)
+        try:
+            fd, secours = tempfile.mkstemp(prefix="cetic-vpn-", suffix=".conf")
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(config)
+            os.chmod(secours, 0o600)
+        except OSError:
+            if sys.stdout.isatty():
+                rprint(tr(
+                    "The configuration is printed below: save it now, it may not be "
+                    "returned again."), file=sys.stderr)
+                sys.stdout.write(config if config.endswith("\n") else config + "\n")
+            else:
+                rprint(tr(
+                    "The configuration could not be saved. If it cannot be downloaded "
+                    "again, run `cetic vpn rotate` to get a new one."), file=sys.stderr)
+            raise typer.Exit(1) from e
+        rprint(tr(
+            "Configuration saved instead in [cyan]{path}[/cyan] (mode 0600): move it, "
+            "it may not be returned again.").format(path=escape(secours)), file=sys.stderr)
+        raise typer.Exit(1) from e
 
 
 def _parse_site_cidrs(values: list[str]) -> list[str]:
@@ -154,7 +204,7 @@ def _print_usage_hint(path: Path, peer_type: str) -> None:
         rprint("  " + tr(
             "[bold]Site-to-site:[/bold] deploy [cyan]{path}[/cyan] on your remote "
             "WireGuard-compatible router/firewall (the site end)."
-        ).format(path=path))
+        ).format(path=escape(str(path))))
         rprint("  " + tr(
             "On this device, enable IP routing (IP forwarding) and "
             "route your LAN / VNet through the tunnel."
@@ -163,7 +213,7 @@ def _print_usage_hint(path: Path, peer_type: str) -> None:
         rprint("  " + tr(
             "Import [cyan]{path}[/cyan] into the [bold]WireGuard[/bold] app "
             "(Windows / macOS / Linux / iOS / Android) to connect to your private VPN."
-        ).format(path=path))
+        ).format(path=escape(str(path))))
         rprint(
             "  " + tr("Download the app:") + " "
             "[link=https://www.wireguard.com/install/]https://www.wireguard.com/install/[/link]"
@@ -445,11 +495,11 @@ def peer_add(
     if local_private_key is not None:
         config = config.replace(LOCAL_KEY_PLACEHOLDER, local_private_key)
 
-    path = _write_conf(name, config)
+    path = _save_conf(name, config)
     rprint("[green]✓[/green] " + tr(
         "Peer created: [bold]{name}[/bold] ([dim]{id}[/dim], IP {ip})"
     ).format(name=peer["name"], id=peer["id"], ip=peer.get("ip", "?")))
-    rprint("  " + tr("Configuration written: [cyan]{path}[/cyan] (mode 0600)").format(path=path))
+    rprint("  " + tr("Configuration written: [cyan]{path}[/cyan] (mode 0600)").format(path=escape(str(path))))
     if managed and one_time:
         rprint("  [yellow]" + tr(
             "One-time download: keep this file, it cannot be downloaded again."
@@ -539,13 +589,14 @@ def config_download(
                     "with the member or admin role, the owner and admin API keys have access."))
             raise typer.Exit(1) from e
         raise _bail(e) from e
-    except (httpx.ConnectError, httpx.ConnectTimeout, httpx.UnsupportedProtocol) as e:
+    except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError,
+            httpx.UnsupportedProtocol, httpx.LocalProtocolError) as e:
         # La requête n'a jamais atteint la plateforme : rien n'est consommé.
         rprint("[red]" + tr("Error: {message}").format(message=tr(
             "the platform could not be reached ({error}).").format(error=type(e).__name__))
             + "[/red]")
         raise typer.Exit(1) from e
-    except (httpx.RequestError, ValueError) as e:
+    except (httpx.RequestError, json.JSONDecodeError, UnicodeDecodeError) as e:
         # Requête partie, réponse perdue ou illisible (délai, coupure, corps
         # corrompu ou non JSON) : la plateforme a pu consommer la révélation.
         rprint("[red]" + tr("Error: {message}").format(message=tr(
@@ -555,25 +606,24 @@ def config_download(
             "attempt answers 410, run `cetic vpn rotate` to get a new one."))
         raise typer.Exit(1) from e
 
-    config = (resp or {}).get("config")
+    if not isinstance(resp, dict):
+        # 2xx au JSON valide mais qui n'est pas un objet (proxy, plateforme
+        # boguée) : même cas qu'une réponse illisible.
+        rprint("[red]" + tr("Error: {message}").format(message=tr(
+            "the request did not complete ({error}).").format(error=type(resp).__name__))
+            + "[/red]")
+        rprint(tr(
+            "For a one-time peer, the configuration may already be consumed: if a new "
+            "attempt answers 410, run `cetic vpn rotate` to get a new one."))
+        raise typer.Exit(1)
+    config = resp.get("config")
     if not config:
         rprint("[red]" + tr("Error: no configuration returned.") + "[/red]")
         raise typer.Exit(1)
 
     out_name = name or peer_id
-    try:
-        path = _write_conf(out_name, config)
-    except OSError as e:
-        # La révélation est peut-être consommée : ne pas perdre la config.
-        rprint("[red]" + tr("Error: {message}").format(message=tr(
-            "cannot write {file} ({error}).").format(
-                file=escape(f"{out_name}.conf"), error=escape(e.strerror or type(e).__name__)))
-            + "[/red]")
-        rprint(tr(
-            "The configuration is printed below: save it now, a one-time peer will not "
-            "return it again."), file=sys.stderr)
-        sys.stdout.write(config if config.endswith("\n") else config + "\n")
-        raise typer.Exit(1) from e
+    # La révélation est peut-être consommée : ne jamais perdre la config.
+    path = _save_conf(out_name, config)
     rprint("[green]✓[/green] " + tr("Configuration written: [cyan]{path}[/cyan] (mode 0600)").format(
         path=escape(str(path))))
     _print_usage_hint(path, resp.get("peer_type") or "client")
@@ -622,10 +672,10 @@ def rotate(
         config = config.replace(LOCAL_KEY_PLACEHOLDER, local_private_key)
 
     out_name = name or peer_id
-    path = _write_conf(out_name, config)
+    path = _save_conf(out_name, config)
     rprint("[green]✓[/green] " + tr(
         "Key renewed. Configuration written: [cyan]{path}[/cyan] (mode 0600)"
-    ).format(path=path))
+    ).format(path=escape(str(path))))
     _print_usage_hint(path, resp.get("peer_type") or "client")
 
 
@@ -642,7 +692,6 @@ def policy_get(
         doc = client.get(f"{VPN_PATH}/{gateway_id}/policy")
     except client.APIError as e:
         raise _bail(e) from e
-    import json
 
     # Sortie JSON brute exploitable (>> fichier, jq, etc.).
     print(json.dumps(doc, ensure_ascii=False, indent=2))  # noqa: T201
@@ -658,8 +707,6 @@ def policy_set(
         None, "--file", "-f", help=tr("JSON policy file (read from stdin otherwise).")
     ),
 ) -> None:
-    import json
-
     if file is not None:
         path = Path(file)
         if not path.is_file():

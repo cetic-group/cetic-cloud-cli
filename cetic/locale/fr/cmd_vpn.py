@@ -158,10 +158,18 @@ MESSAGES: dict[str, str] = {
     "the platform could not be reached ({error}).":
         "la plateforme est injoignable ({error}).",
     "cannot write {file} ({error}).": "impossible d'écrire {file} ({error}).",
-    "The configuration is printed below: save it now, a one-time peer will not "
-    "return it again.":
-        "La configuration est affichée ci-dessous : sauvegardez-la maintenant, un peer "
-        "à usage unique ne la rendra plus.",
+    "The configuration is printed below: save it now, it may not be "
+    "returned again.":
+        "La configuration est affichée ci-dessous : sauvegardez-la maintenant, elle ne "
+        "sera peut-être plus rendue.",
+    "The configuration could not be saved. If it cannot be downloaded "
+    "again, run `cetic vpn rotate` to get a new one.":
+        "La configuration n'a pas pu être sauvegardée. Si elle ne peut plus être "
+        "téléchargée, lancez `cetic vpn rotate` pour en obtenir une nouvelle.",
+    "Configuration saved instead in [cyan]{path}[/cyan] (mode 0600): move it, "
+    "it may not be returned again.":
+        "Configuration sauvegardée à la place dans [cyan]{path}[/cyan] (mode 0600) : "
+        "déplacez-la, elle ne sera peut-être plus rendue.",
     "the request did not complete ({error}).": "la requête n'a pas abouti ({error}).",
     "For a one-time peer, the configuration may already be consumed: if a new "
     "attempt answers 410, run `cetic vpn rotate` to get a new one.":

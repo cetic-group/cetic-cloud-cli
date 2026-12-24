@@ -14,13 +14,18 @@
   `write` API keys, whatever role is added. A lost or unreadable response says
   that a one-time configuration may already be consumed, and to run
   `cetic vpn rotate` if a new attempt answers `410`; an unreachable platform
-  does not. If the `.conf` file cannot be written, the configuration is
-  printed instead of being lost.
+  does not.
 
 ### Fixed
 
-- `cetic vpn`: a server detail holding brackets is no longer read as Rich
-  markup (text dropped, or a crash on a closing tag).
+- `cetic vpn config`, `cetic vpn rotate` and `cetic vpn peer create` no longer
+  lose a configuration the platform already returned when the `.conf` file
+  cannot be written: it is saved in a `0600` file of the temporary directory,
+  or printed only when the standard output is a terminal (never in a CI log).
+- The `.conf` file is written atomically: a failure while writing (disk full)
+  no longer empties an existing file of the same name.
+- `cetic vpn`: a server detail or a file name holding brackets is no longer
+  read as Rich markup (text dropped, or a crash on a closing tag).
 
 ## v3.0.0 (2026-12-23)
 

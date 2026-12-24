@@ -13,9 +13,9 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import pytest
 
 from cetic.main import app
-
 
 GW_ID = "11111111-2222-3333-4444-555555555555"
 PEER_ID = "99999999-8888-7777-6666-555555555555"
@@ -749,16 +749,111 @@ def test_config_download_unreadable_body_explains_one_time(runner, mock_api):
     assert "Traceback" not in result.stdout
 
 
-def test_config_download_write_failure_prints_the_config(runner, mock_api, tmp_path, monkeypatch):
-    """Fichier impossible à écrire : la config est affichée, pas perdue."""
+def _secours(monkeypatch, tmp_path) -> Path:
+    import tempfile
+
+    dossier = tmp_path / "secours"
+    dossier.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(dossier))
+    return dossier
+
+
+def test_config_download_write_failure_saves_a_fallback_file(runner, mock_api, tmp_path, monkeypatch):
+    """Fichier impossible à écrire : la config part dans un fichier 0600 du
+    dossier temporaire, jamais sur une sortie qui n'est pas un terminal."""
     monkeypatch.chdir(tmp_path)
+    dossier = _secours(monkeypatch, tmp_path)
     mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
         return_value=httpx.Response(200, json={"config": _config_managed()})
     )
     result = runner.invoke(app, ["vpn", "config", GW_ID, PEER_ID, "--name", "absent/bob"])
     assert result.exit_code == 1
-    assert "[Interface]" in result.stdout
-    assert "absent/bob.conf" in result.stdout
+    assert "absent/bob.conf" in result.output
+    fichiers = list(dossier.glob("cetic-vpn-*.conf"))
+    assert len(fichiers) == 1
+    assert (fichiers[0].stat().st_mode & 0o777) == 0o600
+    assert fichiers[0].read_text(encoding="utf-8") == _config_managed()
+    assert "PrivateKey" not in result.output
+
+
+def test_config_download_no_fallback_and_no_tty_does_not_leak_the_key(
+    runner, mock_api, tmp_path, monkeypatch,
+):
+    monkeypatch.chdir(tmp_path)
+    import tempfile
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "inexistant"))
+    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
+        return_value=httpx.Response(200, json={"config": _config_managed()})
+    )
+    result = runner.invoke(app, ["vpn", "config", GW_ID, PEER_ID, "--name", "absent/bob"])
+    assert result.exit_code == 1
+    assert "PrivateKey" not in result.output
+    assert "cetic vpn rotate" in result.output
+
+
+def test_write_conf_failure_keeps_the_existing_file(tmp_path, monkeypatch):
+    """Écriture atomique : un échec en cours d'écriture ne vide pas l'ancien .conf."""
+    import os as _os
+
+    from cetic.commands import vpn as vpn_cmd
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "bob.conf").write_text("ANCIENNE", encoding="utf-8")
+
+    def disque_plein(*_a, **_k):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(_os, "fsync", disque_plein)
+    with pytest.raises(OSError):
+        vpn_cmd._write_conf("bob", "NOUVELLE")
+    assert (tmp_path / "bob.conf").read_text(encoding="utf-8") == "ANCIENNE"
+    assert [p.name for p in tmp_path.iterdir()] == ["bob.conf"]
+
+
+def test_rotate_write_failure_saves_a_fallback_file(runner, mock_api, tmp_path, monkeypatch):
+    """La clé est déjà renouvelée côté serveur : la config n'est pas perdue."""
+    monkeypatch.chdir(tmp_path)
+    dossier = _secours(monkeypatch, tmp_path)
+    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/rotate").mock(
+        return_value=httpx.Response(200, json={"config": _config_managed(), "public_key": "N=="})
+    )
+    result = runner.invoke(app, ["vpn", "rotate", GW_ID, PEER_ID, "--managed", "--name", "absent/x"])
+    assert result.exit_code == 1
+    assert len(list(dossier.glob("cetic-vpn-*.conf"))) == 1
+
+
+def test_config_download_non_object_json_explains_one_time(runner, mock_api):
+    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
+        return_value=httpx.Response(200, json=["inattendu"])
+    )
+    result = runner.invoke(app, ["vpn", "config", GW_ID, PEER_ID])
+    assert result.exit_code == 1
+    assert "cetic vpn rotate" in result.stdout
+    assert "Traceback" not in result.output
+
+
+def test_config_download_proxy_error_does_not_suggest_rotation(runner, mock_api):
+    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
+        side_effect=httpx.ProxyError("proxy")
+    )
+    result = runner.invoke(app, ["vpn", "config", GW_ID, PEER_ID])
+    assert result.exit_code == 1
+    assert "ProxyError" in result.stdout
+    assert "cetic vpn rotate" not in result.stdout
+
+
+def test_config_download_markup_in_file_name_is_escaped(runner, mock_api, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
+        return_value=httpx.Response(200, json={"config": _config_managed()})
+    )
+    _secours(monkeypatch, tmp_path)
+    result = runner.invoke(app, ["vpn", "config", GW_ID, PEER_ID, "--name", "x[red]"])
+    assert result.exit_code == 0, result.output
+    # Sans échappement, `[red]` serait lu comme une balise et disparaîtrait.
+    assert "x[red].conf" in result.stdout
+    assert (tmp_path / "x[red].conf").is_file()
 
 
 def test_config_download_403_detail_is_not_rich_markup(runner, mock_api):
