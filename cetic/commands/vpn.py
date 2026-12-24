@@ -37,6 +37,7 @@ from typing import Any
 import httpx
 import typer
 from rich import print as rprint
+from rich.markup import escape
 
 from cetic import client
 from cetic.commands._render import render_list, render_one
@@ -74,17 +75,18 @@ def _format_api_error(e: client.APIError) -> str:
         return tr("Access denied: insufficient permissions to manage the VPN.")
     if e.status_code == 404:
         return tr("VPN resource not found.")
+    # Détail du serveur échappé : il est rendu dans une chaîne à balises Rich.
     if e.status_code == 409:
-        return tr("Conflict: {detail}").format(detail=e.detail)
+        return tr("Conflict: {detail}").format(detail=escape(e.detail or ""))
     if e.status_code == 410:
-        return tr("Unavailable: {detail}").format(detail=e.detail)
+        return tr("Unavailable: {detail}").format(detail=escape(e.detail or ""))
     if e.status_code == 422:
-        return tr("Invalid data: {detail}").format(detail=e.detail)
+        return tr("Invalid data: {detail}").format(detail=escape(e.detail or ""))
     if e.status_code == 429:
         return tr("Too many requests: rate limit exceeded. Retry in a few seconds.")
     if e.status_code >= 500:
         return tr("Server error ({status}). Retry later.").format(status=e.status_code)
-    return e.detail or tr("HTTP error {status}").format(status=e.status_code)
+    return escape(e.detail) if e.detail else tr("HTTP error {status}").format(status=e.status_code)
 
 
 def _bail(e: client.APIError) -> typer.Exit:
@@ -511,6 +513,7 @@ def config_download(
     ),
 ) -> None:
     path_config = f"{VPN_PATH}/{gateway_id}/peers/{peer_id}/config"
+    repli_get = False
     try:
         try:
             # POST : la révélation consomme celle d'un peer `one_time`
@@ -520,23 +523,31 @@ def config_download(
             if e.status_code != 405:
                 raise
             # Plateforme antérieure à #2575 : seul le GET existe.
+            repli_get = True
             resp = client.get(path_config)
     except client.APIError as e:
         if e.status_code == 403:
             # Le détail du serveur reste affiché : un 403 peut avoir une autre
             # cause (Deny d'un rôle personnalisé, organisation bloquée).
             rprint("[red]" + tr("Error: {message}").format(message=tr(
-                "Access denied: {detail}").format(detail=e.detail or "403")) + "[/red]")
-            rprint(tr(
-                "The configuration contains the private key of the peer: it is refused to the "
-                "read-only role, hence to viewer members and to read and write API keys, "
-                "whatever role is added. Members with the member or admin role, the owner "
-                "and admin API keys have access."))
+                "Access denied: {detail}").format(detail=escape(e.detail or "403"))) + "[/red]")
+            if not repli_get:
+                rprint(tr(
+                    "If the refusal comes from the role: the configuration contains the private "
+                    "key of the peer and is refused to the read-only role, hence to viewer "
+                    "members and to read and write API keys, whatever role is added. Members "
+                    "with the member or admin role, the owner and admin API keys have access."))
             raise typer.Exit(1) from e
         raise _bail(e) from e
-    except httpx.TransportError as e:
-        # La plateforme a pu consommer la révélation avant que la réponse ne
-        # se perde : un peer à usage unique répondra alors 410.
+    except (httpx.ConnectError, httpx.ConnectTimeout, httpx.UnsupportedProtocol) as e:
+        # La requête n'a jamais atteint la plateforme : rien n'est consommé.
+        rprint("[red]" + tr("Error: {message}").format(message=tr(
+            "the platform could not be reached ({error}).").format(error=type(e).__name__))
+            + "[/red]")
+        raise typer.Exit(1) from e
+    except (httpx.RequestError, ValueError) as e:
+        # Requête partie, réponse perdue ou illisible (délai, coupure, corps
+        # corrompu ou non JSON) : la plateforme a pu consommer la révélation.
         rprint("[red]" + tr("Error: {message}").format(message=tr(
             "the request did not complete ({error}).").format(error=type(e).__name__)) + "[/red]")
         rprint(tr(
@@ -550,9 +561,21 @@ def config_download(
         raise typer.Exit(1)
 
     out_name = name or peer_id
-    path = _write_conf(out_name, config)
+    try:
+        path = _write_conf(out_name, config)
+    except OSError as e:
+        # La révélation est peut-être consommée : ne pas perdre la config.
+        rprint("[red]" + tr("Error: {message}").format(message=tr(
+            "cannot write {file} ({error}).").format(
+                file=escape(f"{out_name}.conf"), error=escape(e.strerror or type(e).__name__)))
+            + "[/red]")
+        rprint(tr(
+            "The configuration is printed below: save it now, a one-time peer will not "
+            "return it again."), file=sys.stderr)
+        sys.stdout.write(config if config.endswith("\n") else config + "\n")
+        raise typer.Exit(1) from e
     rprint("[green]✓[/green] " + tr("Configuration written: [cyan]{path}[/cyan] (mode 0600)").format(
-        path=path))
+        path=escape(str(path))))
     _print_usage_hint(path, resp.get("peer_type") or "client")
 
 

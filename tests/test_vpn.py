@@ -720,3 +720,75 @@ def test_gateway_detach_ip(runner, mock_api):
     result = runner.invoke(app, ["vpn", "gateway", "detach-ip", GW_ID, "--yes"])
     assert result.exit_code == 0, result.stdout
     assert "detached" in result.stdout
+
+
+# ---------------------------------------------------------------------------
+# config : robustesse une fois la révélation consommée (revue PR #107)
+# ---------------------------------------------------------------------------
+
+
+def test_config_download_connect_error_does_not_suggest_rotation(runner, mock_api):
+    """La requête n'est jamais partie : rien n'est consommé, pas de rotation."""
+    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
+        side_effect=httpx.ConnectError("refused")
+    )
+    result = runner.invoke(app, ["vpn", "config", GW_ID, PEER_ID])
+    assert result.exit_code == 1
+    assert "ConnectError" in result.stdout
+    assert "cetic vpn rotate" not in result.stdout
+
+
+def test_config_download_unreadable_body_explains_one_time(runner, mock_api):
+    """200 au corps non JSON (proxy, WAF) : la révélation a pu être consommée."""
+    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
+        return_value=httpx.Response(200, text="<html>proxy</html>")
+    )
+    result = runner.invoke(app, ["vpn", "config", GW_ID, PEER_ID])
+    assert result.exit_code == 1
+    assert "cetic vpn rotate" in result.stdout
+    assert "Traceback" not in result.stdout
+
+
+def test_config_download_write_failure_prints_the_config(runner, mock_api, tmp_path, monkeypatch):
+    """Fichier impossible à écrire : la config est affichée, pas perdue."""
+    monkeypatch.chdir(tmp_path)
+    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
+        return_value=httpx.Response(200, json={"config": _config_managed()})
+    )
+    result = runner.invoke(app, ["vpn", "config", GW_ID, PEER_ID, "--name", "absent/bob"])
+    assert result.exit_code == 1
+    assert "[Interface]" in result.stdout
+    assert "absent/bob.conf" in result.stdout
+
+
+def test_config_download_403_detail_is_not_rich_markup(runner, mock_api):
+    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
+        return_value=httpx.Response(403, json={"detail": "Deny by role [viewer] [/red]"})
+    )
+    result = runner.invoke(app, ["vpn", "config", GW_ID, PEER_ID])
+    assert result.exit_code == 1
+    assert "[viewer]" in result.stdout
+    assert "Traceback" not in result.stdout
+
+
+def test_config_download_410_detail_is_not_rich_markup(runner, mock_api):
+    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
+        return_value=httpx.Response(410, json={"detail": "déjà lue [/red]"})
+    )
+    result = runner.invoke(app, ["vpn", "config", GW_ID, PEER_ID])
+    assert result.exit_code == 1
+    assert "déjà lue [/red]" in result.stdout
+
+
+def test_config_download_403_on_fallback_get_has_no_role_explanation(runner, mock_api):
+    """Plateforme d'avant #2575 : son 403 ne vient pas du refus de lecture seule."""
+    mock_api.post(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
+        return_value=httpx.Response(405, json={"detail": "Method Not Allowed"})
+    )
+    mock_api.get(f"/v1/vpn/gateways/{GW_ID}/peers/{PEER_ID}/config").mock(
+        return_value=httpx.Response(403, json={"detail": "Forbidden"})
+    )
+    result = runner.invoke(app, ["vpn", "config", GW_ID, PEER_ID])
+    assert result.exit_code == 1
+    assert "Forbidden" in result.stdout
+    assert "read-only" not in result.stdout

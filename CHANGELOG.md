@@ -11,9 +11,16 @@
   `GET` (`405`), the CLI falls back to it; any other refusal is reported as
   is. A `403` keeps the server's detail and explains that the configuration is
   refused to the read-only role, hence to `viewer` members and to `read` and
-  `write` API keys, whatever role is added. A network error says that a
-  one-time configuration may already be consumed, and to run
-  `cetic vpn rotate` if a new attempt answers `410`.
+  `write` API keys, whatever role is added. A lost or unreadable response says
+  that a one-time configuration may already be consumed, and to run
+  `cetic vpn rotate` if a new attempt answers `410`; an unreachable platform
+  does not. If the `.conf` file cannot be written, the configuration is
+  printed instead of being lost.
+
+### Fixed
+
+- `cetic vpn`: a server detail holding brackets is no longer read as Rich
+  markup (text dropped, or a crash on a closing tag).
 
 ## v3.0.0 (2026-12-23)
 

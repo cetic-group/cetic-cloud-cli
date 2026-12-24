@@ -147,14 +147,21 @@ MESSAGES: dict[str, str] = {
     "Name of the .conf file (<peer_id> otherwise).": "Nom du fichier .conf (sinon <peer_id>).",
     "Error: no configuration returned.": "Erreur : aucune configuration retournée.",
     "Access denied: {detail}": "Accès refusé : {detail}",
-    "The configuration contains the private key of the peer: it is refused to the "
-    "read-only role, hence to viewer members and to read and write API keys, "
-    "whatever role is added. Members with the member or admin role, the owner "
-    "and admin API keys have access.":
-        "La configuration contient la clé privée du peer : elle est refusée au rôle "
-        "de lecture seule, donc aux membres viewer et aux clés d'API read et write, "
-        "quel que soit le rôle ajouté. Y accèdent les membres member ou admin, le "
-        "propriétaire et les clés d'API admin.",
+    "If the refusal comes from the role: the configuration contains the private "
+    "key of the peer and is refused to the read-only role, hence to viewer "
+    "members and to read and write API keys, whatever role is added. Members "
+    "with the member or admin role, the owner and admin API keys have access.":
+        "Si le refus vient du rôle : la configuration contient la clé privée du peer "
+        "et elle est refusée au rôle de lecture seule, donc aux membres viewer et aux "
+        "clés d'API read et write, quel que soit le rôle ajouté. Y accèdent les "
+        "membres member ou admin, le propriétaire et les clés d'API admin.",
+    "the platform could not be reached ({error}).":
+        "la plateforme est injoignable ({error}).",
+    "cannot write {file} ({error}).": "impossible d'écrire {file} ({error}).",
+    "The configuration is printed below: save it now, a one-time peer will not "
+    "return it again.":
+        "La configuration est affichée ci-dessous : sauvegardez-la maintenant, un peer "
+        "à usage unique ne la rendra plus.",
     "the request did not complete ({error}).": "la requête n'a pas abouti ({error}).",
     "For a one-time peer, the configuration may already be consumed: if a new "
     "attempt answers 410, run `cetic vpn rotate` to get a new one.":
