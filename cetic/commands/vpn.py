@@ -29,19 +29,24 @@ Sous-commandes :
 """
 from __future__ import annotations
 
+import errno
+import json
+import locale
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
 
+import httpx
 import typer
 from rich import print as rprint
+from rich.markup import escape
 
 from cetic import client
-from cetic.commands._render import render_list, render_one
 from cetic._auth_hint import NON_AUTHENTIFIE
+from cetic.commands._render import render_list, render_one, structured
 from cetic.i18n import tr
-
 
 VPN_PATH = "/v1/vpn/gateways"
 
@@ -66,6 +71,45 @@ app.add_typer(policy_app, name="policy")
 # ---------------------------------------------------------------------------
 
 
+
+_BALISE = re.compile(r"(\\*)(\[[a-z#/@][^[]*?])")
+
+
+def _echapper(texte: str) -> str:
+    """`rich.markup.escape` SANS sa règle de fin : elle double une barre
+    oblique finale pour protéger une balise qui suivrait, or rien ne suit une
+    cellule ni un titre (`gw\\` s'affichait `gw\\\\`)."""
+    return _BALISE.sub(lambda m: f"{m.group(1)}{m.group(1)}\\{m.group(2)}", texte)
+
+
+def _texte_sans_balisage(valeur: Any) -> Any:
+    """Une valeur de cellule : chaîne échappée, conteneur rendu en texte PUIS
+    échappé (échapper les feuilles puis appeler `str()` doublerait les
+    barres obliques, et Rich relirait la balise)."""
+    if isinstance(valeur, str):
+        return _echapper(valeur)
+    if isinstance(valeur, list) and all(isinstance(x, str | int | float) for x in valeur):
+        # Chaîne jointe : `_cell` de `render_list` ferait un `str()` de la
+        # liste (repr, barres obliques doublées, balise relue).
+        return _echapper(", ".join(str(x) for x in valeur)) if valeur else "-"
+    if isinstance(valeur, list | dict):
+        return _echapper(str(valeur))
+    return valeur
+
+
+def _sans_balisage(valeur: Any) -> Any:
+    """Ligne (dict) ou liste de lignes rendue en tableau Rich : les crochets
+    restent du texte (un nom `gw[/red]` faisait planter le rendu).
+    json/yaml : valeur brute."""
+    if structured():
+        return valeur
+    if isinstance(valeur, list):
+        return [_sans_balisage(v) for v in valeur]
+    if isinstance(valeur, dict):
+        # Les clés aussi : `render_one` les rend en balisage Rich.
+        return {_echapper(str(k)): _texte_sans_balisage(v) for k, v in valeur.items()}
+    return _texte_sans_balisage(valeur)
+
 def _format_api_error(e: client.APIError) -> str:
     if e.status_code == 401:
         return NON_AUTHENTIFIE
@@ -73,17 +117,25 @@ def _format_api_error(e: client.APIError) -> str:
         return tr("Access denied: insufficient permissions to manage the VPN.")
     if e.status_code == 404:
         return tr("VPN resource not found.")
+    # Détail du serveur échappé : il est rendu dans une chaîne à balises Rich.
     if e.status_code == 409:
-        return tr("Conflict: {detail}").format(detail=e.detail)
+        return tr("Conflict: {detail}").format(detail=escape(e.detail or ""))
     if e.status_code == 410:
-        return tr("Unavailable: {detail}").format(detail=e.detail)
+        return tr("Unavailable: {detail}").format(detail=escape(e.detail or ""))
     if e.status_code == 422:
-        return tr("Invalid data: {detail}").format(detail=e.detail)
+        return tr("Invalid data: {detail}").format(detail=escape(e.detail or ""))
     if e.status_code == 429:
         return tr("Too many requests: rate limit exceeded. Retry in a few seconds.")
     if e.status_code >= 500:
         return tr("Server error ({status}). Retry later.").format(status=e.status_code)
-    return e.detail or tr("HTTP error {status}").format(status=e.status_code)
+    return escape(e.detail) if e.detail else tr("HTTP error {status}").format(status=e.status_code)
+
+
+def _erreur_serveur(e: client.APIError) -> str:
+    """5xx dont la plateforme a pu agir : sans « réessayez » (un nouvel essai
+    créerait un doublon), la consigne qui suit dit quoi vérifier."""
+    message = tr("server error ({status}).").format(status=e.status_code)
+    return f"{message} {escape(e.detail)}" if e.detail else message
 
 
 def _bail(e: client.APIError) -> typer.Exit:
@@ -113,18 +165,275 @@ def _generate_keypair() -> tuple[str, str]:
     return base64.b64encode(bytes(raw)).decode(), base64.b64encode(pub).decode()
 
 
-def _write_conf(name: str, config: str) -> Path:
-    """Écrit la config VPN dans <name>.conf (mode 0600) et retourne le chemin."""
-    path = Path(f"{name}.conf")
-    # Crée le fichier avec des permissions restrictives dès l'ouverture.
-    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+def _restreindre(fd: int, path: Path) -> None:
+    """Droits 0600 sur le fichier ouvert, avant toute écriture.
+
+    `os.fchmod` manque sous Windows en Python 3.12 : `os.chmod` du chemin.
+    Une erreur est ignorée ici : `_write_conf` contrôle ensuite le résultat
+    (`_fichier_sur`) et refuse tout fichier qui n'est pas exactement 0600."""
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(config)
-    finally:
-        # Garantit 0600 même si le fichier préexistait avec d'autres droits.
-        os.chmod(str(path), 0o600)
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o600)
+        else:
+            os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def _droits() -> str:
+    """Mention des droits du message de succès. POSIX : `_write_conf` n'écrit
+    la clé que dans un fichier 0600 de l'utilisateur, la mention est exacte.
+    Windows : aucun droit POSIX, les ACL héritées du dossier s'appliquent."""
+    if os.name == "nt":
+        return tr("permissions inherited from the folder")
+    return tr("mode 0600")
+
+
+def _fichier_sur(fd: int) -> bool:
+    """Le fichier ouvert est en 0600 exactement et appartient à l'utilisateur
+    (POSIX ; root : tout propriétaire, cas d'un fichier monté dans un
+    conteneur ou d'un `sudo`). Sous Windows, pas de droits POSIX : vrai."""
+    if os.name == "nt":
+        return True
+    st = os.fstat(fd)
+    return (st.st_mode & 0o777) == 0o600 and _a_moi(st.st_uid)
+
+
+def _a_moi(uid: int) -> bool:
+    """POSIX : propriétaire = l'utilisateur effectif, ou l'utilisateur est root."""
+    return os.geteuid() in (0, uid)
+
+
+def _refus_non_prive() -> PermissionError:
+    return PermissionError(errno.EACCES, tr(
+        "the file is not private (mode 0600, owned by you) and its permissions could "
+        "not be restricted; on a file system without POSIX permissions (WSL /mnt/c, "
+        "SMB share, USB drive), use a path in your home directory"))
+
+
+def _write_conf(name: str, config: str) -> Path:
+    """Écrit la config VPN dans <name>.conf (mode 0600) et retourne le chemin.
+
+    Écriture EN PLACE, volontairement (pas de fichier temporaire suivi d'un
+    `os.replace`) : l'inode est gardé, donc le propriétaire, les ACL, un lien
+    symbolique ou dur, et un fichier monté seul dans un conteneur WireGuard
+    voient la nouvelle clé. Ordre : ouverture SANS troncature, droits 0600,
+    contrôle, troncature, écriture.
+
+    Règle (POSIX) : la clé privée n'est écrite QUE dans un fichier 0600 qui
+    appartient à l'utilisateur. Sinon (fichier d'un autre utilisateur, système
+    de fichiers sans droits POSIX comme vfat, droits non modifiables), rien
+    n'est écrit, le fichier reste intact et `_save_conf` passe au fichier de
+    secours 0600. Une interruption ou un échec en cours d'écriture vide le
+    fichier (jamais une clé partielle) ; un fichier créé par cet appel est
+    retiré (la cible d'un lien symbolique, jamais le lien)."""
+    path = Path(f"{name}.conf")
+    donnees = config.encode("utf-8")  # avant toute ouverture (texte validé en amont)
+    if os.name != "nt" and path.is_symlink() and path.lstat().st_uid != os.geteuid():
+        # Lien posé par un autre utilisateur (dossier partagé, /tmp) : le
+        # suivre écraserait un fichier choisi par lui. Refusé, rien touché.
+        raise PermissionError(errno.EACCES, tr(
+            "the file is a symbolic link owned by another user"))
+    existait = os.path.exists(path)  # suit les liens : un lien pendant = cible à créer
+    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT, 0o600)
+    tronque = False
+    try:
+        if os.name != "nt" and not _a_moi(os.fstat(fd).st_uid):
+            # Fichier d'un autre : refusé AVANT tout changement de droits.
+            raise _refus_non_prive()
+        _restreindre(fd, path)
+        if not _fichier_sur(fd):
+            raise _refus_non_prive()
+        os.ftruncate(fd, 0)
+        tronque = True
+        ecrit = 0
+        while ecrit < len(donnees):
+            ecrit += os.write(fd, donnees[ecrit:])
+    except BaseException:
+        if tronque:
+            # Ctrl+C, disque plein… : jamais le début d'une clé dans le fichier.
+            try:
+                os.ftruncate(fd, 0)
+            except OSError:
+                pass
+        os.close(fd)
+        if not existait:
+            # Créé par cet appel : retiré (la cible, un lien symbolique reste).
+            try:
+                os.unlink(os.path.realpath(path))
+            except OSError:
+                pass
+        raise
+    os.close(fd)
     return path
+
+
+#: Marqueurs d'exécuteurs qui ne posent pas toujours `CI` (Jenkins, Azure
+#: Pipelines, TeamCity, Bamboo, GoCD, Buildkite).
+_MARQUEURS_CI = ("JENKINS_URL", "TF_BUILD", "TEAMCITY_VERSION", "bamboo_buildKey",
+                 "GO_SERVER_URL", "BUILDKITE", "GITLAB_CI", "GITHUB_ACTIONS")
+
+
+def _en_ci() -> bool:
+    """`CI` posée à une valeur vraie (`CI=false`, `CI=0` : pas en CI), ou un
+    marqueur d'exécuteur connu posé."""
+    if os.environ.get("CI", "").strip().lower() not in ("", "0", "false", "no", "off"):
+        return True
+    return any(os.environ.get(m) for m in _MARQUEURS_CI)
+
+
+def _peut_afficher_un_secret() -> bool:
+    """Un humain devant un terminal, pas un job (CI avec pseudo-terminal), ni
+    un exécutable sans console (`sys.stdin`/`sys.stdout` à None)."""
+    try:
+        return bool(sys.stdin.isatty() and sys.stdout.isatty()) and not _en_ci()
+    except (AttributeError, ValueError):
+        return False
+
+
+def _save_conf(name: str, config: str, consigne: str) -> Path:
+    """`_write_conf`, sans jamais perdre une configuration déjà rendue.
+
+    Le serveur a déjà agi (révélation consommée, peer créé, clé renouvelée) :
+    si `<name>.conf` ne s'écrit pas, la config part dans un fichier 0600 du
+    dossier temporaire ; à défaut, sur la sortie standard SEULEMENT devant un
+    terminal interactif hors CI. Sort toujours en erreur. `consigne` : la
+    commande complète pour obtenir une nouvelle config (dernier recours)."""
+    import tempfile
+
+    try:
+        return _write_conf(name, config)
+    except KeyboardInterrupt as e:
+        # `_write_conf` a vidé ou retiré le fichier : aucune clé partielle,
+        # mais la configuration est perdue. La consigne dit comment en obtenir une.
+        raise _sortie_reponse_perdue(tr("interrupted while saving the configuration."),
+                                     consigne, code=130) from e
+    except OSError as e:
+        rprint("[red]" + tr("Error: {message}").format(message=tr(
+            "cannot write {file} ({error}).").format(
+                file=_echapper(f"{name}.conf"), error=_echapper(e.strerror or type(e).__name__)))
+            + "[/red]", file=sys.stderr)
+        secours: str | None = None
+        try:
+            fd, secours = tempfile.mkstemp(prefix="cetic-vpn-", suffix=".conf")
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(config)
+            os.chmod(secours, 0o600)
+        except OSError:
+            # Jamais de fichier de secours partiel (il porterait la clé).
+            if secours is not None:
+                try:
+                    os.unlink(secours)
+                except OSError:
+                    pass
+            if _peut_afficher_un_secret():
+                rprint(tr(
+                    "The configuration is printed below: save it now, it may not be "
+                    "returned again."), file=sys.stderr)
+                sys.stdout.write(config if config.endswith("\n") else config + "\n")
+            else:
+                rprint(tr("The configuration could not be saved."), file=sys.stderr)
+                rprint(consigne, file=sys.stderr)
+            raise typer.Exit(1) from e
+        rprint(tr(
+            "Configuration saved instead in [cyan]{path}[/cyan] (mode 0600): move it, "
+            "it may not be returned again.").format(path=escape(secours)), file=sys.stderr)
+        raise typer.Exit(1) from e
+
+
+#: Erreurs levées AVANT que la requête n'atteigne la plateforme.
+_REQUETE_NON_PARTIE = (
+    httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError,
+    httpx.UnsupportedProtocol, httpx.LocalProtocolError,
+)
+#: Requête partie, réponse perdue ou illisible : la plateforme a pu agir.
+_REPONSE_PERDUE = (httpx.RequestError, json.JSONDecodeError, UnicodeDecodeError)
+
+
+def _cause(e: BaseException) -> str:
+    """Classe et détail de l'erreur réseau (hôte introuvable, refus, proxy),
+    échappés pour Rich."""
+    detail = str(e).strip()
+    nom = type(e).__name__
+    return _echapper(f"{nom}: {detail}" if detail else nom)
+
+
+def _sortie_non_partie(e: Exception) -> typer.Exit:
+    rprint("[red]" + tr("Error: {message}").format(message=tr(
+        "the platform could not be reached ({error}).").format(error=_cause(e)))
+        + "[/red]")
+    return typer.Exit(1)
+
+
+def _reponse_peut_etre_perdue(e: client.APIError) -> bool:
+    """5xx (plateforme en erreur après avoir agi, proxy, passerelle) : la
+    plateforme a pu agir avant l'erreur."""
+    return e.status_code >= 500
+
+
+def _sortie_reponse_perdue(cause: str, consigne: str, code: int = 1) -> typer.Exit:
+    rprint("[red]" + tr("Error: {message}").format(message=cause) + "[/red]")
+    rprint(consigne)
+    return typer.Exit(code)
+
+
+def _sortie_interrompue(consigne: str) -> typer.Exit:
+    """Ctrl+C pendant la requête : on ne sait pas si elle est partie. Code
+    130, comme toute interruption par SIGINT."""
+    return _sortie_reponse_perdue(
+        tr("interrupted: the request may have reached the platform."), consigne, code=130)
+
+
+def _config_rendue(resp: Any, consigne: str) -> str:
+    """La config d'une réponse 2xx, ou une sortie en erreur explicite."""
+    if not isinstance(resp, dict):
+        raise _sortie_reponse_perdue(tr("unexpected response from the platform."), consigne)
+    config = resp.get("config")
+    if not isinstance(config, str) or not config.strip():
+        # L'action a pu avoir lieu (révélation consommée, clé renouvelée) :
+        # la consigne est donnée aussi pour une config vide.
+        raise _sortie_reponse_perdue(tr("no configuration returned."), consigne)
+    if not _encodable(config):
+        raise _sortie_reponse_perdue(tr("unexpected response from the platform."), consigne)
+    return config
+
+
+#: Séquences UTF-8 multi-octets valides : leur présence montre un fichier
+#: UTF-8 (abîmé ailleurs), à ne jamais relire dans l'encodage local.
+_MULTIOCTET_UTF8 = re.compile(
+    rb"[\xc2-\xdf][\x80-\xbf]|[\xe0-\xef][\x80-\xbf]{2}|[\xf0-\xf4][\x80-\xbf]{3}")
+
+
+def _decoder(donnees: bytes, secondaire: str | None) -> str:
+    """UTF-16/32 si une marque d'ordre l'annonce (redirection `>` de Windows
+    PowerShell 5.1), sinon UTF-8 (BOM toléré), à défaut l'encodage local
+    (cp1252 sous Windows) mais SEULEMENT pour un texte sans aucune séquence
+    UTF-8 : un fichier UTF-8 abîmé n'est jamais relu en cp1252, qui
+    transformerait chaque « é » en « Ã© » sans erreur. Lève
+    `UnicodeDecodeError` sinon."""
+    import codecs
+
+    for bom, codec in ((codecs.BOM_UTF32_LE, "utf-32"), (codecs.BOM_UTF32_BE, "utf-32"),
+                       (codecs.BOM_UTF16_LE, "utf-16"), (codecs.BOM_UTF16_BE, "utf-16")):
+        if donnees.startswith(bom):
+            return donnees.decode(codec)
+    try:
+        return donnees.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        if not secondaire or secondaire.lower().replace("-", "") in ("utf8", "utf8sig"):
+            raise
+        if _MULTIOCTET_UTF8.search(donnees):
+            raise
+        return donnees.decode(secondaire)
+
+
+def _encodable(texte: str) -> bool:
+    """Texte écrivable en UTF-8 (un `\\ud800` isolé, admis par JSON, ne l'est pas)."""
+    try:
+        texte.encode("utf-8")
+    except UnicodeError:
+        return False
+    return True
 
 
 def _parse_site_cidrs(values: list[str]) -> list[str]:
@@ -151,7 +460,7 @@ def _print_usage_hint(path: Path, peer_type: str) -> None:
         rprint("  " + tr(
             "[bold]Site-to-site:[/bold] deploy [cyan]{path}[/cyan] on your remote "
             "WireGuard-compatible router/firewall (the site end)."
-        ).format(path=path))
+        ).format(path=escape(str(path))))
         rprint("  " + tr(
             "On this device, enable IP routing (IP forwarding) and "
             "route your LAN / VNet through the tunnel."
@@ -160,7 +469,7 @@ def _print_usage_hint(path: Path, peer_type: str) -> None:
         rprint("  " + tr(
             "Import [cyan]{path}[/cyan] into the [bold]WireGuard[/bold] app "
             "(Windows / macOS / Linux / iOS / Android) to connect to your private VPN."
-        ).format(path=path))
+        ).format(path=escape(str(path))))
         rprint(
             "  " + tr("Download the app:") + " "
             "[link=https://www.wireguard.com/install/]https://www.wireguard.com/install/[/link]"
@@ -216,11 +525,12 @@ def gateway_create(
         raise _bail(e) from e
     rprint("[green]✓[/green] " + tr(
         "VPN gateway created: [bold]{name}[/bold] ([dim]{id}[/dim], status {status})"
-    ).format(name=gw["name"], id=gw["id"], status=gw.get("status", "?")))
+    ).format(name=escape(str(gw.get("name", "?"))), id=escape(str(gw.get("id", "?"))),
+             status=_echapper(str(gw.get("status", "?")))))
     endpoint = gw.get("endpoint_host")
     if endpoint:
         rprint("  " + tr("Endpoint: [cyan]{host}[/cyan]:{port}").format(
-            host=endpoint, port=gw.get("endpoint_port", 51820)))
+            host=escape(str(endpoint)), port=_echapper(str(gw.get("endpoint_port", 51820)))))
 
 
 @gateway_app.command(name="list", help=tr("List the VPN gateways of the current organization."))
@@ -230,7 +540,7 @@ def gateway_list() -> None:
     except client.APIError as e:
         raise _bail(e) from e
     render_list(
-        items,
+        _sans_balisage(items),
         title=tr("VPN gateways ({count})").format(count=len(items)),
         columns=[
             ("id", "ID"),
@@ -251,7 +561,7 @@ def gateway_get(
         gw = client.get(f"{VPN_PATH}/{gateway_id}")
     except client.APIError as e:
         raise _bail(e) from e
-    render_one(gw, title=tr("VPN gateway {name}").format(name=gw.get("name", gateway_id)))
+    render_one(_sans_balisage(gw), title=tr("VPN gateway {name}").format(name=_echapper(str(gw.get("name", gateway_id)))))
 
 
 @gateway_app.command(name="delete", help=tr("Delete a VPN gateway (irreversible)."))
@@ -284,7 +594,7 @@ def gateway_vpc_list(
     except client.APIError as e:
         raise _bail(e) from e
     render_list(
-        items,
+        _sans_balisage(items),
         title=tr("Covered VPCs ({count})").format(count=len(items)),
         columns=[
             ("id", "ID"),
@@ -306,7 +616,7 @@ def gateway_vpc_add(
         raise _bail(e) from e
     rprint("[green]✓[/green] " + tr(
         "VPC added to the coverage: [bold]{name}[/bold] ([dim]{id}[/dim])"
-    ).format(name=vpc.get("name", vpc_id), id=vpc.get("id", vpc_id)))
+    ).format(name=escape(str(vpc.get("name", vpc_id))), id=escape(str(vpc.get("id", vpc_id)))))
 
 
 @gateway_vpc_app.command(name="rm", help=tr("Remove a VPC from the coverage of a VPN gateway."))
@@ -344,7 +654,7 @@ def gateway_attach_ip(
     except client.APIError as e:
         raise _bail(e) from e
     addr = gw.get("public_ip_address") or gw.get("endpoint_host") or "?"
-    rprint("[green]✓[/green] " + tr("Public IP attached: [cyan]{address}[/cyan]").format(address=addr))
+    rprint("[green]✓[/green] " + tr("Public IP attached: [cyan]{address}[/cyan]").format(address=escape(str(addr))))
 
 
 @gateway_app.command(name="detach-ip", help=tr(
@@ -427,26 +737,70 @@ def peer_add(
         local_private_key, public_key = _generate_keypair()
         body["public_key"] = public_key
 
+    consigne_creation = tr(
+        "The peer may already be created: check with `cetic vpn peer list {gateway}` "
+        "before trying again.").format(gateway=_echapper(gateway_id))
+    if not managed:
+        # Mode souverain : la clé privée locale est perdue avec la réponse.
+        consigne_creation += " " + tr(
+            "If it is listed, its private key was generated locally and is lost: run "
+            "`cetic vpn rotate {gateway} PEER_ID` to use it.").format(gateway=_echapper(gateway_id))
+    elif no_store or one_time:
+        # Clé non conservée ou téléchargement unique : la config est perdue
+        # avec la réponse, seule une rotation rend le peer utilisable.
+        consigne_creation += " " + tr(
+            "If it is listed, its configuration is lost: run "
+            "`cetic vpn rotate {gateway} PEER_ID --managed` to use it.").format(
+                gateway=_echapper(gateway_id))
     try:
         peer = client.post(f"{VPN_PATH}/{gateway_id}/peers", json=body)
     except client.APIError as e:
+        if _reponse_peut_etre_perdue(e):
+            raise _sortie_reponse_perdue(_erreur_serveur(e), consigne_creation) from e
         raise _bail(e) from e
+    except _REQUETE_NON_PARTIE as e:
+        raise _sortie_non_partie(e) from e
+    except _REPONSE_PERDUE as e:
+        raise _sortie_reponse_perdue(tr("the request did not complete ({error}).").format(
+            error=_cause(e)), consigne_creation) from e
+    except KeyboardInterrupt as e:
+        # Ctrl+C requête partie : la plateforme a pu agir.
+        raise _sortie_interrompue(consigne_creation) from e
+    if not isinstance(peer, dict):
+        raise _sortie_reponse_perdue(tr("unexpected response from the platform."), consigne_creation)
 
     config = peer.get("config")
-    if not config:
-        rprint("[green]✓[/green] " + tr(
+    # Le peer est créé : son ID est connu, la consigne le donne en entier.
+    consigne_cree = tr(
+        "The peer is created ({id}) but its configuration cannot be used: run "
+        "`cetic vpn rotate {gateway} {id}{managed}` to get one.").format(
+            id=_echapper(str(peer.get("id", "PEER_ID"))), gateway=_echapper(gateway_id),
+            managed=" --managed" if managed else "")
+    if config is not None and (not isinstance(config, str) or not _encodable(config)):
+        raise _sortie_reponse_perdue(tr("unexpected response from the platform."), consigne_cree)
+    if not config or not config.strip():
+        inutilisable = local_private_key is not None or (managed and (no_store or one_time))
+        rprint(("[yellow]![/yellow] " if inutilisable else "[green]✓[/green] ") + tr(
             "Peer created: [bold]{name}[/bold] ([dim]{id}[/dim]); no configuration returned."
-        ).format(name=peer["name"], id=peer["id"]))
+        ).format(name=escape(str(peer.get("name", "?"))), id=escape(str(peer.get("id", "?")))))
+        if inutilisable:
+            # Souverain (clé locale sans destination), clé non stockée ou
+            # téléchargement unique : la config ne pourra plus être obtenue.
+            rprint(consigne_cree)
+            raise typer.Exit(1)
         return
 
     if local_private_key is not None:
         config = config.replace(LOCAL_KEY_PLACEHOLDER, local_private_key)
 
-    path = _write_conf(name, config)
+    # Le peer existe : son ID est affiché AVANT l'écriture, même si elle échoue.
     rprint("[green]✓[/green] " + tr(
         "Peer created: [bold]{name}[/bold] ([dim]{id}[/dim], IP {ip})"
-    ).format(name=peer["name"], id=peer["id"], ip=peer.get("ip", "?")))
-    rprint("  " + tr("Configuration written: [cyan]{path}[/cyan] (mode 0600)").format(path=path))
+    ).format(name=escape(str(peer.get("name", "?"))), id=escape(str(peer.get("id", "?"))),
+             ip=_echapper(str(peer.get("ip", "?")))))
+    path = _save_conf(name, config, consigne_cree)
+    rprint("  " + tr("Configuration written: [cyan]{path}[/cyan] ({rights})").format(
+        path=escape(str(path)), rights=_droits()))
     if managed and one_time:
         rprint("  [yellow]" + tr(
             "One-time download: keep this file, it cannot be downloaded again."
@@ -464,7 +818,7 @@ def peer_list(
     except client.APIError as e:
         raise _bail(e) from e
     render_list(
-        items,
+        _sans_balisage(items),
         title=tr("VPN peers ({count})").format(count=len(items)),
         columns=[
             ("id", "ID"),
@@ -509,20 +863,67 @@ def config_download(
         None, "--name", help=tr("Name of the .conf file (<peer_id> otherwise).")
     ),
 ) -> None:
+    path_config = f"{VPN_PATH}/{gateway_id}/peers/{peer_id}/config"
+    # Seul un peer géré est à usage unique : la rotation se fait en `--managed`.
+    consigne_revelation = tr(
+        "For a one-time peer, the configuration may already be consumed: if a new "
+        "attempt answers 410, run `cetic vpn rotate {gateway} {peer} --managed` to get "
+        "a new one.").format(gateway=_echapper(gateway_id), peer=_echapper(peer_id))
+    repli_get = False
     try:
-        resp = client.get(f"{VPN_PATH}/{gateway_id}/peers/{peer_id}/config")
+        try:
+            # POST : la révélation consomme celle d'un peer `one_time`
+            # (plateforme #2575).
+            resp = client.post(path_config, json={})
+        except client.APIError as e:
+            if e.status_code != 405:
+                raise
+            # Plateforme antérieure à #2575 : seul le GET existe.
+            repli_get = True
+            resp = client.get(path_config)
     except client.APIError as e:
+        if e.status_code == 403:
+            # Le détail du serveur reste affiché : un 403 peut avoir une autre
+            # cause (Deny d'un rôle personnalisé, organisation bloquée).
+            rprint("[red]" + tr("Error: {message}").format(message=tr(
+                "Access denied: {detail}").format(detail=escape(e.detail or "403"))) + "[/red]")
+            if not repli_get:
+                rprint(tr(
+                    "If the refusal comes from the role: the configuration contains the private "
+                    "key of the peer and is refused to the read-only role, hence to viewer "
+                    "members and to read and write API keys, whatever role is added. Members "
+                    "with the member or admin role, the owner and admin API keys holding neither "
+                    "the read nor the write scope have access."))
+            raise typer.Exit(1) from e
+        if e.status_code == 410:
+            # Révélation déjà consommée : seule une rotation en redonne une.
+            rprint("[red]" + tr("Error: {message}").format(message=_format_api_error(e)) + "[/red]")
+            rprint(tr("Run `cetic vpn rotate {gateway} {peer} --managed` to get a new "
+                      "configuration.").format(
+                gateway=_echapper(gateway_id), peer=_echapper(peer_id)))
+            raise typer.Exit(1) from e
+        if _reponse_peut_etre_perdue(e):
+            raise _sortie_reponse_perdue(_erreur_serveur(e), consigne_revelation) from e
         raise _bail(e) from e
-
-    config = resp.get("config")
-    if not config:
-        rprint("[red]" + tr("Error: no configuration returned.") + "[/red]")
-        raise typer.Exit(1)
+    except _REQUETE_NON_PARTIE as e:
+        # La requête n'a jamais atteint la plateforme : rien n'est consommé.
+        raise _sortie_non_partie(e) from e
+    except _REPONSE_PERDUE as e:
+        # Requête partie, réponse perdue ou illisible (délai, coupure, corps
+        # corrompu ou non JSON) : la plateforme a pu consommer la révélation.
+        raise _sortie_reponse_perdue(tr("the request did not complete ({error}).").format(
+            error=_cause(e)), consigne_revelation) from e
+    except KeyboardInterrupt as e:
+        raise _sortie_interrompue(consigne_revelation) from e
+    config = _config_rendue(resp, consigne_revelation)
 
     out_name = name or peer_id
-    path = _write_conf(out_name, config)
-    rprint("[green]✓[/green] " + tr("Configuration written: [cyan]{path}[/cyan] (mode 0600)").format(
-        path=path))
+    # La révélation est peut-être consommée : ne jamais perdre la config.
+    path = _save_conf(out_name, config, tr(
+        "Run `cetic vpn rotate {gateway} {peer} --managed` to get a new "
+        "configuration.").format(gateway=_echapper(gateway_id), peer=_echapper(peer_id)))
+    rprint("[green]✓[/green] " + tr("Configuration written: [cyan]{path}[/cyan] ({rights})").format(
+        path=escape(str(path)), rights=_droits()))
     _print_usage_hint(path, resp.get("peer_type") or "client")
 
 
@@ -555,24 +956,34 @@ def rotate(
         local_private_key, public_key = _generate_keypair()
         body["public_key"] = public_key
 
+    consigne_rotation = tr(
+        "The key may already be renewed on the platform: run "
+        "`cetic vpn rotate {gateway} {peer}{managed}` again to get a working "
+        "configuration.").format(gateway=_echapper(gateway_id), peer=_echapper(peer_id),
+                                 managed=" --managed" if managed else "")
     try:
         resp = client.post(f"{VPN_PATH}/{gateway_id}/peers/{peer_id}/rotate", json=body)
     except client.APIError as e:
+        if _reponse_peut_etre_perdue(e):
+            raise _sortie_reponse_perdue(_erreur_serveur(e), consigne_rotation) from e
         raise _bail(e) from e
-
-    config = resp.get("config")
-    if not config:
-        rprint("[red]" + tr("Error: no configuration returned.") + "[/red]")
-        raise typer.Exit(1)
+    except _REQUETE_NON_PARTIE as e:
+        raise _sortie_non_partie(e) from e
+    except _REPONSE_PERDUE as e:
+        raise _sortie_reponse_perdue(tr("the request did not complete ({error}).").format(
+            error=_cause(e)), consigne_rotation) from e
+    except KeyboardInterrupt as e:
+        raise _sortie_interrompue(consigne_rotation) from e
+    config = _config_rendue(resp, consigne_rotation)
 
     if local_private_key is not None:
         config = config.replace(LOCAL_KEY_PLACEHOLDER, local_private_key)
 
     out_name = name or peer_id
-    path = _write_conf(out_name, config)
+    path = _save_conf(out_name, config, consigne_rotation)
     rprint("[green]✓[/green] " + tr(
-        "Key renewed. Configuration written: [cyan]{path}[/cyan] (mode 0600)"
-    ).format(path=path))
+        "Key renewed. Configuration written: [cyan]{path}[/cyan] ({rights})"
+    ).format(path=escape(str(path)), rights=_droits()))
     _print_usage_hint(path, resp.get("peer_type") or "client")
 
 
@@ -589,7 +1000,6 @@ def policy_get(
         doc = client.get(f"{VPN_PATH}/{gateway_id}/policy")
     except client.APIError as e:
         raise _bail(e) from e
-    import json
 
     # Sortie JSON brute exploitable (>> fichier, jq, etc.).
     print(json.dumps(doc, ensure_ascii=False, indent=2))  # noqa: T201
@@ -605,20 +1015,25 @@ def policy_set(
         None, "--file", "-f", help=tr("JSON policy file (read from stdin otherwise).")
     ),
 ) -> None:
-    import json
-
     if file is not None:
         path = Path(file)
         if not path.is_file():
-            rprint("[red]" + tr("File not found: {file}").format(file=file) + "[/red]")
+            rprint("[red]" + tr("File not found: {file}").format(file=escape(file)) + "[/red]")
             raise typer.Exit(1)
         try:
-            raw = path.read_text(encoding="utf-8")
-        except OSError as e:
-            rprint("[red]" + tr("Cannot read {file}: {error}").format(file=file, error=e) + "[/red]")
+            raw = _decoder(path.read_bytes(), locale.getpreferredencoding(False))
+        except (OSError, UnicodeDecodeError) as e:
+            # Fichier non UTF-8 (Latin-1…) : message, pas de trace.
+            rprint("[red]" + tr("Cannot read {file}: {error}").format(
+                file=_echapper(file), error=escape(str(e))) + "[/red]")
             raise typer.Exit(1) from e
     else:
-        raw = sys.stdin.read()
+        try:
+            raw = _decoder(sys.stdin.buffer.read(), getattr(sys.stdin, "encoding", None))
+        except (OSError, UnicodeDecodeError, AttributeError) as e:
+            rprint("[red]" + tr("Cannot read {file}: {error}").format(
+                file="stdin", error=escape(str(e))) + "[/red]")
+            raise typer.Exit(1) from e
 
     if not raw.strip():
         rprint("[red]" + tr("Error: no policy provided (empty file or empty stdin).") + "[/red]")

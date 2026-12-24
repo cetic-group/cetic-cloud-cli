@@ -124,8 +124,10 @@ MESSAGES: dict[str, str] = {
         "Peer créé : [bold]{name}[/bold] ([dim]{id}[/dim]) ; aucune configuration retournée.",
     "Peer created: [bold]{name}[/bold] ([dim]{id}[/dim], IP {ip})":
         "Peer créé : [bold]{name}[/bold] ([dim]{id}[/dim], IP {ip})",
-    "Configuration written: [cyan]{path}[/cyan] (mode 0600)":
-        "Configuration écrite : [cyan]{path}[/cyan] (mode 0600)",
+    "Configuration written: [cyan]{path}[/cyan] ({rights})":
+        "Configuration écrite : [cyan]{path}[/cyan] ({rights})",
+    "mode 0600": "mode 0600",
+    "permissions inherited from the folder": "droits hérités du dossier",
     "One-time download: keep this file, it cannot be downloaded again.":
         "Téléchargement unique : conservez ce fichier, il ne pourra plus être re-téléchargé.",
     "List the peers of a VPN gateway.": "Liste les peers d'une passerelle VPN.",
@@ -145,7 +147,76 @@ MESSAGES: dict[str, str] = {
         "En mode souverain (clé générée localement) ou `--no-store`, la plateforme "
         "ne connaît pas la clé privée : il faut alors utiliser `cetic vpn rotate`.",
     "Name of the .conf file (<peer_id> otherwise).": "Nom du fichier .conf (sinon <peer_id>).",
-    "Error: no configuration returned.": "Erreur : aucune configuration retournée.",
+    "Access denied: {detail}": "Accès refusé : {detail}",
+    "If the refusal comes from the role: the configuration contains the private "
+    "key of the peer and is refused to the read-only role, hence to viewer "
+    "members and to read and write API keys, whatever role is added. Members "
+    "with the member or admin role, the owner and admin API keys holding neither "
+    "the read nor the write scope have access.":
+        "Si le refus vient du rôle : la configuration contient la clé privée du peer "
+        "et elle est refusée au rôle de lecture seule, donc aux membres viewer et aux "
+        "clés d'API read et write, quel que soit le rôle ajouté. Y accèdent les "
+        "membres member ou admin, le propriétaire et les clés d'API admin qui ne "
+        "portent ni la portée read ni la portée write.",
+    "unexpected response from the platform.": "réponse inattendue de la plateforme.",
+    "no configuration returned.": "aucune configuration retournée.",
+    "If it is listed, its private key was generated locally and is lost: run "
+    "`cetic vpn rotate {gateway} PEER_ID` to use it.":
+        "S'il est listé, sa clé privée, générée localement, est perdue : lancez "
+        "`cetic vpn rotate {gateway} PEER_ID` pour l'utiliser.",
+    "Run `cetic vpn rotate {gateway} {peer} --managed` to get a new configuration.":
+        "Lancez `cetic vpn rotate {gateway} {peer} --managed` pour obtenir une nouvelle "
+        "configuration.",
+    "The peer is created ({id}) but its configuration cannot be used: run "
+    "`cetic vpn rotate {gateway} {id}{managed}` to get one.":
+        "Le peer est créé ({id}) mais sa configuration est inutilisable : lancez "
+        "`cetic vpn rotate {gateway} {id}{managed}` pour en obtenir une.",
+    "interrupted: the request may have reached the platform.":
+        "interrompu : la requête a peut-être atteint la plateforme.",
+    "server error ({status}).": "erreur du serveur ({status}).",
+    "the file is not private (mode 0600, owned by you) and its permissions could "
+    "not be restricted; on a file system without POSIX permissions (WSL /mnt/c, "
+    "SMB share, USB drive), use a path in your home directory":
+        "le fichier n'est pas privé (mode 0600, à vous) et ses droits n'ont pas pu "
+        "être restreints ; sur un système de fichiers sans droits POSIX (WSL /mnt/c, "
+        "partage SMB, clé USB), utilisez un chemin de votre dossier personnel",
+    "the file is a symbolic link owned by another user":
+        "le fichier est un lien symbolique d'un autre utilisateur",
+    "interrupted while saving the configuration.":
+        "interrompu pendant la sauvegarde de la configuration.",
+    "If it is listed, its configuration is lost: run "
+    "`cetic vpn rotate {gateway} PEER_ID --managed` to use it.":
+        "S'il est listé, sa configuration est perdue : lancez "
+        "`cetic vpn rotate {gateway} PEER_ID --managed` pour l'utiliser.",
+    "The configuration could not be saved.": "La configuration n'a pas pu être sauvegardée.",
+    "The peer may already be created: check with `cetic vpn peer list {gateway}` "
+    "before trying again.":
+        "Le peer est peut-être déjà créé : vérifiez avec `cetic vpn peer list {gateway}` "
+        "avant de réessayer.",
+    "The key may already be renewed on the platform: run "
+    "`cetic vpn rotate {gateway} {peer}{managed}` again to get a working "
+    "configuration.":
+        "La clé est peut-être déjà renouvelée sur la plateforme : relancez "
+        "`cetic vpn rotate {gateway} {peer}{managed}` pour obtenir une configuration "
+        "valide.",
+    "the platform could not be reached ({error}).":
+        "la plateforme est injoignable ({error}).",
+    "cannot write {file} ({error}).": "impossible d'écrire {file} ({error}).",
+    "The configuration is printed below: save it now, it may not be "
+    "returned again.":
+        "La configuration est affichée ci-dessous : sauvegardez-la maintenant, elle ne "
+        "sera peut-être plus rendue.",
+    "Configuration saved instead in [cyan]{path}[/cyan] (mode 0600): move it, "
+    "it may not be returned again.":
+        "Configuration sauvegardée à la place dans [cyan]{path}[/cyan] (mode 0600) : "
+        "déplacez-la, elle ne sera peut-être plus rendue.",
+    "the request did not complete ({error}).": "la requête n'a pas abouti ({error}).",
+    "For a one-time peer, the configuration may already be consumed: if a new "
+    "attempt answers 410, run `cetic vpn rotate {gateway} {peer} --managed` to get "
+    "a new one.":
+        "Pour un peer à usage unique, la configuration est peut-être déjà consommée : "
+        "si un nouvel essai répond 410, lancez `cetic vpn rotate {gateway} {peer} "
+        "--managed` pour en obtenir une nouvelle.",
     "Renew the key of a peer and rewrite its configuration.\n\n"
     "Sovereign mode (default): generates a new key pair locally and sends the new "
     "public key. `--managed` mode: the platform generates the new key pair.":
@@ -156,8 +227,8 @@ MESSAGES: dict[str, str] = {
     "By default, sovereign rotation (key generated again locally).":
         "Le peer est en mode géré : la plateforme régénère la clé. "
         "Par défaut, rotation souveraine (clé régénérée localement).",
-    "Key renewed. Configuration written: [cyan]{path}[/cyan] (mode 0600)":
-        "Clé renouvelée. Configuration écrite : [cyan]{path}[/cyan] (mode 0600)",
+    "Key renewed. Configuration written: [cyan]{path}[/cyan] ({rights})":
+        "Clé renouvelée. Configuration écrite : [cyan]{path}[/cyan] ({rights})",
     "Show the access policy of a VPN gateway (JSON).":
         "Affiche la politique d'accès d'une passerelle VPN (JSON).",
     "Replace the access policy of a VPN gateway.\n\n"
